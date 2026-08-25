@@ -6,12 +6,38 @@ import { InputDeTelefone } from './campo';
 describe('campo de whatsapp', () => {
   const campo = () => screen.getByRole('textbox') as HTMLInputElement;
 
-  it('descarta tudo que não for dígito', async () => {
+  it('mascara enquanto se digita', async () => {
+    render(<InputDeTelefone aria-label="WhatsApp" />);
+
+    await userEvent.type(campo(), '65988887777');
+
+    expect(campo().value).toBe('(65) 98888-7777');
+  });
+
+  it('descarta tudo que não for dígito e remascara', async () => {
     render(<InputDeTelefone aria-label="WhatsApp" />);
 
     await userEvent.type(campo(), '(65) 98888-7777');
 
-    expect(campo().value).toBe('65988887777');
+    expect(campo().value).toBe('(65) 98888-7777');
+  });
+
+  it('abre o parêntese no DDD e só põe o hífen quando há número depois dele', async () => {
+    render(<InputDeTelefone aria-label="WhatsApp" />);
+
+    // Um parêntese fechado antes do DDD terminar, ou um hífen pendurado no fim, faria o campo
+    // parecer que já tem mais número do que tem.
+    await userEvent.type(campo(), '6');
+    expect(campo().value).toBe('(6');
+
+    await userEvent.type(campo(), '5');
+    expect(campo().value).toBe('(65');
+
+    await userEvent.type(campo(), '9888');
+    expect(campo().value).toBe('(65) 9888');
+
+    await userEvent.type(campo(), '5');
+    expect(campo().value).toBe('(65) 9-8885');
   });
 
   it('para em onze dígitos', async () => {
@@ -19,7 +45,7 @@ describe('campo de whatsapp', () => {
 
     await userEvent.type(campo(), '65988887777kjh...jk.kb.545');
 
-    expect(campo().value).toBe('65988887777');
+    expect(campo().value).toBe('(65) 98888-7777');
   });
 
   it('descarta o código do país em vez de cortar o número pela frente', async () => {
@@ -30,7 +56,39 @@ describe('campo de whatsapp', () => {
     await userEvent.click(campo());
     await userEvent.paste('+55 65 98888-7777');
 
-    expect(campo().value).toBe('65988887777');
+    expect(campo().value).toBe('(65) 98888-7777');
+  });
+
+  it('aceita colar no formato cheio da agenda, com pontuação no meio', async () => {
+    render(<InputDeTelefone aria-label="WhatsApp" />);
+
+    await userEvent.click(campo());
+    await userEvent.paste('+55 (66) 9.9999-9999');
+
+    expect(campo().value).toBe('(66) 99999-9999');
+  });
+
+  it('mascara o valor que já vem preenchido', () => {
+    render(<InputDeTelefone aria-label="WhatsApp" defaultValue="65988887777" />);
+
+    // O banco guarda dígitos; quem abre a edição precisa ver o número legível.
+    expect(campo().value).toBe('(65) 98888-7777');
+  });
+
+  it('mantém o cursor depois do dígito digitado, e não no fim do texto', async () => {
+    render(<InputDeTelefone aria-label="WhatsApp" defaultValue="65988887777" />);
+
+    // Corrigir um dígito no meio precisa deixar o cursor ali. Reescrever o valor joga o
+    // cursor para o fim por padrão, e aí o próximo dígito sai no lugar errado.
+    //
+    // A posição 3 é o `)` de `(65) …`, logo depois do segundo dígito. O `7` digitado ali
+    // entra como terceiro dígito, e o cursor precisa acabar depois dele — na posição 6, já
+    // do outro lado do `) ` que a máscara insere no caminho.
+    campo().setSelectionRange(3, 3);
+    await userEvent.type(campo(), '7', { initialSelectionStart: 3, initialSelectionEnd: 3 });
+
+    expect(campo().value).toBe('(65) 79888-8777');
+    expect(campo().selectionStart).toBe(6);
   });
 
   it('limpa junto com o formulário', async () => {

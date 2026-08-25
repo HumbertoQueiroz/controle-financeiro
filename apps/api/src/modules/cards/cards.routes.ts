@@ -6,12 +6,15 @@ import {
   cartaoSchema,
   confirmarImportacaoSchema,
   criarCartaoSchema,
+  detalheDaFaturaSchema,
   faturaSchema,
   lancamentoDaFaturaSchema,
   mesDeReferenciaSchema,
   parcelamentoSchema,
   previaDaImportacaoSchema,
-  repassarLancamentoSchema,
+  observarLancamentoSchema,
+  categorizarLancamentoSchema,
+  ratearLancamentoSchema,
   resultadoDaExclusaoSchema,
   resultadoDaImportacaoSchema,
 } from '@controle/shared';
@@ -57,6 +60,12 @@ export async function cardsRoutes(app: FastifyInstance) {
   );
 
   rotas.get(
+    '/faturas/:id',
+    { schema: { params: paramsId, response: { 200: detalheDaFaturaSchema } } },
+    async (request) => service.buscarFatura(app.prisma, request.params.id, request.usuario!.id),
+  );
+
+  rotas.get(
     '/faturas/:id/lancamentos',
     { schema: { params: paramsId, response: { 200: z.array(lancamentoDaFaturaSchema) } } },
     async (request) =>
@@ -69,16 +78,52 @@ export async function cardsRoutes(app: FastifyInstance) {
     async (request) => service.fecharFatura(app.prisma, request.params.id, request.usuario!.id),
   );
 
+  /** A observação da linha da fatura — o único campo dela que a pessoa pode escrever. */
   rotas.patch(
-    '/lancamentos/:id/repasse',
-    { schema: { params: paramsId, body: repassarLancamentoSchema, response: { 200: ok } } },
+    '/lancamentos/:id/observacao',
+    { schema: { params: paramsId, body: observarLancamentoSchema, response: { 200: ok } } },
     async (request) =>
-      service.repassarLancamento(
+      service.observarLancamento(
         app.prisma,
         request.params.id,
         request.usuario!.id,
-        request.body.pessoaId,
+        request.body.observacao,
       ),
+  );
+
+  /** A categoria da linha da fatura, corrigível depois da importação. */
+  rotas.patch(
+    '/lancamentos/:id/categoria',
+    { schema: { params: paramsId, body: categorizarLancamentoSchema, response: { 200: ok } } },
+    async (request) =>
+      service.categorizarLancamento(
+        app.prisma,
+        request.params.id,
+        request.usuario!.id,
+        request.body.categoriaId,
+      ),
+  );
+
+  /** Rateia a compra entre pessoas, ou desfaz o rateio com uma lista vazia. */
+  rotas.put(
+    '/lancamentos/:id/rateio',
+    { schema: { params: paramsId, body: ratearLancamentoSchema, response: { 200: ok } } },
+    async (request) =>
+      service.ratearLancamento(app.prisma, request.params.id, request.usuario!.id, request.body),
+  );
+
+  /**
+   * Apaga uma linha da fatura.
+   *
+   * Sob `/faturas/` e não em `/lancamentos/:id`, que já é o título a pagar/receber do módulo
+   * de obrigações. São coisas diferentes — uma é linha de extrato, a outra é dívida — e o
+   * caminho precisa dizer qual delas está sendo apagada.
+   */
+  rotas.delete(
+    '/faturas/lancamentos/:id',
+    { schema: { params: paramsId, response: { 200: ok } } },
+    async (request) =>
+      service.excluirLancamento(app.prisma, request.params.id, request.usuario!.id),
   );
 
   /**

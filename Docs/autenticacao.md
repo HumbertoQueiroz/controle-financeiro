@@ -102,3 +102,28 @@ descobrir se um e-mail tem conta só tentando cadastrá-lo.
 | `GET /usuarios` · `POST /usuarios` · `PATCH /usuarios/:id` | `requireAdmin` | Administração de contas                                               |
 | `GET /eu/dados`                                            | `requireAuth`  | Exportação LGPD, como arquivo                                         |
 | `DELETE /eu`                                               | `requireAuth`  | Anonimização da conta — ver [lgpd.md](lgpd.md)                        |
+
+## Senha confirmada na criação
+
+Toda tela que cria senha — cadastro, convite, troca de senha e o cadastro feito pelo
+administrador — usa `ParDeSenhas`, que pede a senha duas vezes. A tela de login não: ali a
+senha já existe e errar custa uma nova tentativa.
+
+O motivo é o momento em que o erro aparece. Uma senha nova é digitada às cegas e usada só no
+acesso seguinte; um caractere trocado só se manifesta lá, quando já não há como saber o que
+foi digitado. No cadastro por convite não existe nem recuperação de senha para consertar.
+
+**A confirmação não é enviada ao servidor** e não tem `name`. Ela existe para a pessoa
+conferir; mandá-la junto daria ao backend dois campos para comparar sem necessidade.
+
+O bloqueio usa `setCustomValidity` no campo de confirmação, e não uma checagem no `onSubmit`
+de cada tela. Assim o próprio navegador recusa o envio em qualquer formulário que use o
+componente — uma verificação por tela é uma tela que um dia esquece de fazê-la.
+
+Isso exigiu `forwardRef` no `Input`, que antes não repassava referência.
+
+## Sair volta para a página inicial
+
+E não para `/entrar`. Quem saiu terminou o que vinha fazer; o formulário de login logo em
+seguida parece sessão expirada e convida a entrar de novo. Vale também depois de excluir a
+conta, onde oferecer o login seria a porta de uma casa que acabou de ser fechada.

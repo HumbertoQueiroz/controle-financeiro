@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
+  adiarLancamentoSchema,
   atualizarLancamentoSchema,
   atualizarRecorrenciaSchema,
   criarLancamentoSchema,
@@ -98,6 +99,25 @@ export async function entriesRoutes(app: FastifyInstance) {
     '/lancamentos/:id',
     { schema: { params: paramsId, response: { 200: ok } } },
     async (request) => service.excluir(app.prisma, request.params.id, request.usuario!.id),
+  );
+
+  /**
+   * Empurra o título para o mês seguinte, dos dois lados.
+   *
+   * A pagar: não paguei este mês. A receber: o amigo combinou de pagar mês que vem. Uma rota
+   * só porque a pagar e a receber são a mesma linha vista das duas pontas.
+   */
+  rotas.post(
+    '/lancamentos/:id/adiar',
+    {
+      schema: {
+        params: paramsId,
+        body: adiarLancamentoSchema,
+        response: { 200: lancamentoSchema },
+      },
+    },
+    async (request) =>
+      service.adiar(app.prisma, request.params.id, request.usuario!.id, request.body),
   );
 
   rotas.post(

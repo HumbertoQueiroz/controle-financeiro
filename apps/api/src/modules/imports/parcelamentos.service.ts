@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { deCentavos, paraCentavos } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
-import { sincronizarRepasse } from '../cards/faturas.service.js';
+import { cancelarCota, sincronizarRateio } from '../cards/faturas.service.js';
 
 const CAMPOS = {
   id: true,
@@ -81,7 +81,7 @@ export async function trocarResponsavel(
 ) {
   const parcelamento = await prisma.installment.findFirst({
     where: { id, card: { ownerUserId: donoId } },
-    select: { id: true, entries: { select: { id: true } } },
+    select: { id: true, entries: { select: { id: true, amount: true } } },
   });
 
   if (!parcelamento) {
@@ -105,15 +105,30 @@ export async function trocarResponsavel(
       data: { responsiblePersonId: pessoaId },
     });
 
-    await tx.invoiceEntry.updateMany({
-      where: { installmentId: id },
-      data: { forwardedToPersonId: pessoaId },
-    });
-
     // Cada parcela tem o próprio "a receber": trocar o responsável precisa refazer todos,
     // senão o antigo continuaria devendo as parcelas que ainda não venceram.
+    //
+    // O responsável do parcelamento é dono da parcela **inteira**: uma cota do valor cheio.
+    // As cotas antigas são canceladas antes de apagadas, senão sobraria cobrança órfã
+    // apontando para uma cota que já não existe.
     for (const parcela of parcelamento.entries) {
-      await sincronizarRepasse(tx, parcela.id);
+      const antigas = await tx.entryShare.findMany({
+        where: { entryId: parcela.id },
+        select: { id: true },
+      });
+
+      for (const cota of antigas) {
+        await cancelarCota(tx, cota.id);
+        await tx.entryShare.delete({ where: { id: cota.id } });
+      }
+
+      if (pessoaId) {
+        await tx.entryShare.create({
+          data: { entryId: parcela.id, personId: pessoaId, amount: parcela.amount },
+        });
+      }
+
+      await sincronizarRateio(tx, parcela.id);
     }
   });
 

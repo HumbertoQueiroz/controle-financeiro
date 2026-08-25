@@ -93,6 +93,101 @@ março se o `Date` "corrigisse" 31 de fevereiro sozinho, e a parcela mudaria de 
 baixa** — aquelas eram só previsão. As passadas ficam: apagá-las mudaria o caixa de meses
 anteriores retroativamente.
 
+### Assinatura cobrada no cartão
+
+`Recurrence.cardId` muda **onde** a parcela do mês nasce. Sem cartão, ela é obrigação avulsa,
+como antes — é o aluguel. Com cartão, ela nasce como `InvoiceEntry` da fatura daquele cartão,
+com `projected: true` e `recurrenceId` preenchido: a assinatura de streaming não é um título
+à parte, é uma linha da fatura.
+
+Duas coisas seriam duas cobranças do mesmo streaming no mesmo mês — a obrigação avulsa e a
+linha do extrato quando ele chegasse.
+
+**Previsto e realizado saem de graça.** A projeção soma no total da fatura, e o total da
+fatura é o `amount` da obrigação `INVOICE` — portanto o **previsto**. O `settledAmount` só se
+move quando a fatura é paga, e é o **realizado**. É esse par que responde "quanto do mês que
+vem já está comprometido" antes de o extrato existir, e é ele que a home mostra nas duas
+colunas de cada bloco.
+
+**Idempotência** pelo único `(invoiceId, recurrenceId)` somado a `skipDuplicates`. Abrir o
+orçamento duas vezes não cobra a Netflix duas vezes, nem sob concorrência entre duas abas —
+mesma garantia da parcela avulsa, chave diferente.
+
+A `paymentMethod` é forçada para `CREDIT_CARD` quando há cartão. Ela é o eixo por que a home
+separa os blocos de a pagar, e uma assinatura marcada como dinheiro apareceria no bloco
+errado cobrando numa fatura.
+
+**Encerrar** apaga as projeções **futuras** junto das parcelas futuras: são previsão de uma
+cobrança que não vai mais acontecer. As linhas já confirmadas por extrato ficam — cancelar a
+Netflix hoje não pode mudar o total de uma fatura já conferida.
+
+### A reconciliação da projeção
+
+Quando o extrato chega, `reconciliarProjecao` (em `imports.service.ts`) **atualiza** a linha
+projetada com a data, o valor e o hash reais, e a marca `projected: false`. Não insere outra.
+
+O casamento é pela **descrição da assinatura**, não pelo `dedupeHash`: o hash depende da data
+e do centavo, e a projeção nasceu com o dia do vencimento e o valor combinado. O extrato traz
+os de verdade, que quase nunca são os mesmos — reajuste de preço de streaming é o caso comum.
+
+A comparação aceita um conter o outro, com no mínimo quatro caracteres do lado curto: a
+pessoa chama a assinatura de "Netflix" e o extrato traz "NETFLIX.COM". As candidatas são só
+as projeções **daquela** fatura, quase sempre uma ou duas, então o risco de casar errado é
+pequeno — e a tela mostra o resultado antes de gravar.
+
+Atualizar em vez de apagar e criar preserva a categoria e o rateio que a pessoa já tinha
+ajustado na linha projetada.
+
+## Atrasados de meses anteriores
+
+`GET /lancamentos?...&incluirAtrasados=true` acrescenta ao recorte do mês o que venceu **antes
+dele** e segue sem baixa. É **opt-in**, e o padrão continua estrito.
+
+A razão de não ser o padrão: o orçamento delimita o mês pelo **vencimento**, e uma conta de
+agosto entrando no previsto de setembro faria o mesmo valor ser somado duas vezes no ano. A
+tela de contas é o caso oposto — ali a pergunta é "o que eu tenho para resolver", e uma dívida
+esquecida em agosto só reaparecia se alguém voltasse o mês à mão.
+
+O `where` vira um `OR` de dois ramos: o mês pedido, com a situação que o filtro mandar, e os
+anteriores **restritos a `OPEN`/`PARTIAL` dentro do próprio ramo**. A restrição precisa estar
+ali e não no filtro geral: com `situacao=TODAS`, sem ela, abrir setembro arrastaria o histórico
+inteiro de contas já pagas. Em `BAIXADAS` o ramo não existe — atrasado é, por definição, o que
+não teve baixa.
+
+A tela separa as duas listas pelo **mês do vencimento**, e não pelo campo `atrasado`: uma conta
+que vence dia 25 deste mês e já passou também está atrasada, mas pertence a este mês e sairia
+da seção sozinha na virada. O que merece seção própria é a dívida que ficou para trás.
+
+A seção fica **acima** da lista do mês e não é recolhível: é o que exige ação hoje, e
+enterrá-la embaixo faria a tela parecer em ordem com uma conta de dois meses atrás esquecida.
+O botão de adiar/pular aparece nela pelas regras de sempre — é justamente ali que ele resolve
+o caso de "conversei com o credor, fica para o mês que vem".
+
+## Adiar um título
+
+`POST /lancamentos/:id/adiar`, com `{ para?: 'AAAA-MM', motivo? }`. Ausente o mês, vai para o
+seguinte.
+
+**Move o `dueDate`; não cria outro título.** O combinado com a outra ponta mudou a data, e não
+gerou uma dívida nova. Dois títulos fariam o mesmo valor aparecer duas vezes num relatório de
+período longo, e o saldo de quem deve sairia dobrado.
+
+Uma rota só serve aos dois lados, porque a pagar e a receber são a mesma linha vista das duas
+pontas: adiar um a pagar é "não paguei este mês"; adiar um a receber é o amigo que combinou
+de pagar mês que vem. A tela só troca o rótulo — **Adiar** de um lado, **Pular** do outro.
+
+`postponedFrom` guarda o mês de origem e é gravado **uma vez**: adiar duas vezes continua
+dizendo de onde a conta veio originalmente, que é o que responde "há quanto tempo estou
+empurrando isto". `postponedCount` conta as vezes.
+
+O dia é preservado, com a mesma regra de mês curto da recorrência: dia 31 adiado para
+fevereiro cai no dia 28, senão a conta transbordaria para março e mudaria de mês sozinha.
+
+Recusa três casos: título com baixa (o dinheiro já se moveu, e mudar o vencimento jogaria um
+pagamento de agosto no orçamento de setembro), adiar para trás, e a obrigação da fatura — o
+vencimento dela vem do dia do cartão, e `sincronizarFatura` o reescreveria na alteração
+seguinte.
+
 ## Orçamento do mês
 
 `GET /orcamento?mes=AAAA-MM` — a tela inicial.
@@ -178,19 +273,66 @@ O bloco devolve `filtro`, e a tela monta `/app/a-pagar?mes=…&filtro=…`. O li
 do número que ele promete, e não numa tabela de rotas noutro arquivo que ninguém lembra de
 atualizar quando o recorte muda.
 
-### Os blocos de "a pagar" particionam a lista
+### Um bloco por forma de pagamento
 
-Por **forma de pagamento**: ou a conta sai do caixa (dinheiro, vale, permuta), ou entra na
-fatura. Nunca as duas, e nada fica de fora — os dois blocos somam exatamente o total da
-seção.
+Quatro blocos, um por forma — dinheiro, vale, cartão, permuta — e **sem agrupar**. Cada uma
+sai de um bolso diferente: o vale só paga o que ele aceita, a permuta não move dinheiro
+nenhum e o cartão só vira dinheiro no vencimento da fatura. Somadas num bloco de "caixa", a
+tela diria que saiu da conta um valor que nunca saiu.
 
-A primeira versão tinha um terceiro bloco por origem (rateio), e ele cruzava o eixo: a mesma
-pizza, paga em dinheiro num rolê, aparecia em dois blocos da mesma seção, que juntos somavam
-mais que o total logo acima. Rateio continua existindo como filtro na lista — só não é um
-irmão dos outros dois ali.
+As quatro **particionam** a lista: cobrem tudo, não se cruzam, e por isso os blocos somam
+exatamente o total da seção.
 
-Pelo mesmo motivo o filtro `caixa` lista as **três** formas que não são cartão. Faltando a
-permuta, o total do bloco deixaria de bater com o da lista que ele abre.
+Duas versões anteriores erraram aqui, e vale registrar como:
+
+- Um terceiro bloco por **origem** (rateio) cruzava o eixo: a mesma pizza, paga em dinheiro
+  num rolê, aparecia em dois blocos da mesma seção e a soma passava do total logo acima.
+  Rateio continua como filtro na lista — só não é irmão dos blocos de forma de pagamento.
+- Um bloco de "caixa" juntando dinheiro, vale e permuta escondia justamente a diferença que
+  importa entre os três, e obrigava o filtro `caixa` a repetir a mesma lista de formas em
+  dois lugares. Faltou a permuta nele uma vez, e o total do bloco deixou de bater com o da
+  lista que ele abria.
+
+Os blocos e os filtros da lista nascem da **mesma** tabela de formas de pagamento, com o
+rótulo vindo de `ROTULO_DA_FORMA_DE_PAGAMENTO`. Duas listas manuais divergiriam na primeira
+mudança.
+
+### As duas colunas de cada bloco
+
+Cada bloco de a pagar e de a receber traz, além do total em aberto, **realizado** e
+**previsto**. As duas existem por causa da assinatura projetada no cartão: ela entra no
+previsto do mês antes de o extrato chegar, e um número só faria ler como cobrança confirmada
+o que ainda é estimativa.
+
+`total` continua sendo o que falta acontecer — é o número que o bloco anuncia e o que a lista
+de destino soma.
+
+### A seção de a receber
+
+Depois da de a pagar, e com dois blocos: **a receber** e **a receber por participante**.
+
+A ordem não é arbitrária: a pergunta que abre o app é "quanto eu devo", e o que entra vem em
+seguida.
+
+A divisão é por ter contraparte pessoa, e não por origem. Cobrar de um participante é uma
+conversa; um salário cai sozinho. Somá-los num número só esconderia qual parte do mês está na
+mão de terceiros — e um título lançado à mão contra o Bruno é tão "por participante" quanto a
+cota de um rolê.
+
+### A seção de categorias mostra só o gasto de quem olha
+
+`relatorioPorCategoria` recebe `apenasMinhas`, ligado por padrão, e o dashboard usa o padrão.
+
+Uma compra rateada é dinheiro que passou pelo meu cartão mas é gasto de outra pessoa. Contá-la
+inteira inflaria a categoria de mercado com a feira do amigo, e o limite estouraria por um
+gasto que não é meu. Com `apenasMinhas`, a linha da fatura vale `amount` menos a soma das
+cotas — a mesma "sua parte" que a fatura mostra.
+
+A compra **inteiramente** repassada sai da lista em vez de virar uma linha de R$ 0,00.
+
+A tela de categorias expõe a chave num controle de duas opções, porque quem quer ver o
+movimento do cartão em vez do próprio consumo tem uma pergunta legítima. Nos dois modos, dado
+de **outro usuário** nunca entra: o recorte são as fichas de quem pediu.
 
 ### O que ficou onde
 

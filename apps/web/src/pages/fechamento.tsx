@@ -1,19 +1,74 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Printer } from '@phosphor-icons/react';
+import { ArrowLeft, DeviceMobile, Printer } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { AgendaDeFechamento, FechamentoDoParticipante, Lancamento } from '@controle/shared';
-import { deCentavos, mesPorExtenso, paraCentavos, somarCentavos } from '@controle/shared';
+import {
+  deCentavos,
+  formatarValor,
+  mesPorExtenso,
+  paraCentavos,
+  somarCentavos,
+} from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
-import { deslocarMes, formatarData, formatarMes, mesAtual } from '@/lib/utils';
+import { cn, deslocarMes, formatarData, formatarMes, mesAtual } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao } from '@/components/ui/cartao';
+import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 import { Input } from '@/components/ui/campo';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
 import { PainelDeQuitacao } from '@/features/participantes/painel-quitacao';
+
+/**
+ * O tamanho da página de cada formato de saída.
+ *
+ * **A4** é o papel, e o A4 de sempre.
+ *
+ * **Celular** é o formato em que esta folha de fato circula: um PDF enviado pelo WhatsApp e
+ * aberto no telefone. Numa página A4, o leitor do celular encaixa a largura inteira na tela,
+ * o texto fica ilegível, e quem dá zoom passa a arrastar de um lado para o outro em cada
+ * linha — foi o que motivou este segundo formato.
+ *
+ * 100mm × 180mm é quase a proporção de uma tela de celular (1:1,8 contra 9:16). Cada página
+ * cabe inteira na tela, no tamanho em que se lê, e a rolagem é só vertical.
+ *
+ * A largura também muda o **layout**: na impressão o viewport é a página, então 100mm
+ * (≈378px) fica abaixo de todos os breakpoints e a folha sai no layout de celular, que é o
+ * layout base deste app. O A4 (≈794px) passa de `sm:` e `md:` e sai no layout largo.
+ *
+ * A margem acompanha: 1,5cm dos dois lados numa folha de 10cm comeria um terço da largura.
+ */
+const FORMATOS = {
+  a4: { tamanho: '210mm 297mm', margem: '1.5cm' },
+  celular: { tamanho: '100mm 180mm', margem: '6mm' },
+} as const;
+
+/**
+ * Imprime a tela no formato escolhido.
+ *
+ * `@page` não aceita seletor, então não dá para trocar o tamanho da página com uma classe no
+ * `body`: a regra é global ao documento. O caminho é injetar a folha de estilo, imprimir, e
+ * removê-la — o navegador lê o `@page` no momento em que a impressão é montada.
+ *
+ * A remoção fica no `finally`: se a pessoa cancelar o diálogo, a regra não pode ficar
+ * pendurada e mudar o formato da próxima impressão feita de qualquer outra tela.
+ */
+function imprimir(formato: keyof typeof FORMATOS) {
+  const { tamanho, margem } = FORMATOS[formato];
+  const estilo = document.createElement('style');
+
+  estilo.textContent = `@page { size: ${tamanho}; margin: ${margem}; }`;
+  document.head.appendChild(estilo);
+
+  try {
+    window.print();
+  } finally {
+    estilo.remove();
+  }
+}
 
 /**
  * Acerto de contas com um participante.
@@ -59,10 +114,16 @@ export function Fechamento() {
     const totalAReceber = somar(aReceber);
     const totalAPagar = somar(aPagar);
 
+    // Quanto do acerto já venceu. É o número que muda o tom da conversa: R$ 500 a receber
+    // com R$ 450 vencidos não é a mesma situação de R$ 500 que ainda vão vencer.
+    const vencido = (itens: Lancamento[]) => somar(itens.filter((item) => item.atrasado));
+
     return {
       ids: [...aReceber, ...aPagar].map((item) => item.id),
       totalAReceber: deCentavos(totalAReceber),
       totalAPagar: deCentavos(totalAPagar),
+      vencidoAReceber: deCentavos(vencido(aReceber)),
+      vencidoAPagar: deCentavos(vencido(aPagar)),
       saldoEmCentavos: totalAReceber - totalAPagar,
     };
   }, [dados, desmarcados]);
@@ -81,10 +142,18 @@ export function Fechamento() {
           Pessoas
         </Link>
 
-        <Button variante="secundaria" tamanho="pequeno" onClick={() => window.print()}>
-          <Printer size={16} aria-hidden />
-          Imprimir relatório
-        </Button>
+        {/* Dois formatos, porque são dois destinos diferentes. Ver abaixo, em `imprimir`. */}
+        <div className="flex items-center gap-2">
+          <Button variante="secundaria" tamanho="pequeno" onClick={() => imprimir('celular')}>
+            <DeviceMobile size={16} aria-hidden />
+            Para o celular
+          </Button>
+
+          <Button variante="secundaria" tamanho="pequeno" onClick={() => imprimir('a4')}>
+            <Printer size={16} aria-hidden />
+            Em A4
+          </Button>
+        </div>
       </div>
 
       <div className="sem-impressao">
@@ -124,13 +193,20 @@ export function Fechamento() {
               <Resumo
                 aReceber={selecao.totalAReceber}
                 aPagar={selecao.totalAPagar}
+                vencidoAReceber={selecao.vencidoAReceber}
+                vencidoAPagar={selecao.vencidoAPagar}
                 saldo={deCentavos(selecao.saldoEmCentavos)}
                 nome={dados.participante.nome}
+                porCartao={dados.totaisPorCartao}
               />
 
+              {/* O papel vai para o participante, então os títulos falam com **ele**: o que
+                  aqui é "a receber" é, do outro lado da folha, o que ele deve. Manter o texto
+                  da tela faria quem recebe ler a própria dívida como crédito. */}
               <Secao
                 titulo="A receber"
-                descricao={`O que ${dados.participante.nome} deve a você`}
+                tituloImpresso="Você deve"
+                tom="entrada"
                 itens={dados.aReceber}
                 desmarcados={desmarcados}
                 aoAlternar={alternar}
@@ -138,20 +214,12 @@ export function Fechamento() {
 
               <Secao
                 titulo="A pagar"
-                descricao={`O que você deve a ${dados.participante.nome}`}
+                tituloImpresso="Você tem a receber"
+                tom="saida"
                 itens={dados.aPagar}
                 desmarcados={desmarcados}
                 aoAlternar={alternar}
               />
-
-              {/* Assinaturas: uma folha de acerto entre duas pessoas costuma ser assinada,
-                  e sem espaço reservado a impressão obriga a rabiscar na margem. */}
-              <div className="apenas-impressao mt-12 flex justify-between gap-8">
-                <div className="flex-1 border-t border-black pt-1 text-center text-xs">Você</div>
-                <div className="flex-1 border-t border-black pt-1 text-center text-xs">
-                  {dados.participante.nome}
-                </div>
-              </div>
 
               <Agenda
                 participanteId={id}
@@ -200,70 +268,234 @@ export function Fechamento() {
 function Resumo({
   aReceber,
   aPagar,
+  vencidoAReceber,
+  vencidoAPagar,
   saldo,
   nome,
+  porCartao,
 }: {
   aReceber: string;
   aPagar: string;
+  vencidoAReceber: string;
+  vencidoAPagar: string;
   saldo: string;
   nome: string;
+  porCartao: FechamentoDoParticipante['totaisPorCartao'];
 }) {
   const positivo = !saldo.startsWith('-');
 
   return (
     <Cartao className="flex flex-col gap-3 p-4">
-      <Linha rotulo="Total a receber" valor={aReceber} />
-      <Linha rotulo="Total a pagar" valor={aPagar} />
+      {/*
+       * O saldo abre o resumo, grande, e sem sinal.
+       *
+       * É o número da conversa — "quanto dá no fim" —, e vinha por último, do tamanho dos
+       * parciais que o compõem. Os totais que o formam ficam abaixo, para quem quiser
+       * conferir de onde ele saiu.
+       *
+       * O sinal sai porque **a frase diz melhor**: "+R$ 50" não informa quem paga quem, e
+       * "Mãe deve a você" informa. A regra de nunca deixar a cor sozinha continua valendo —
+       * o que a acompanha aqui é a frase, que é mais explícita que um `+`.
+       */}
+      <div className="flex flex-col gap-1 border-b border-borda pb-3">
+        <span className="text-sm font-medium text-texto-suave">Saldo do acerto</span>
 
-      <div className="flex items-center justify-between gap-3 border-t border-borda pt-3">
-        <div className="flex flex-col">
-          <span className="text-sm font-medium text-texto">Saldo</span>
-          {/* O sinal sozinho não diz quem paga quem. A frase diz. */}
-          <span className="text-xs text-texto-suave">
-            {saldo === '0.00'
-              ? 'As contas se anulam'
-              : positivo
-                ? `${nome} deve a você`
-                : `Você deve a ${nome}`}
-          </span>
-        </div>
+        <Valor
+          valor={saldo.replace('-', '')}
+          tom={saldo === '0.00' ? 'neutro' : positivo ? 'positivo' : 'negativo'}
+          tamanho="grande"
+        />
 
-        <Valor valor={saldo} tom="automatico" />
+        <span className="text-sm text-texto-suave">
+          {saldo === '0.00' ? (
+            'As contas se anulam'
+          ) : (
+            <>
+              {/* O papel vai para o participante: na folha, quem lê é ele. */}
+              <span className="sem-impressao">
+                {positivo ? `${nome} deve a você` : `Você deve a ${nome}`}
+              </span>
+              <span className="apenas-impressao-inline">
+                {positivo ? 'Você deve este valor' : 'Você tem este valor a receber'}
+              </span>
+            </>
+          )}
+        </span>
       </div>
+
+      {/* Os totais seguem os títulos das seções, e invertem junto na folha impressa. */}
+      <Linha
+        rotulo="Total a receber"
+        rotuloImpresso="Total que você deve"
+        tom="entrada"
+        valor={aReceber}
+        vencido={vencidoAReceber}
+      />
+      <Linha
+        rotulo="Total a pagar"
+        rotuloImpresso="Total que você tem a receber"
+        tom="saida"
+        valor={aPagar}
+        vencido={vencidoAPagar}
+      />
+
+      {/* Quanto vem de cada cartão, logo abaixo dos totais. É a pergunta que se faz antes de
+          conferir linha por linha: "o que é do Nubank" — e somar as compras à mão para
+          chegar nesse número é justamente o trabalho que o resumo existe para poupar. */}
+      {porCartao.length > 0 && (
+        <div className="flex flex-col gap-2 border-t border-borda pt-3">
+          <span className="text-xs font-medium uppercase tracking-wide text-texto-suave">
+            Por cartão
+          </span>
+
+          {porCartao.map((cartao) => (
+            <div key={cartao.cartaoId} className="flex items-center justify-between gap-3">
+              <span className="flex min-w-0 items-center gap-2 text-sm text-texto-suave">
+                <PontoDeCor cor={cartao.cor} className="size-2" />
+                <span className="truncate">{cartao.nome}</span>
+              </span>
+
+              <Valor valor={cartao.total} />
+            </div>
+          ))}
+        </div>
+      )}
     </Cartao>
   );
 }
 
-function Linha({ rotulo, valor }: { rotulo: string; valor: string }) {
+function Linha({
+  rotulo,
+  rotuloImpresso,
+  tom,
+  valor,
+  vencido,
+}: {
+  rotulo: string;
+  /** O mesmo rótulo dito para quem recebe a folha, onde os lados se invertem. */
+  rotuloImpresso?: string;
+  /**
+   * De que lado do dinheiro a linha está, para a cor.
+   *
+   * A mesma do título da seção correspondente: o total e a lista que ele resume precisam se
+   * reconhecer de relance, e um rótulo cinza no resumo não se liga ao "A receber" azul logo
+   * abaixo. Ausente é neutro — o "Por cartão" não tem lado.
+   */
+  tom?: 'entrada' | 'saida';
+  valor: string;
+  /** Quanto do total já venceu. Some quando é zero — não há o que separar. */
+  vencido?: string;
+}) {
+  const temVencido = vencido !== undefined && vencido !== '0.00';
+
   return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-sm text-texto-suave">{rotulo}</span>
-      <Valor valor={valor} />
+    <div className="flex flex-col gap-0.5">
+      <div className="flex items-center justify-between gap-3">
+        <span
+          className={cn(
+            'text-sm font-medium',
+            tom === 'entrada'
+              ? 'text-entrada'
+              : tom === 'saida'
+                ? 'text-saida'
+                : 'text-texto-suave',
+          )}
+        >
+          {rotuloImpresso ? (
+            <>
+              <span className="sem-impressao">{rotulo}</span>
+              <span className="apenas-impressao-inline">{rotuloImpresso}</span>
+            </>
+          ) : (
+            rotulo
+          )}
+        </span>
+        <Valor valor={valor} />
+      </div>
+
+      {/* O quanto do total já venceu, quando há. R$ 500 a receber com R$ 450 vencidos não é
+          a mesma situação de R$ 500 que ainda vão vencer, e o total sozinho não distingue. */}
+      {temVencido && (
+        <span className="text-xs text-negativo">
+          {formatarValor(vencido)} já vencido{vencido === valor ? ' (tudo)' : ''}
+        </span>
+      )}
     </div>
   );
 }
 
 function Secao({
   titulo,
-  descricao,
+  tituloImpresso,
+  tom,
   itens,
   desmarcados,
   aoAlternar,
 }: {
   titulo: string;
-  descricao: string;
+  /** O mesmo título dito para quem recebe a folha, onde os lados se invertem. */
+  tituloImpresso: string;
+  tom: 'entrada' | 'saida';
   itens: Lancamento[];
   desmarcados: Set<string>;
   aoAlternar: (id: string) => void;
 }) {
   if (itens.length === 0) return null;
 
+  // O que já venceu vem antes: numa conversa de acerto, é por essas contas que se começa.
+  const vencidos = itens.filter((item) => item.atrasado);
+  const doMes = itens.filter((item) => !item.atrasado);
+
   return (
-    <section className="flex flex-col gap-2">
-      <div className="flex flex-col gap-0.5">
-        <h2 className="text-base font-semibold text-texto">{titulo}</h2>
-        <p className="text-xs text-texto-suave">{descricao}</p>
-      </div>
+    <section className="flex flex-col gap-3">
+      <h2
+        className={cn('text-lg font-semibold', tom === 'entrada' ? 'text-entrada' : 'text-saida')}
+      >
+        {/* Os dois textos no mesmo lugar, um por meio: quem editar um vê o outro ao lado, e
+            não há como corrigir o da tela esquecendo o do papel. */}
+        <span className="sem-impressao">{titulo}</span>
+        <span className="apenas-impressao-inline">{tituloImpresso}</span>
+      </h2>
+
+      {vencidos.length > 0 && (
+        <Grupo
+          titulo="Vencidos"
+          itens={vencidos}
+          desmarcados={desmarcados}
+          aoAlternar={aoAlternar}
+        />
+      )}
+
+      {doMes.length > 0 && (
+        <Grupo
+          // O rótulo do grupo do mês só aparece quando há vencidos acima: sozinho, ele
+          // repetiria o mês que o cabeçalho da folha já anuncia.
+          titulo={vencidos.length > 0 ? 'A vencer' : null}
+          itens={doMes}
+          desmarcados={desmarcados}
+          aoAlternar={aoAlternar}
+        />
+      )}
+    </section>
+  );
+}
+
+function Grupo({
+  titulo,
+  itens,
+  desmarcados,
+  aoAlternar,
+}: {
+  titulo: string | null;
+  itens: Lancamento[];
+  desmarcados: Set<string>;
+  aoAlternar: (id: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      {titulo && (
+        <h3 className="text-xs font-medium uppercase tracking-wide text-texto-suave">{titulo}</h3>
+      )}
 
       <ul className="flex flex-col gap-2">
         {itens.map((item) => {
@@ -288,12 +520,34 @@ function Secao({
 
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <span className="truncate text-sm text-texto">{item.descricao}</span>
+
+                  {/* As duas datas, porque respondem coisas diferentes: **quando foi** é o
+                      que identifica o gasto para quem confere o papel, e **quando vence** é
+                      o que decide se está atrasado. Uma compra de 3 de agosto no cartão
+                      vence em 6 de setembro, e só o vencimento não diz que gasto foi esse. */}
                   <span className="text-xs text-texto-suave">
-                    Vence {formatarData(item.vencimento)}
+                    Lançado {formatarData(item.dataDoLancamento)} · vence{' '}
+                    {formatarData(item.vencimento)}
                     {item.atrasado && ' · atrasado'}
                     {item.status === 'PARTIAL' && ' · parcial'}
                     {!incluido && ' · fora deste fechamento'}
                   </span>
+
+                  {/* De qual cartão veio, e de qual fatura dele. Sem o cartão, quem racha
+                      dois cartões com a mesma pessoa não sabe onde conferir; sem o mês, não
+                      sabe qual fatura abrir — um fechamento junta o que está em aberto de
+                      vários meses. */}
+                  {item.cartao && (
+                    <span className="flex items-center gap-1.5 text-xs text-texto-suave">
+                      <PontoDeCor cor={item.cartaoCor} className="size-2" />
+                      {/* Sem `capitalize` aqui: ele age palavra a palavra e sairia "Fatura
+                          De Setembro De 2026". No meio da frase, o mês fica em minúscula. */}
+                      <span>
+                        {item.cartao}
+                        {item.mesDaFatura && ` · fatura de ${formatarMes(item.mesDaFatura)}`}
+                      </span>
+                    </span>
+                  )}
                 </div>
 
                 <Valor valor={item.restante} />
@@ -302,7 +556,7 @@ function Secao({
           );
         })}
       </ul>
-    </section>
+    </div>
   );
 }
 

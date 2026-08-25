@@ -9,6 +9,7 @@ interface Contexto {
   entrar: (email: string, senha: string) => Promise<UsuarioAutenticado>;
   sair: () => Promise<void>;
   recarregar: () => Promise<unknown>;
+  atualizarCor: (cor: string | null) => Promise<UsuarioAutenticado>;
 }
 
 const AuthContext = createContext<Contexto | null>(null);
@@ -52,6 +53,15 @@ export function ProvedorDeAutenticacao({ children }: { children: ReactNode }) {
     },
 
     recarregar: () => clienteDeQuery.invalidateQueries({ queryKey: ['sessao'] }),
+
+    atualizarCor: async (cor: string | null) => {
+      const usuario = await api.patch<UsuarioAutenticado>('/auth/eu', { cor });
+      clienteDeQuery.setQueryData(['sessao'], usuario);
+      // Invalidar as pessoas também, porque a cor de quem é você deve se atualizar na tela.
+      await clienteDeQuery.invalidateQueries({ queryKey: ['pessoas'] });
+
+      return usuario;
+    },
   };
 
   return <AuthContext.Provider value={valor}>{children}</AuthContext.Provider>;

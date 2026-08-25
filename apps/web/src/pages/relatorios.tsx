@@ -62,7 +62,11 @@ export function Relatorios() {
 
   return (
     <>
-      <TituloDaSecao titulo="Relatórios" descricao="Suas contas a pagar e a receber" />
+      <TituloDaSecao
+        titulo="Relatórios"
+        descricao="Suas contas a pagar e a receber"
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
+      />
 
       <div className="flex flex-wrap gap-2">
         {/* Os três modos que o README pede, como abas de toque confortável */}

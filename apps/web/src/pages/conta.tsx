@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
-import { CampoDeSenha } from '@/components/ui/campo-de-senha';
+import { ParDeSenhas } from '@/components/ui/par-de-senhas';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Painel } from '@/components/ui/painel';
 
@@ -38,7 +38,9 @@ export function Conta() {
     mutationFn: () => api.delete('/eu'),
     onSuccess: async () => {
       await sair();
-      navegar('/entrar', { replace: true });
+      // Depois de excluir a conta, mandar para o login seria oferecer a porta de uma casa
+      // que acabou de ser fechada.
+      navegar('/', { replace: true });
     },
     onError: (falha) =>
       setErro(falha instanceof Error ? falha.message : 'Não foi possível excluir'),
@@ -56,7 +58,11 @@ export function Conta() {
 
   return (
     <>
-      <TituloDaSecao titulo="Minha conta" descricao={usuario?.email} />
+      <TituloDaSecao
+        titulo="Minha conta"
+        descricao={usuario?.email}
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
+      />
 
       {precisaTrocar && (
         <Cartao className="border-atencao/40 bg-superficie-2 p-4">
@@ -82,7 +88,7 @@ export function Conta() {
             )}
           </Campo>
 
-          <CampoDeSenha rotulo="Nova senha" name="novaSenha" required />
+          <ParDeSenhas rotulo="Nova senha" name="novaSenha" />
 
           {mensagem && <p className="text-sm text-positivo">{mensagem}</p>}
           {erro && (

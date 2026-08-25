@@ -342,9 +342,11 @@ export async function aceitarConvite(
       usuarioId = criado.id;
       papel = 'USER';
 
+      // Nome "Eu": é o apelido no rateio e na fatura do próprio usuário, e ele mesmo pode
+      // trocá-lo depois em Pessoas.
       await tx.person.create({
         data: {
-          name: dados.nome,
+          name: 'Eu',
           email: convite.email,
           ownerId: criado.id,
           userId: criado.id,

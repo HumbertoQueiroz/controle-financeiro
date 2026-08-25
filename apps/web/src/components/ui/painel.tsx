@@ -1,4 +1,4 @@
-import { CaretDown, X } from '@phosphor-icons/react';
+import { ArrowLeft, CaretDown, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
@@ -113,7 +113,24 @@ export function Painel({
         )}
       >
         <div className="flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-1">
+          {/*
+           * Voltar à esquerda no celular, fechar à direita no desktop — a mesma ação, com o
+           * gesto que cada tamanho espera.
+           *
+           * No celular o painel sobe de baixo e **ocupa a tela**: ele se lê como uma tela
+           * nova, e sair dela é "voltar". O X à direita, além de ficar longe do polegar, diz
+           * "descartar" onde a pessoa só quer recuar um passo.
+           */}
+          <button
+            type="button"
+            onClick={aoFechar}
+            aria-label="Voltar"
+            className="-ml-2 -mt-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-texto-suave transition-colors hover:bg-superficie-2 hover:text-texto sm:hidden"
+          >
+            <ArrowLeft size={20} aria-hidden />
+          </button>
+
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
             <h2 className="text-base font-semibold text-texto">{titulo}</h2>
             {descricao && <p className="text-sm text-texto-suave">{descricao}</p>}
           </div>
@@ -122,7 +139,7 @@ export function Painel({
             type="button"
             onClick={aoFechar}
             aria-label="Fechar"
-            className="-m-2 flex h-11 w-11 items-center justify-center rounded-full text-texto-suave transition-colors hover:bg-superficie-2 hover:text-texto"
+            className="-m-2 hidden h-11 w-11 shrink-0 items-center justify-center rounded-full text-texto-suave transition-colors hover:bg-superficie-2 hover:text-texto sm:flex"
           >
             <X size={20} aria-hidden />
           </button>

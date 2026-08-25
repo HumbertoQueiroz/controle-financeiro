@@ -1,15 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowCounterClockwise, Check, Receipt, Trash } from '@phosphor-icons/react';
+import {
+  ArrowCounterClockwise,
+  CalendarPlus,
+  Check,
+  PencilSimple,
+  Receipt,
+  Trash,
+} from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
 import type { Lancamento, ResumoDeContas } from '@controle/shared';
 import { deCentavos, formatarValor, paraCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { formatarData, hoje } from '@/lib/utils';
+import { deslocarMes, formatarData, formatarMes, hoje } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao } from '@/components/ui/cartao';
 import { Painel } from '@/components/ui/painel';
+import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { Valor } from '@/components/ui/valor';
+import { PainelDeLancamento } from '@/features/lancamentos/painel-de-lancamento';
 
 const ROTULO_DA_ORIGEM: Record<Lancamento['origem'], string> = {
   INVOICE: 'Fatura',
@@ -19,10 +28,32 @@ const ROTULO_DA_ORIGEM: Record<Lancamento['origem'], string> = {
   MANUAL: 'Avulso',
 };
 
+type Pagamento = Lancamento['pagamentos'][number];
+
+/**
+ * A mensagem de uma mutação que falhou, para o painel de confirmação mostrar.
+ *
+ * O painel precisa de `string | null`, e não do objeto de erro: enquanto não houve falha o
+ * lugar do aviso fica vazio, e não com um "undefined" qualquer ocupando espaço.
+ */
+function erroDa(mutacao: { isError: boolean; error: unknown }, padrao: string) {
+  if (!mutacao.isError) return null;
+
+  return mutacao.error instanceof Error ? mutacao.error.message : padrao;
+}
+
 export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
   const clienteDeQuery = useQueryClient();
   const [baixando, setBaixando] = useState<Lancamento | null>(null);
   const [detalhando, setDetalhando] = useState<string | null>(null);
+  const [editando, setEditando] = useState<Lancamento | null>(null);
+  const [adiando, setAdiando] = useState<Lancamento | null>(null);
+  const [estornando, setEstornando] = useState<Lancamento | null>(null);
+  const [excluindo, setExcluindo] = useState<Lancamento | null>(null);
+  const [removendoPagamento, setRemovendoPagamento] = useState<{
+    lancamento: Lancamento;
+    pagamento: Pagamento;
+  } | null>(null);
 
   // O painel lê da lista, e não de uma cópia guardada no estado: confirmar um pagamento
   // atualiza a lista, e uma cópia congelada continuaria mostrando "pendente" depois disso.
@@ -39,12 +70,32 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
 
   const estornar = useMutation({
     mutationFn: (id: string) => api.delete(`/lancamentos/${id}/baixa`),
-    onSuccess: invalidar,
+    onSuccess: async () => {
+      await invalidar();
+      setEstornando(null);
+    },
   });
 
   const excluir = useMutation({
     mutationFn: (id: string) => api.delete(`/lancamentos/${id}`),
-    onSuccess: invalidar,
+    onSuccess: async () => {
+      await invalidar();
+      setExcluindo(null);
+    },
+  });
+
+  /**
+   * Remover um pagamento vive aqui, e não dentro do painel de histórico, porque a
+   * confirmação **substitui** aquele painel em vez de abrir por cima dele — e quem sabe
+   * reabrir o histórico depois do cancelamento é quem controla `detalhando`.
+   */
+  const removerPagamento = useMutation({
+    mutationFn: ({ lancamentoId, pagamentoId }: { lancamentoId: string; pagamentoId: string }) =>
+      api.delete(`/lancamentos/${lancamentoId}/pagamentos/${pagamentoId}`),
+    onSuccess: async () => {
+      await invalidar();
+      setRemovendoPagamento(null);
+    },
   });
 
   return (
@@ -83,6 +134,25 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
                       Vence {formatarData(item.vencimento)}
                       {item.dataDaBaixa && ` · baixado em ${formatarData(item.dataDaBaixa)}`}
                     </p>
+
+                    {/* De onde o título veio, quando não nasceu neste mês.
+                        Sem a marca, quem abre o mês encontra uma conta que não esperava e
+                        não tem como saber que ela foi empurrada de propósito. */}
+                    {item.adiadoDe && (
+                      <p className="text-xs text-texto-suave">
+                        Adiado de {formatarMes(item.adiadoDe)}
+                        {item.vezesAdiado > 1 && ` · ${item.vezesAdiado}ª vez`}
+                      </p>
+                    )}
+
+                    {/* A observação aparece na lista, e não só na edição: ela existe para
+                        ser relida meses depois, e escondê-la atrás de um clique é o mesmo
+                        que não a ter. */}
+                    {item.observacao && (
+                      <p className="whitespace-pre-line text-xs italic text-texto-suave">
+                        {item.observacao}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 flex-col items-end gap-1">
@@ -124,7 +194,10 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
                     <Button
                       variante="secundaria"
                       tamanho="pequeno"
-                      onClick={() => estornar.mutate(item.id)}
+                      onClick={() => {
+                        estornar.reset();
+                        setEstornando(item);
+                      }}
                     >
                       <ArrowCounterClockwise size={16} aria-hidden />
                       Estornar baixa
@@ -147,11 +220,42 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
                     </Button>
                   )}
 
+                  {/* Editar exige só `editavel` — o que vem de fatura, rateio ou recorrência
+                      se corrige na origem. Diferente de excluir, editar segue valendo com
+                      pagamento registrado: a descrição e a observação continuam corrigíveis,
+                      e é o painel que tranca o valor. */}
+                  {item.editavel && (
+                    <Button
+                      variante="secundaria"
+                      tamanho="pequeno"
+                      onClick={() => setEditando(item)}
+                    >
+                      <PencilSimple size={16} aria-hidden />
+                      Editar
+                    </Button>
+                  )}
+
+                  {/* Adiar move o vencimento, e por isso não cabe onde a data já é fato
+                      consumado (baixa) nem onde ela pertence a outro documento (fatura). */}
+                  {!baixado && item.origem !== 'INVOICE' && (
+                    <Button
+                      variante="secundaria"
+                      tamanho="pequeno"
+                      onClick={() => setAdiando(item)}
+                    >
+                      <CalendarPlus size={16} aria-hidden />
+                      {item.direcao === 'PAYABLE' ? 'Adiar' : 'Pular'}
+                    </Button>
+                  )}
+
                   {item.editavel && !baixado && item.valorLiquidado === '0' && (
                     <Button
                       variante="fantasma"
                       tamanho="pequeno"
-                      onClick={() => excluir.mutate(item.id)}
+                      onClick={() => {
+                        excluir.reset();
+                        setExcluindo(item);
+                      }}
                     >
                       <Trash size={16} aria-hidden />
                       Excluir
@@ -174,8 +278,200 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
         lancamento={detalhado}
         aoFechar={() => setDetalhando(null)}
         aoConcluir={invalidar}
+        aoPedirRemocao={(lancamento, pagamento) => {
+          removerPagamento.reset();
+          // Fecha o histórico antes de confirmar: um painel sobre o outro dividiria o Escape
+          // entre os dois e devolveria a rolagem do fundo ao fechar só o de cima.
+          setDetalhando(null);
+          setRemovendoPagamento({ lancamento, pagamento });
+        }}
       />
+
+      {/* Montado só com o título em mão, e com `key` nele: os campos do formulário são não
+          controlados, então é a montagem que carrega os valores — sem a chave, abrir o
+          segundo título mostraria os dados do primeiro. */}
+      {editando && (
+        <PainelDeLancamento
+          key={editando.id}
+          aberto
+          aoFechar={() => setEditando(null)}
+          direcao={editando.direcao}
+          lancamento={editando}
+        />
+      )}
+
+      <PainelDeAdiamento
+        lancamento={adiando}
+        aoFechar={() => setAdiando(null)}
+        aoConcluir={invalidar}
+      />
+
+      <PainelDeConfirmacao
+        aberto={excluindo !== null}
+        aoFechar={() => setExcluindo(null)}
+        titulo="Excluir lançamento"
+        descricao="O lançamento sai da lista e do orçamento do mês. Não dá para desfazer: para tê-lo de volta é preciso lançar tudo de novo."
+        rotuloDeConfirmar="Excluir lançamento"
+        emAndamento={excluir.isPending}
+        erro={erroDa(excluir, 'Não foi possível excluir')}
+        aoConfirmar={() => excluir.mutate(excluindo!.id)}
+      >
+        <p className="text-sm text-texto">
+          <strong>{excluindo?.descricao}</strong> — {formatarValor(excluindo?.valor ?? '0')}
+        </p>
+      </PainelDeConfirmacao>
+
+      <PainelDeConfirmacao
+        aberto={estornando !== null}
+        aoFechar={() => setEstornando(null)}
+        titulo="Estornar baixa"
+        descricao="Todos os pagamentos deste título são apagados, inclusive os que ainda aguardavam confirmação, e ele volta a aparecer como previsto."
+        rotuloDeConfirmar="Estornar baixa"
+        rotuloEmAndamento="Estornando…"
+        emAndamento={estornar.isPending}
+        erro={erroDa(estornar, 'Não foi possível estornar')}
+        aoConfirmar={() => estornar.mutate(estornando!.id)}
+      >
+        <p className="text-sm text-texto">
+          <strong>{estornando?.descricao}</strong> — {formatarValor(estornando?.valor ?? '0')}
+          {estornando && estornando.pagamentos.length > 1
+            ? ` · ${estornando.pagamentos.length} pagamentos`
+            : ''}
+        </p>
+
+        {/* O caminho mais brando fica escrito aqui: quem só quer desfazer um pagamento
+            errado não precisa apagar os outros junto. */}
+        <p className="text-sm text-texto-suave">
+          Para desfazer só um deles, abra Pagamentos e remova aquele pagamento.
+        </p>
+      </PainelDeConfirmacao>
+
+      <PainelDeConfirmacao
+        aberto={removendoPagamento !== null}
+        // Cancelar devolve ao histórico de onde a pessoa veio, e não à lista: o painel foi
+        // fechado só para dar lugar a esta pergunta.
+        aoFechar={() => {
+          setDetalhando(removendoPagamento?.lancamento.id ?? null);
+          setRemovendoPagamento(null);
+        }}
+        titulo="Remover pagamento"
+        descricao={
+          removendoPagamento?.pagamento.confirmado
+            ? 'Este pagamento é apagado e o valor volta a faltar no título. Os outros pagamentos ficam como estão.'
+            : 'Este pagamento é apagado. Ele ainda não tinha sido confirmado, então o que falta no título não muda — some o anúncio de que o dinheiro foi enviado.'
+        }
+        rotuloDeConfirmar="Remover pagamento"
+        rotuloEmAndamento="Removendo…"
+        emAndamento={removerPagamento.isPending}
+        erro={erroDa(removerPagamento, 'Não foi possível remover')}
+        aoConfirmar={() =>
+          removerPagamento.mutate({
+            lancamentoId: removendoPagamento!.lancamento.id,
+            pagamentoId: removendoPagamento!.pagamento.id,
+          })
+        }
+      >
+        {removendoPagamento && (
+          <p className="text-sm text-texto">
+            {formatarData(removendoPagamento.pagamento.pagoEm)} —{' '}
+            {formatarValor(removendoPagamento.pagamento.valor)} em{' '}
+            <strong>{removendoPagamento.lancamento.descricao}</strong>
+          </p>
+        )}
+      </PainelDeConfirmacao>
     </>
+  );
+}
+
+/**
+ * Adiar (a pagar) ou pular (a receber): a mesma ação vista dos dois lados.
+ *
+ * Confirmação com o mês de destino escrito, porque a ação some da tela atual — o título sai
+ * do mês que está aberto e reaparece no seguinte. Sem dizer para onde foi, parece que
+ * desapareceu.
+ */
+function PainelDeAdiamento({
+  lancamento,
+  aoFechar,
+  aoConcluir,
+}: {
+  lancamento: Lancamento | null;
+  aoFechar: () => void;
+  aoConcluir: () => Promise<unknown>;
+}) {
+  const [motivo, setMotivo] = useState('');
+  const [erro, setErro] = useState<string | null>(null);
+
+  const aPagar = lancamento?.direcao === 'PAYABLE';
+  // A API já assume o mês seguinte quando `para` não vai; aqui o cálculo é só para dizer
+  // à pessoa qual mês é esse antes de ela confirmar.
+  const destino = lancamento ? deslocarMes(String(lancamento.vencimento).slice(0, 7), 1) : '';
+
+  const adiar = useMutation({
+    mutationFn: () =>
+      api.post(
+        `/lancamentos/${lancamento!.id}/adiar`,
+        motivo.trim() ? { motivo: motivo.trim() } : {},
+      ),
+    onSuccess: async () => {
+      setErro(null);
+      setMotivo('');
+      await aoConcluir();
+      aoFechar();
+    },
+    onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível adiar'),
+  });
+
+  return (
+    <Painel
+      aberto={Boolean(lancamento)}
+      aoFechar={aoFechar}
+      titulo={aPagar ? 'Adiar para o próximo mês?' : 'Pular para o próximo mês?'}
+      descricao={
+        lancamento
+          ? `${lancamento.descricao} — ${formatarValor(lancamento.valor)} passa a vencer em ${formatarMes(destino)}, no mesmo dia. O título é o mesmo, e sai do mês atual.`
+          : undefined
+      }
+      rodape={
+        <>
+          <Button variante="secundaria" onClick={aoFechar}>
+            Cancelar
+          </Button>
+          <Button onClick={() => adiar.mutate()} disabled={adiar.isPending}>
+            {adiar.isPending
+              ? 'Movendo…'
+              : aPagar
+                ? 'Adiar para ' + formatarMes(destino)
+                : 'Pular para ' + formatarMes(destino)}
+          </Button>
+        </>
+      }
+    >
+      <Campo
+        rotulo="Motivo (opcional)"
+        auxilio={
+          aPagar
+            ? 'Vira observação do título. Em dezembro ninguém lembra por que a conta andou.'
+            : 'Vira observação do título — o combinado com quem vai pagar.'
+        }
+      >
+        {(id) => (
+          <Input
+            id={id}
+            value={motivo}
+            onChange={(evento) => setMotivo(evento.target.value)}
+            maxLength={200}
+            placeholder={aPagar ? 'Sem saldo este mês' : 'Ele paga junto com a de outubro'}
+          />
+        )}
+      </Campo>
+
+      {erro && (
+        <p role="alert" className="pt-3 text-sm text-negativo">
+          {erro}
+        </p>
+      )}
+    </Painel>
   );
 }
 
@@ -190,26 +486,19 @@ function PainelDePagamentos({
   lancamento,
   aoFechar,
   aoConcluir,
+  aoPedirRemocao,
 }: {
   lancamento: Lancamento | null;
   aoFechar: () => void;
   aoConcluir: () => Promise<unknown>;
+  /** Remover é destrutivo e passa por confirmação — que quem monta este painel apresenta. */
+  aoPedirRemocao: (lancamento: Lancamento, pagamento: Pagamento) => void;
 }) {
   const [erro, setErro] = useState<string | null>(null);
 
   const confirmar = useMutation({
     mutationFn: (pagamentoId: string) =>
       api.post(`/lancamentos/${lancamento!.id}/pagamentos/${pagamentoId}/confirmar`, {}),
-    onSuccess: async () => {
-      setErro(null);
-      await aoConcluir();
-    },
-    onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível'),
-  });
-
-  const remover = useMutation({
-    mutationFn: (pagamentoId: string) =>
-      api.delete(`/lancamentos/${lancamento!.id}/pagamentos/${pagamentoId}`),
     onSuccess: async () => {
       setErro(null);
       await aoConcluir();
@@ -282,8 +571,7 @@ function PainelDePagamentos({
               <Button
                 variante="fantasma"
                 tamanho="pequeno"
-                onClick={() => remover.mutate(pagamento.id)}
-                disabled={remover.isPending}
+                onClick={() => aoPedirRemocao(lancamento, pagamento)}
               >
                 <Trash size={16} aria-hidden />
                 {lancamento.podeConfirmarPagamentos && !pagamento.confirmado

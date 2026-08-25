@@ -15,7 +15,7 @@ import type {
 } from '@controle/shared';
 import { formatarValor } from '@controle/shared';
 import { api } from '@/lib/api';
-import { cn, deslocarMes, mesAtual } from '@/lib/utils';
+import { cn, deslocarMes, mesDeTrabalho } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro } from '@/components/ui/estados';
@@ -32,7 +32,7 @@ import { Valor } from '@/components/ui/valor';
  * assim que se perde a confiança num sistema de dinheiro.
  */
 export function Dashboard() {
-  const [mes, setMes] = useParametroDaUrl('mes', mesAtual());
+  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
 
   const dashboard = useQuery({
     queryKey: ['dashboard', mes],
@@ -106,6 +106,24 @@ export function Dashboard() {
             }))}
           />
 
+          {/* O outro lado do mês, depois do a pagar: a pergunta que abre o app é "quanto eu
+              devo", e o que entra vem em seguida. Dois blocos porque cobrar de alguém
+              depende de uma conversa e um salário não depende de nada. */}
+          <Secao
+            titulo="A receber"
+            Icone={ArrowDown}
+            total={dados.aReceber.total}
+            tom="entrada"
+            blocos={dados.aReceber.blocos.map((bloco) => ({
+              ...bloco,
+              tom: 'entrada' as const,
+              destino:
+                bloco.chave === 'a-receber-participantes'
+                  ? `/app/participantes?mes=${mes}`
+                  : `/app/a-receber?mes=${mes}`,
+            }))}
+          />
+
           <Secao
             titulo="Por categoria"
             Icone={SquaresFour}
@@ -137,7 +155,7 @@ export function Dashboard() {
             blocos={[
               {
                 chave: 'a-receber',
-                titulo: 'Têm a pagar a você',
+                titulo: 'Receber',
                 total: dados.participantes.aReceber.total,
                 quantidade: dados.participantes.aReceber.quantidade,
                 linhas: dados.participantes.aReceber.linhas,
@@ -146,7 +164,7 @@ export function Dashboard() {
               },
               {
                 chave: 'a-pagar',
-                titulo: 'Você tem a pagar',
+                titulo: 'Pagar',
                 total: dados.participantes.aPagar.total,
                 quantidade: dados.participantes.aPagar.quantidade,
                 linhas: dados.participantes.aPagar.linhas,
@@ -201,9 +219,18 @@ function CartaoDeSaldo({
   );
 }
 
-type BlocoDaTela = Omit<BlocoDoDashboard, 'filtro'> & {
+/**
+ * Um bloco já com o destino resolvido.
+ *
+ * `realizado` e `previsto` são opcionais porque só os blocos de a pagar e a receber os têm:
+ * eles saem de lançamentos com baixa, e categoria e participante são recortes de outra
+ * natureza — não existe "categoria realizada".
+ */
+type BlocoDaTela = Omit<BlocoDoDashboard, 'filtro' | 'realizado' | 'previsto'> & {
   destino: string;
   tom?: 'entrada' | 'saida';
+  realizado?: string;
+  previsto?: string;
 };
 
 function Secao({
@@ -269,6 +296,28 @@ function Bloco({ bloco }: { bloco: BlocoDaTela }) {
           {formatarValor(bloco.total)}
         </span>
       </div>
+
+      {/* Realizado e previsto lado a lado, abaixo do total em aberto.
+
+          As duas colunas existem por causa da assinatura projetada no cartão: ela entra no
+          previsto do mês antes de o extrato chegar. Um número só faria ler como cobrança
+          confirmada o que ainda é estimativa — e é essa diferença que decide se dá para
+          contar com o dinheiro. */}
+      {bloco.realizado !== undefined && bloco.previsto !== undefined && (
+        <div className="flex gap-4 border-b border-borda pb-2">
+          {[
+            { rotulo: 'Realizado', valor: bloco.realizado },
+            { rotulo: 'Previsto', valor: bloco.previsto },
+          ].map(({ rotulo, valor }) => (
+            <div key={rotulo} className="flex flex-col gap-0.5">
+              <span className="text-[11px] text-texto-suave">{rotulo}</span>
+              <span className="text-xs font-medium tabular-nums text-texto-suave">
+                {formatarValor(valor)}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
 
       <ul className="flex flex-col gap-1.5">
         {bloco.linhas.map((linha) => (

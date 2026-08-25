@@ -92,7 +92,10 @@ export function AppShell() {
 
   const aoSair = async () => {
     await sair();
-    navegar('/entrar', { replace: true });
+    // A home, e não a tela de entrar: quem saiu terminou o que vinha fazer. Cair no
+    // formulário de login parece que a sessão expirou e convida a entrar de novo, que é o
+    // oposto do que a pessoa acabou de pedir.
+    navegar('/', { replace: true });
   };
 
   return (

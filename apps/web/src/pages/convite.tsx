@@ -7,6 +7,7 @@ import { AceiteDeTermos } from '@/components/aceite-de-termos';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
 import { CampoDeSenha } from '@/components/ui/campo-de-senha';
+import { ParDeSenhas } from '@/components/ui/par-de-senhas';
 import { Cartao } from '@/components/ui/cartao';
 import { Carregando, Erro } from '@/components/ui/estados';
 
@@ -107,14 +108,14 @@ export function Convite() {
                   {(id) => <Input id={id} name="nome" autoComplete="name" required autoFocus />}
                 </Campo>
 
-                <CampoDeSenha
-                  rotulo={convite.data.jaTemConta ? 'Sua senha' : 'Crie uma senha'}
-                  name="senha"
-                  // Quem já tem conta está se autenticando, não criando senha: cobrar a
-                  // régua aqui exigiria trocar a senha para aceitar um convite.
-                  exigirForca={!convite.data.jaTemConta}
-                  required
-                />
+                {/* Quem já tem conta está se autenticando, não criando senha: nem a régua
+                    nem a confirmação fazem sentido — cobrá-las exigiria trocar a senha
+                    para aceitar um convite. */}
+                {convite.data.jaTemConta ? (
+                  <CampoDeSenha rotulo="Sua senha" name="senha" exigirForca={false} required />
+                ) : (
+                  <ParDeSenhas rotulo="Senha" />
+                )}
 
                 <AceiteDeTermos />
 

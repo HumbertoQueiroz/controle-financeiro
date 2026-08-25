@@ -9,6 +9,7 @@ import { useParametroDaUrl } from '@/lib/url';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
+import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 import { Valor } from '@/components/ui/valor';
 
 /**
@@ -44,6 +45,7 @@ export function Participantes() {
   return (
     <>
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Participantes"
         descricao="Quanto cada pessoa deve a você, e quanto você deve a cada uma, até o fim do mês."
       />
@@ -93,6 +95,8 @@ export function Participantes() {
             <li key={item.id}>
               <Link to={`/app/pessoas/${item.id}/fechamento?mes=${mes}`}>
                 <Cartao className="flex min-h-14 items-center gap-3 p-4 transition-colors hover:bg-superficie-2">
+                  <PontoDeCor cor={item.cor} />
+
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className="truncate font-medium text-texto">{item.nome}</span>
                     <span className="text-xs text-texto-suave">
@@ -134,8 +138,9 @@ export function Participantes() {
               <li key={item.id}>
                 <Link
                   to={`/app/pessoas/${item.id}/fechamento?mes=${mes}`}
-                  className="flex min-h-11 items-center rounded-full border border-borda px-4 text-sm text-texto-suave transition-colors hover:bg-superficie-2 hover:text-texto"
+                  className="flex min-h-11 items-center gap-2 rounded-full border border-borda px-4 text-sm text-texto-suave transition-colors hover:bg-superficie-2 hover:text-texto"
                 >
+                  <PontoDeCor cor={item.cor} className="size-2" />
                   {item.nome}
                 </Link>
               </li>

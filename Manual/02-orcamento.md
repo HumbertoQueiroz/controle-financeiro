@@ -6,20 +6,74 @@
 
 Ela reúne, em uma tela:
 
-| Seção              | O que mostra                                                 |
-| ------------------ | ------------------------------------------------------------ |
-| **Os dois saldos** | Realizado (o que já se moveu) e previsto (se tudo acontecer) |
-| **A pagar**        | O que falta pagar, separado entre caixa e cartão             |
-| **Por categoria**  | Em que o mês foi gasto, e de onde veio o que entrou          |
-| **Participantes**  | Quem deve a você e a quem você deve                          |
+| Seção              | O que mostra                                                  |
+| ------------------ | ------------------------------------------------------------- |
+| **Os dois saldos** | Realizado (o que já se moveu) e previsto (se tudo acontecer)  |
+| **A pagar**        | O que falta pagar, um bloco por forma de pagamento            |
+| **A receber**      | O que falta entrar, separando o que depende de cobrar alguém  |
+| **Por categoria**  | Em que **você** gastou, e de onde veio o que entrou           |
+| **Participantes**  | Quem deve a você e a quem você deve, com a cor de cada pessoa |
 
 Cada bloco tem um **ver na lista** no rodapé, e ele leva o mês e o recorte junto: a lista
 que abre soma exatamente o número que estava no bloco. Se os dois não batessem, um dos dois
 estaria mentindo.
 
-> **Os blocos de "a pagar" não se sobrepõem.** Ou a conta sai do caixa — dinheiro, vale,
-> permuta — ou entra na fatura do cartão. Somados, dão o total da seção, sem nada contado
-> duas vezes e sem nada de fora.
+### Realizado e previsto em cada bloco
+
+Além do total em aberto, cada bloco de a pagar e de a receber mostra dois números menores:
+**realizado** (o que já se moveu) e **previsto** (tudo que vence no mês).
+
+Eles existem porque parte do mês pode ser **estimativa**: uma assinatura de streaming
+lançada como recorrente do cartão já aparece no previsto antes de a fatura chegar. Um número
+só faria você ler como cobrança confirmada o que ainda é previsão — e é justamente essa
+diferença que decide se dá para contar com o dinheiro.
+
+### A seção de a receber
+
+Vem depois de a pagar, com o total no título e dois blocos dentro:
+
+- **A receber** — o que não depende de ninguém: salário, reembolso, venda.
+- **A receber por participante** — o que depende de cobrar alguém.
+
+Separados porque são coisas diferentes de fazer. Cobrar de um amigo é uma conversa; o salário
+cai sozinho. Num número só, você não saberia quanto do mês está na mão de terceiros.
+
+### Por categoria mostra só o seu gasto
+
+A compra do cartão que você rateou conta aqui **apenas a sua parte**. Os R$ 100 de mercado
+que foram metade do Bruno pesam R$ 50 na sua categoria de mercado.
+
+É o que a pergunta pede: "em que **eu** gastei". Contar a compra inteira inflaria a categoria
+com a feira de outra pessoa, e seu limite de mercado estouraria por um gasto que não é seu.
+
+Para ver o movimento completo do cartão, use o controle na
+[tela de categorias](14-categorias-e-contas.md).
+
+### Participantes com a cor de cada um
+
+A seção de participantes mostra o ponto colorido de cada pessoa, a mesma cor que ela tem na
+fatura, no rateio e na lista de pessoas. É o que permite reconhecer quem é quem sem ler.
+
+> **Cada forma de pagamento tem seu bloco**, e eles não se sobrepõem: dinheiro, vale
+> alimentação, cartão de crédito e permuta. Somados, dão o total da seção — nada contado
+> duas vezes, nada de fora.
+>
+> São separados porque cada um sai de um bolso diferente: o vale só paga o que ele aceita, a
+> permuta não move dinheiro nenhum e o cartão só vira dinheiro quando a fatura vence.
+> Juntá-los num único "caixa" diria que saiu da sua conta um valor que nunca saiu.
+
+### O mês que abre
+
+Até o dia **5**, o dashboard abre no mês corrente. **A partir do dia 6, ele abre no mês
+seguinte** — e o mesmo vale para o mês da fatura na tela de importação.
+
+É o ponto do mês em que a fatura já venceu e o salário já entrou: dali em diante você está
+planejando o mês que vem, não conferindo o que acabou. As setas continuam levando a qualquer
+mês.
+
+> As outras telas — a pagar, a receber, categorias, participantes — continuam abrindo no mês
+> do calendário. Elas respondem sobre um mês específico, não sobre "o mês em que estou
+> mexendo".
 
 ## Orçamento do mês
 

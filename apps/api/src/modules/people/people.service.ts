@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { AtualizarPessoa, CriarPessoa } from '@controle/shared';
+import { corDaPaleta } from '@controle/shared';
 import { normalizarEmail } from '../../lib/email.js';
 import { ErroDeConflito, ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
 
@@ -8,6 +9,7 @@ interface PessoaDoBanco {
   name: string;
   email: string | null;
   phone: string | null;
+  color: string | null;
   userId: string | null;
 }
 
@@ -17,6 +19,7 @@ function paraSaida(pessoa: PessoaDoBanco, donoId: string) {
     nome: pessoa.name,
     email: pessoa.email,
     telefone: pessoa.phone,
+    cor: pessoa.color,
     usuarioId: pessoa.userId,
     // A Person espelho do próprio dono é a identidade dele nas obrigações. Apagá-la ou
     // renomeá-la deixaria o usuário sem contraparte e quebraria os saldos onde ele aparece.
@@ -33,7 +36,7 @@ function paraSaida(pessoa: PessoaDoBanco, donoId: string) {
 async function carregarDoDono(prisma: PrismaClient, id: string, donoId: string) {
   const pessoa = await prisma.person.findFirst({
     where: { id, ownerId: donoId },
-    select: { id: true, name: true, email: true, phone: true, userId: true },
+    select: { id: true, name: true, email: true, phone: true, color: true, userId: true },
   });
 
   if (!pessoa) {
@@ -46,7 +49,7 @@ async function carregarDoDono(prisma: PrismaClient, id: string, donoId: string) 
 export async function listar(prisma: PrismaClient, donoId: string) {
   const pessoas = await prisma.person.findMany({
     where: { ownerId: donoId, anonymizedAt: null },
-    select: { id: true, name: true, email: true, phone: true, userId: true },
+    select: { id: true, name: true, email: true, phone: true, color: true, userId: true },
     orderBy: { name: 'asc' },
   });
 
@@ -69,9 +72,20 @@ export async function criar(prisma: PrismaClient, donoId: string, dados: CriarPe
     }
   }
 
+  // A cor vem da paleta, girando pela ordem de cadastro. Sortear faria duas pessoas
+  // cadastradas em seguida saírem com a mesma cor, e a cor existe justamente para
+  // distingui-las.
+  const quantas = await prisma.person.count({ where: { ownerId: donoId } });
+
   const pessoa = await prisma.person.create({
-    data: { name: dados.nome, email, phone: dados.telefone || null, ownerId: donoId },
-    select: { id: true, name: true, email: true, phone: true, userId: true },
+    data: {
+      name: dados.nome,
+      email,
+      phone: dados.telefone || null,
+      color: dados.cor ?? corDaPaleta(quantas),
+      ownerId: donoId,
+    },
+    select: { id: true, name: true, email: true, phone: true, color: true, userId: true },
   });
 
   return paraSaida(pessoa, donoId);
@@ -85,8 +99,10 @@ export async function atualizar(
 ) {
   const existente = await carregarDoDono(prisma, id, donoId);
 
-  if (existente.userId === donoId) {
-    throw new ErroDeRegra('Edite seus próprios dados pelo perfil');
+  // Auto-edição: nome (apelido), telefone e cor livres. Só o e-mail é travado — é o login,
+  // e trocá-lo aqui divergiria da conta sem passar pela troca de credencial.
+  if (existente.userId === donoId && dados.email !== undefined) {
+    throw new ErroDeRegra('Você não pode editar seu e-mail, ele é o seu login');
   }
 
   const pessoa = await prisma.person.update({
@@ -97,8 +113,9 @@ export async function atualizar(
         email: dados.email ? normalizarEmail(dados.email) : null,
       }),
       ...(dados.telefone !== undefined && { phone: dados.telefone || null }),
+      ...(dados.cor !== undefined && { color: dados.cor }),
     },
-    select: { id: true, name: true, email: true, phone: true, userId: true },
+    select: { id: true, name: true, email: true, phone: true, color: true, userId: true },
   });
 
   return paraSaida(pessoa, donoId);
@@ -187,7 +204,7 @@ export async function vincularUsuario(
   const atualizada = await prisma.person.update({
     where: { id },
     data: { userId: usuario.id },
-    select: { id: true, name: true, email: true, phone: true, userId: true },
+    select: { id: true, name: true, email: true, phone: true, color: true, userId: true },
   });
 
   return paraSaida(atualizada, donoId);
@@ -203,7 +220,7 @@ export async function desvincularUsuario(prisma: PrismaClient, id: string, donoI
   const atualizada = await prisma.person.update({
     where: { id },
     data: { userId: null },
-    select: { id: true, name: true, email: true, phone: true, userId: true },
+    select: { id: true, name: true, email: true, phone: true, color: true, userId: true },
   });
 
   return paraSaida(atualizada, donoId);

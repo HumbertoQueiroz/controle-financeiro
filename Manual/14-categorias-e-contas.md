@@ -48,6 +48,26 @@ sozinha quando você classificar tudo.
 > estourou". Cortar o número em 100% esconderia o tamanho do estouro, que é justamente o que
 > faz alguém mudar de comportamento.
 
+### Só meus gastos, ou tudo
+
+O switch **Só meus gastos**, à direita dos botões de a receber / a pagar:
+
+| Switch                | O que conta                                      |
+| --------------------- | ------------------------------------------------ |
+| **Ligado** _(padrão)_ | Da compra rateada, apenas a sua parte            |
+| **Desligado**         | A compra inteira, com a parte que é de terceiros |
+
+O padrão responde "em que **eu** gastei". Os R$ 100 de mercado que foram metade do Bruno
+pesam R$ 50 — contar os R$ 100 inflaria sua categoria com a feira dele, e seu limite de
+mercado estouraria por um gasto que não é seu.
+
+A linha abaixo do switch diz, em cada estado, o que ele está fazendo agora.
+
+O outro modo responde uma pergunta diferente e também legítima: quanto passou pelo cartão.
+Uma compra **inteiramente** repassada só aparece nesse modo.
+
+Nos dois, dado de **outro usuário** nunca entra. Você vê o que é da sua conta, sempre.
+
 ### Classificar em lote
 
 Quando a linha **"Sem categoria"** aparece no relatório, um botão **Classificar em lote**
@@ -169,7 +189,33 @@ Cada uma mostra o **próximo vencimento** e quantas parcelas já foram geradas.
 meses já lançados ficam com o valor que tiveram.
 
 **Encerrar** desativa e apaga só as parcelas **futuras sem baixa** — aquelas eram previsão.
-As passadas ficam: apagá-las mudaria o caixa de meses já fechados.
+As passadas ficam: apagá-las mudaria o caixa de meses já fechados. A confirmação diz isso
+antes, e menciona o cartão quando a recorrência é uma assinatura cobrada em fatura.
+
+### Assinatura cobrada no cartão
+
+É o caso da Netflix, do Spotify, da academia no débito automático do cartão: uma cobrança que
+se repete todo mês e cai **na fatura**, não na conta.
+
+Marque **Se repete todo mês** ao lançar e escolha o **cartão** no campo "Cobrado no cartão".
+Na tela de Recorrentes, dá para amarrar ou soltar o cartão depois.
+
+O que muda:
+
+- A cobrança do mês nasce como **linha da fatura** daquele cartão, marcada como previsão.
+- Ela entra no **previsto** do mês desde já — é o que faz a assinatura aparecer no
+  planejamento do mês que vem, sem esperar o extrato.
+- O **realizado** só se move quando você paga a fatura. As duas colunas de cada bloco no
+  dashboard mostram exatamente essa diferença.
+- Quando você importa o extrato, a linha real **substitui** a previsão. Não cobra duas vezes,
+  mesmo que o valor tenha mudado — reajuste de preço de streaming é o caso comum, e o sistema
+  reconhece a assinatura pelo nome.
+
+Sem escolher cartão, a recorrência continua sendo um título avulso, como o aluguel.
+
+> **Encerrar uma assinatura** apaga as previsões dos meses que ainda não chegaram, e mantém
+> as cobranças que já vieram de extrato. Cancelar a Netflix hoje não pode mudar o total de uma
+> fatura que você já conferiu.
 
 ## Fechamento todo mês
 

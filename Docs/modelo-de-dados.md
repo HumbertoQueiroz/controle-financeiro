@@ -59,6 +59,12 @@ que o README pede.
 Todo `User` tem uma `Person` espelho. Sem ela, o admin existiria para autenticar mas não
 poderia participar de um rateio, e o modelo teria dois tipos de gente.
 
+A ficha espelho nasce com o nome **"Eu"**, e não com o nome de cadastro: esse nome é o
+apelido que aparece na coluna Rateio da fatura, no "Quem paga" da importação e nos seletores
+de pessoa — os lugares que antes traziam um "Meu" fixo. O dono troca o apelido, o telefone e
+a cor da própria ficha em Pessoas; o **e-mail é travado**, porque é o login, e editá-lo ali
+deixaria a ficha divergente da conta sem passar pela troca de credencial.
+
 `Person.ownerId` registra quem cadastrou aquela pessoa — é quem responde pelos dados dela
 perante a LGPD, já que o titular não aceitou termo nenhum.
 

@@ -77,9 +77,12 @@ A lista mostra, junto:
 Os dois aparecem porque **convite pendente é acesso futuro** — escondê-lo faria você
 acreditar que compartilhou com menos gente do que compartilhou.
 
-O ícone de lixeira retira o acesso. Em um convite pendente, ele invalida o link antes do
-aceite. **A retirada tem efeito imediato**: na consulta seguinte, a pessoa já não enxerga
-nada.
+O ícone de lixeira retira o acesso, com confirmação antes — e o texto dela muda conforme o
+caso: retirar um acesso concedido tira a visão dos seus relatórios na hora; cancelar um
+convite pendente faz o link enviado parar de funcionar, sem que nada tenha sido compartilhado.
+
+**A retirada tem efeito imediato**: na consulta seguinte, a pessoa já não enxerga nada. Nenhum
+lançamento seu é apagado, e dá para compartilhar de novo depois.
 
 ## Quem mais pode ver
 

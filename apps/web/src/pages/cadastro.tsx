@@ -6,7 +6,7 @@ import { api } from '@/lib/api';
 import { AceiteDeTermos } from '@/components/aceite-de-termos';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
-import { CampoDeSenha } from '@/components/ui/campo-de-senha';
+import { ParDeSenhas } from '@/components/ui/par-de-senhas';
 import { Cartao } from '@/components/ui/cartao';
 
 export function Cadastro() {
@@ -55,7 +55,7 @@ export function Cadastro() {
               {(id) => <Input id={id} name="email" type="email" autoComplete="email" required />}
             </Campo>
 
-            <CampoDeSenha name="senha" required />
+            <ParDeSenhas />
 
             <AceiteDeTermos />
 

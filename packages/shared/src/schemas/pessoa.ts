@@ -37,6 +37,16 @@ export const criarPessoaSchema = z.object({
   nome: z.string().trim().min(2, 'Informe o nome'),
   email: emailSchema.optional().or(z.literal('').transform(() => undefined)),
   telefone: telefoneSchema.optional(),
+  /**
+   * Ausente deixa o servidor escolher da paleta, girando pela ordem de cadastro.
+   *
+   * Pedir a cor aqui seria uma pergunta a mais só para cadastrar alguém, e uma pessoa sem
+   * cor obrigaria toda tela a ter um caminho para o caso "sem cor".
+   */
+  cor: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/, 'Cor inválida')
+    .optional(),
 });
 
 export const atualizarPessoaSchema = criarPessoaSchema
@@ -52,6 +62,8 @@ export const pessoaSchema = z.object({
   nome: z.string(),
   email: z.string().nullable(),
   telefone: z.string().nullable(),
+  /** Cor para reconhecer a pessoa de relance numa fatura de trinta linhas. */
+  cor: z.string().nullable(),
   /** Preenchido quando esta pessoa já tem conta no sistema. */
   usuarioId: z.string().uuid().nullable(),
   /** Falso para a Person espelho do próprio dono, que não pode ser apagada. */

@@ -218,3 +218,48 @@ describe('vínculo entre pessoa e conta', () => {
     expect(resposta.statusCode).toBe(404);
   });
 });
+
+describe('cor da pessoa', () => {
+  let cookie: string;
+
+  beforeEach(async () => {
+    await criarUsuario(app, { email: 'ana@exemplo.com' });
+    cookie = await logar(app, 'ana@exemplo.com');
+  });
+
+  it('atribui cores diferentes a quem entra em seguida', async () => {
+    const cores: string[] = [];
+
+    for (const nome of ['Bruno', 'Carla', 'Diego']) {
+      const criada = await criarPessoa(app, cookie, { nome });
+
+      cores.push(criada.json().cor);
+    }
+
+    // A cor gira pela ordem de cadastro. Sorteando, duas pessoas cadastradas em seguida
+    // poderiam sair com a mesma cor — e a cor existe justamente para distingui-las.
+    expect(new Set(cores).size).toBe(3);
+    expect(cores.every((cor) => /^#[0-9a-f]{6}$/i.test(cor))).toBe(true);
+  });
+
+  it('aceita a cor escolhida e permite trocar depois', async () => {
+    const criada = await criarPessoa(app, cookie, { nome: 'Bruno', cor: '#3b82f6' });
+
+    expect(criada.json().cor).toBe('#3b82f6');
+
+    const trocada = await app.inject({
+      method: 'PATCH',
+      url: `/pessoas/${criada.json().id}`,
+      headers: { cookie },
+      payload: { cor: '#ec4899' },
+    });
+
+    expect(trocada.json().cor).toBe('#ec4899');
+  });
+
+  it('recusa cor que não é hexadecimal', async () => {
+    const resposta = await criarPessoa(app, cookie, { nome: 'Bruno', cor: 'azul' });
+
+    expect(resposta.statusCode).toBe(400);
+  });
+});

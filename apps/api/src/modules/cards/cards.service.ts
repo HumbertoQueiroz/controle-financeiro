@@ -1,12 +1,22 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import type { AtualizarCartao, CriarCartao } from '@controle/shared';
+import type { AtualizarCartao, CriarCartao, RatearLancamento } from '@controle/shared';
+import {
+  corDaPaleta,
+  deCentavos,
+  dividirEmPartesIguais,
+  paraCentavos,
+  somarCentavos,
+} from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import { normalizarDescricao } from '../../lib/dedupe.js';
+import { carregarFornecedores } from '../fornecedores/fornecedores.service.js';
 import {
   calcularFechamento,
   calcularVencimento,
+  cancelarCota,
   carregarCartaoDoDono,
   sincronizarFatura,
-  sincronizarRepasse,
+  sincronizarRateio,
 } from './faturas.service.js';
 
 interface CartaoDoBanco {
@@ -18,6 +28,7 @@ interface CartaoDoBanco {
   dueDay: number;
   active: boolean;
   shared: boolean;
+  color: string | null;
 }
 
 function paraSaida(cartao: CartaoDoBanco) {
@@ -30,6 +41,7 @@ function paraSaida(cartao: CartaoDoBanco) {
     diaDeVencimento: cartao.dueDay,
     ativo: cartao.active,
     compartilhado: cartao.shared,
+    cor: cartao.color,
   };
 }
 
@@ -43,6 +55,10 @@ export async function listar(prisma: PrismaClient, donoId: string) {
 }
 
 export async function criar(prisma: PrismaClient, donoId: string, dados: CriarCartao) {
+  // A cor gira a paleta pela ordem de cadastro, como a das pessoas: sortear faria dois
+  // cartões cadastrados em seguida saírem iguais, e a cor existe para distingui-los.
+  const quantos = await prisma.creditCard.count({ where: { ownerUserId: donoId } });
+
   const cartao = await prisma.creditCard.create({
     data: {
       ownerUserId: donoId,
@@ -52,6 +68,7 @@ export async function criar(prisma: PrismaClient, donoId: string, dados: CriarCa
       closingDay: dados.diaDeFechamento,
       dueDay: dados.diaDeVencimento,
       shared: dados.compartilhado,
+      color: dados.cor ?? corDaPaleta(quantos),
     },
   });
 
@@ -77,6 +94,7 @@ export async function atualizar(
         ...(dados.diaDeVencimento !== undefined && { dueDay: dados.diaDeVencimento }),
         ...(dados.ativo !== undefined && { active: dados.ativo }),
         ...(dados.compartilhado !== undefined && { shared: dados.compartilhado }),
+        ...(dados.cor !== undefined && { color: dados.cor }),
       },
     });
 
@@ -167,6 +185,48 @@ export async function listarFaturas(prisma: PrismaClient, cartaoId: string, dono
   }));
 }
 
+/**
+ * Uma fatura só, com o nome do cartão a que pertence.
+ *
+ * O total pago sai da obrigação da fatura, e não da soma dos pagamentos, pelo mesmo motivo
+ * de `listarFaturas`: a obrigação é onde os pagamentos vivem, e ler de dois lugares
+ * diferentes é como as duas telas passariam a mostrar números diferentes.
+ */
+export async function buscarFatura(prisma: PrismaClient, faturaId: string, donoId: string) {
+  const fatura = await prisma.invoice.findFirst({
+    where: { id: faturaId, card: { ownerUserId: donoId } },
+    select: {
+      id: true,
+      cardId: true,
+      referenceMonth: true,
+      closingDate: true,
+      dueDate: true,
+      status: true,
+      total: true,
+      card: { select: { name: true } },
+    },
+  });
+
+  if (!fatura) throw new ErroNaoEncontrado('Fatura não encontrada');
+
+  const obrigacao = await prisma.obligation.findFirst({
+    where: { originType: 'INVOICE', originId: fatura.id },
+    select: { settledAmount: true },
+  });
+
+  return {
+    id: fatura.id,
+    cartaoId: fatura.cardId,
+    cartao: fatura.card.name,
+    mesDeReferencia: fatura.referenceMonth,
+    fechamento: fatura.closingDate,
+    vencimento: fatura.dueDate,
+    status: fatura.status,
+    total: fatura.total.toString(),
+    totalPago: obrigacao?.settledAmount.toString() ?? '0',
+  };
+}
+
 async function carregarFaturaDoDono(prisma: PrismaClient, faturaId: string, donoId: string) {
   const fatura = await prisma.invoice.findFirst({
     where: { id: faturaId, card: { ownerUserId: donoId } },
@@ -193,10 +253,21 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
       amount: true,
       installmentNumber: true,
       installmentTotal: true,
-      forwardedToPersonId: true,
-      forwardedTo: { select: { name: true } },
+      note: true,
+      categoryId: true,
+      category: { select: { id: true, name: true, color: true } },
+      cotas: {
+        select: {
+          personId: true,
+          amount: true,
+          person: { select: { name: true, color: true } },
+        },
+        orderBy: { person: { name: 'asc' } },
+      },
     },
   });
+
+  const fornecedores = await carregarFornecedores(prisma, donoId);
 
   return lancamentos.map((lancamento) => ({
     id: lancamento.id,
@@ -205,62 +276,282 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
     valor: lancamento.amount.toString(),
     parcelaNumero: lancamento.installmentNumber,
     parcelaTotal: lancamento.installmentTotal,
-    repassadoParaPessoaId: lancamento.forwardedToPersonId,
-    repassadoPara: lancamento.forwardedTo?.name ?? null,
+    observacao: lancamento.note,
+    categoriaId: lancamento.categoryId,
+    categoriaNome: lancamento.category?.name ?? null,
+    categoriaCor: lancamento.category?.color ?? null,
+    cotas: lancamento.cotas.map((cota) => ({
+      pessoaId: cota.personId,
+      nome: cota.person.name,
+      cor: cota.person.color,
+      valor: cota.amount.toString(),
+    })),
+    // O que resta depois das cotas é seu. A soma das cotas nunca passa do valor da compra,
+    // então isto nunca fica negativo.
+    suaParte: deCentavos(
+      paraCentavos(lancamento.amount.toString()) -
+        somarCentavos(lancamento.cotas.map((cota) => paraCentavos(cota.amount.toString()))),
+    ),
+    apelido: fornecedores.get(normalizarDescricao(lancamento.description))?.nickname ?? null,
   }));
 }
 
 /**
- * Marca (ou desmarca) um lançamento como repassado a terceiro.
+ * Escreve ou apaga a observação de uma linha da fatura.
  *
- * É aqui que nasce o "a receber" do README: o gasto continua sendo dívida do dono com a
- * fatura, e passa a ser também dívida do terceiro com o dono.
+ * A descrição vem do banco e não dá para mudar: ela entra no `dedupeHash`, e reescrevê-la
+ * faria a reimportação do mesmo extrato criar uma linha nova. A observação é o campo que
+ * sobra para o contexto.
+ *
+ * O repasse é sincronizado depois porque a obrigação do terceiro herda a observação: é o
+ * mesmo gasto visto do outro lado.
  */
-export async function repassarLancamento(
+export async function observarLancamento(
   prisma: PrismaClient,
   lancamentoId: string,
   donoId: string,
-  pessoaId: string | null,
+  observacao: string | null,
 ) {
   const lancamento = await prisma.invoiceEntry.findFirst({
     where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
-    select: { id: true, amount: true },
+    select: { id: true, _count: { select: { cotas: true } } },
   });
 
   if (!lancamento) {
     throw new ErroNaoEncontrado('Lançamento não encontrado');
   }
 
-  if (pessoaId) {
-    const pessoa = await prisma.person.findFirst({
-      where: { id: pessoaId, ownerId: donoId },
-      select: { id: true },
-    });
-
-    if (!pessoa) {
-      throw new ErroNaoEncontrado('Pessoa não encontrada');
-    }
-
-    // Estorno é crédito, não gasto: repassar um valor negativo criaria uma cobrança
-    // invertida, em que o terceiro passaria a ter a receber por uma compra que não fez.
-    if (lancamento.amount.isNegative()) {
-      throw new ErroDeRegra('Um estorno não pode ser repassado a outra pessoa');
-    }
-  }
-
   await prisma.$transaction(async (tx) => {
     await tx.invoiceEntry.update({
       where: { id: lancamentoId },
-      data: { forwardedToPersonId: pessoaId },
+      data: { note: observacao || null },
     });
 
-    await sincronizarRepasse(tx, lancamentoId);
+    if (lancamento._count.cotas > 0) await sincronizarRateio(tx, lancamentoId);
   });
 
   return { ok: true };
 }
 
-/** Fecha a fatura manualmente, o que impede o CSV de registrar pagamento nela depois. */
+/**
+ * Classifica ou reclassifica a categoria de uma linha da fatura.
+ *
+ * A categoria vive na linha do extrato, e não na obrigação: a pergunta que ela responde é
+ * em que se gastou, e isso a importação nem sempre sabe de cara. Poder corrigi-la aqui
+ * depois é o que evita reimportar a fatura só para trocar "Outros" por "Farmácia".
+ */
+export async function categorizarLancamento(
+  prisma: PrismaClient,
+  lancamentoId: string,
+  donoId: string,
+  categoriaId: string | null,
+) {
+  const lancamento = await prisma.invoiceEntry.findFirst({
+    where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
+    select: { id: true },
+  });
+
+  if (!lancamento) {
+    throw new ErroNaoEncontrado('Lançamento não encontrado');
+  }
+
+  if (categoriaId) {
+    const categoria = await prisma.category.findFirst({
+      where: { id: categoriaId, ownerId: donoId },
+      select: { id: true },
+    });
+
+    if (!categoria) {
+      throw new ErroNaoEncontrado('Categoria não encontrada');
+    }
+  }
+
+  await prisma.invoiceEntry.update({
+    where: { id: lancamentoId },
+    data: { categoryId: categoriaId },
+  });
+
+  return { ok: true };
+}
+
+/**
+ * Rateia uma compra da fatura entre pessoas — ou desfaz o rateio.
+ *
+ * É aqui que nasce o "a receber" do README, agora com N participantes em vez de um. O gasto
+ * continua sendo dívida do dono com a fatura, e **cada cota** passa a ser dívida de uma
+ * pessoa com o dono. As duas coexistem: abater uma da outra faria a fatura parecer menor.
+ *
+ * A divisão igual é feita **aqui**, e não na tela, para usar a mesma regra de centavo do
+ * rateio de grupo: a sobra vai para o primeiro participante, sempre o mesmo, em vez de
+ * depender da ordem em que a tela mandou a lista.
+ */
+export async function ratearLancamento(
+  prisma: PrismaClient,
+  lancamentoId: string,
+  donoId: string,
+  dados: RatearLancamento,
+) {
+  const lancamento = await prisma.invoiceEntry.findFirst({
+    where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
+    select: { id: true, amount: true, cotas: { select: { id: true, personId: true } } },
+  });
+
+  if (!lancamento) {
+    throw new ErroNaoEncontrado('Lançamento não encontrado');
+  }
+
+  const cotas = await calcularCotas(prisma, lancamento.amount, donoId, dados);
+
+  // Estorno é crédito, não gasto: ratear um valor negativo criaria cobranças invertidas, em
+  // que o outro passaria a ter a receber por uma compra que não fez.
+  if (cotas.length > 0 && lancamento.amount.isNegative()) {
+    throw new ErroDeRegra('Um estorno não pode ser rateado');
+  }
+
+  const total = somarCentavos(cotas.map((cota) => cota.valor));
+
+  if (total > paraCentavos(lancamento.amount.toString())) {
+    throw new ErroDeRegra(
+      `As cotas somam ${deCentavos(total)} e a compra é de ${lancamento.amount.toString()}`,
+    );
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const querem = new Set(cotas.map((cota) => cota.pessoaId));
+
+    // As cotas que saem são canceladas **antes** de apagadas: com a cota fora do banco, o
+    // `originId` da obrigação não aponta para nada e sobraria cobrança órfã.
+    for (const cota of lancamento.cotas) {
+      if (querem.has(cota.personId)) continue;
+
+      await cancelarCota(tx, cota.id);
+      await tx.entryShare.delete({ where: { id: cota.id } });
+    }
+
+    for (const cota of cotas) {
+      await tx.entryShare.upsert({
+        where: { entryId_personId: { entryId: lancamentoId, personId: cota.pessoaId } },
+        create: { entryId: lancamentoId, personId: cota.pessoaId, amount: deCentavos(cota.valor) },
+        update: { amount: deCentavos(cota.valor) },
+      });
+    }
+
+    await sincronizarRateio(tx, lancamentoId);
+  });
+
+  return { ok: true };
+}
+
+/**
+ * As cotas em centavos, já validadas contra a agenda de quem rateia.
+ *
+ * No modo igual, a sua parte entra na divisão mas **não** vira cota: ninguém deve a si
+ * mesmo, e uma cota sua criaria uma obrigação de você para você.
+ */
+async function calcularCotas(
+  prisma: PrismaClient,
+  valorDaCompra: Prisma.Decimal,
+  donoId: string,
+  dados: RatearLancamento,
+): Promise<{ pessoaId: string; valor: number }[]> {
+  const pessoaIds =
+    dados.modo === 'IGUAL' ? dados.pessoaIds : dados.cotas.map((cota) => cota.pessoaId);
+
+  if (pessoaIds.length === 0) return [];
+
+  if (new Set(pessoaIds).size !== pessoaIds.length) {
+    throw new ErroDeRegra('A mesma pessoa aparece duas vezes no rateio');
+  }
+
+  const daAgenda = await prisma.person.count({
+    where: { id: { in: pessoaIds }, ownerId: donoId },
+  });
+
+  if (daAgenda !== pessoaIds.length) {
+    throw new ErroNaoEncontrado('Pessoa não encontrada');
+  }
+
+  if (dados.modo === 'VALORES') {
+    return dados.cotas.map((cota) => ({
+      pessoaId: cota.pessoaId,
+      valor: paraCentavos(cota.valor),
+    }));
+  }
+
+  // A sua parte entra na contagem, e não na lista de cotas: dividir R$ 30 entre você e dois
+  // amigos dá R$ 10 para cada, e só os R$ 20 deles viram dívida.
+  const partes = dividirEmPartesIguais(
+    paraCentavos(valorDaCompra.toString()),
+    pessoaIds.length + (dados.incluirVoce ? 1 : 0),
+  );
+
+  return pessoaIds.map((pessoaId, indice) => ({ pessoaId, valor: partes[indice]! }));
+}
+
+/**
+ * Apaga uma linha da fatura.
+ *
+ * Existe porque o extrato erra: uma cobrança indevida, uma linha que o CSV trouxe duplicada
+ * de um jeito que a deduplicação não pegou. Sem isto, a única saída seria desfazer a
+ * importação inteira e perder a classificação e o rateio de todas as outras linhas.
+ *
+ * As cotas são canceladas **antes** de apagadas, como no rateio: a obrigação do terceiro
+ * aponta para o id da cota em `originId`, que não é chave estrangeira, e apagar a cota sem
+ * cancelar deixaria cobrança órfã contra quem já não deve nada.
+ *
+ * A fatura é sincronizada no fim porque o total e a obrigação do dono saem da soma das
+ * linhas — sem isso a fatura continuaria cobrando um gasto que já não existe.
+ */
+export async function excluirLancamento(
+  prisma: PrismaClient,
+  lancamentoId: string,
+  donoId: string,
+) {
+  await prisma.$transaction(async (tx) => {
+    const lancamento = await tx.invoiceEntry.findFirst({
+      where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
+      select: { id: true, invoiceId: true, cotas: { select: { id: true } } },
+    });
+
+    if (!lancamento) {
+      throw new ErroNaoEncontrado('Lançamento não encontrado');
+    }
+
+    const idsDasCotas = lancamento.cotas.map((cota) => cota.id);
+
+    // Dinheiro que trocou de mãos não se desfaz por aqui. Se alguém já pagou a cota desta
+    // compra, apagar o título sumiria com o registro desse pagamento — e a pessoa que pagou
+    // ficaria sem prova nenhuma. Cancelar o rateio à mão é o caminho.
+    const cotasPagas =
+      idsDasCotas.length > 0
+        ? await tx.obligation.count({
+            where: {
+              originType: 'CARD_ENTRY',
+              originId: { in: idsDasCotas },
+              OR: [{ settledAmount: { gt: 0 } }, { status: 'SETTLED' }],
+            },
+          })
+        : 0;
+
+    if (cotasPagas > 0) {
+      throw new ErroDeRegra(
+        'Este lançamento tem rateio com pagamento registrado. Estorne o pagamento antes de excluí-lo.',
+      );
+    }
+
+    for (const cota of lancamento.cotas) {
+      await cancelarCota(tx, cota.id);
+      await tx.entryShare.delete({ where: { id: cota.id } });
+    }
+
+    await tx.invoiceEntry.delete({ where: { id: lancamentoId } });
+
+    await sincronizarFatura(tx, lancamento.invoiceId);
+  });
+
+  return { ok: true };
+}
+
 export async function fecharFatura(prisma: PrismaClient, faturaId: string, donoId: string) {
   const fatura = await carregarFaturaDoDono(prisma, faturaId, donoId);
 

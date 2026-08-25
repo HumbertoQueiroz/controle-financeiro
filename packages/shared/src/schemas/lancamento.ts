@@ -26,11 +26,28 @@ export const criarLancamentoSchema = z.object({
   pessoaId: z.string().uuid().optional(),
   /** Classificação. Opcional: exigir travaria o lançamento rápido. */
   categoriaId: z.string().uuid().optional(),
+  /**
+   * O que a descrição não conta: "combinei de pagar em duas vezes".
+   *
+   * Separada da descrição de propósito. A descrição é o nome do lançamento e aparece em
+   * lista, busca e relatório; enfiar o contexto nela faria a coluna crescer e a busca casar
+   * com o texto errado.
+   */
+  observacao: z.string().trim().max(500).optional(),
 });
 
 export const atualizarLancamentoSchema = criarLancamentoSchema
-  .omit({ direcao: true })
+  .omit({ direcao: true, categoriaId: true })
   .partial()
+  .extend({
+    /**
+     * `null` desclassifica.
+     *
+     * Sem o nulo, uma categoria escolhida por engano seria permanente — dava para trocá-la
+     * por outra, nunca para tirá-la, e o único caminho era apagar o lançamento e refazê-lo.
+     */
+    categoriaId: z.string().uuid().nullable().optional(),
+  })
   .refine((dados) => Object.keys(dados).length > 0, 'Informe ao menos um campo');
 
 /**
@@ -87,6 +104,14 @@ export const lancamentoSchema = z.object({
   formaDePagamento: formaDePagamentoSchema,
   origem: z.enum(['INVOICE', 'CARD_ENTRY', 'GROUP_EXPENSE', 'RECURRENCE', 'MANUAL']),
   contraparte: z.string().nullable(),
+  /**
+   * A **pessoa** do outro lado, quando existe uma cadastrada.
+   *
+   * Separado de `contraparte`, que também carrega o rótulo de texto livre ("Empresa X"). Sem
+   * essa distinção não há como saber se cobrar aquele valor depende de conversar com alguém:
+   * um salário tem contraparte escrita e participante nenhum.
+   */
+  contraparteId: z.string().uuid().nullable(),
   /** Verdadeiro só para o que foi lançado à mão: o resto se edita na origem. */
   editavel: z.boolean(),
   /** Vencido e ainda sem baixa. */
@@ -98,6 +123,48 @@ export const lancamentoSchema = z.object({
   categoriaId: z.string().uuid().nullable(),
   categoria: z.string().nullable(),
   categoriaCor: z.string().nullable(),
+  observacao: z.string().nullable(),
+  /** De que mês o título veio, quando foi adiado, e quantas vezes já foi. */
+  adiadoDe: z.string().nullable(),
+  vezesAdiado: z.number().int(),
+  /**
+   * Quando o valor foi lançado — a data da compra, do rateio ou do cadastro à mão.
+   *
+   * Não é o vencimento, e é por isso que existe: uma compra de 3 de agosto no cartão vence
+   * em 6 de setembro, e quem confere um acerto precisa das duas datas. Só o vencimento não
+   * responde "que gasto foi esse", que é o que se pergunta ao ver o papel.
+   */
+  dataDoLancamento: z.date(),
+  /** O cartão em que a compra caiu, quando o lançamento vem de fatura. */
+  cartaoId: z.string().uuid().nullable(),
+  cartao: z.string().nullable(),
+  cartaoCor: z.string().nullable(),
+  /**
+   * A fatura em que ela entrou, em YYYY-MM.
+   *
+   * O cartão sozinho não localiza a compra: um fechamento junta o que está em aberto de
+   * vários meses, e conferir contra o extrato exige saber **qual** fatura abrir.
+   */
+  mesDaFatura: z.string().nullable(),
+});
+
+/**
+ * Adia um título para o mês seguinte.
+ *
+ * Move o vencimento em vez de criar outro título: o combinado com o credor mudou a data, e
+ * não gerou uma dívida nova. Dois títulos fariam o valor aparecer duas vezes em relatório
+ * de período longo.
+ */
+export const adiarLancamentoSchema = z.object({
+  /**
+   * Para qual mês. Ausente é o mês seguinte ao vencimento atual, que é o caso comum.
+   *
+   * O dia é preservado: uma conta do dia 10 adiada segue vencendo dia 10. Mês curto usa o
+   * último dia disponível, a mesma regra da recorrência.
+   */
+  para: mesDeReferenciaSchema.optional(),
+  /** Por que foi adiado. Vira observação do título, somada à que já existia. */
+  motivo: z.string().trim().max(200).optional(),
 });
 
 export type Pagamento = z.infer<typeof pagamentoSchema>;
@@ -135,6 +202,22 @@ export const filtroDeLancamentosSchema = z.object({
     .union([formaDePagamentoSchema, z.array(formaDePagamentoSchema)])
     .optional()
     .transform((valor) => (valor === undefined ? undefined : [valor].flat())),
+  /**
+   * Traz junto o que venceu em meses anteriores e segue sem baixa.
+   *
+   * Opt-in, e não o padrão, porque o orçamento **precisa** do recorte estrito: o mês é
+   * delimitado pelo vencimento, e uma conta de agosto entrando no previsto de setembro faria
+   * o mesmo valor ser cobrado duas vezes na soma do ano.
+   *
+   * A tela de contas é outro caso: ali a pergunta é "o que eu tenho para resolver", e uma
+   * dívida esquecida em agosto só reapareceria se alguém voltasse o mês à mão.
+   *
+   * Vem como texto porque é querystring — `z.boolean()` recusaria `?incluirAtrasados=true`.
+   */
+  incluirAtrasados: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((valor) => valor === 'true'),
 });
 
 // ---------------------------------------------------------------------------
@@ -152,12 +235,24 @@ export const criarRecorrenciaSchema = z.object({
   fimEm: mesDeReferenciaSchema.optional(),
   /** Herdada por toda parcela gerada. */
   categoriaId: z.string().uuid().optional(),
+  /**
+   * O cartão em que a assinatura é cobrada.
+   *
+   * Com cartão, a parcela do mês nasce como linha **projetada** da fatura daquele cartão: a
+   * assinatura entra no previsto do mês sem esperar o extrato, e a linha real substitui a
+   * projeção quando ele chega. Sem cartão, é o título avulso de sempre — o aluguel.
+   */
+  cartaoId: z.string().uuid().optional(),
 });
 
 export const atualizarRecorrenciaSchema = criarRecorrenciaSchema
-  .omit({ direcao: true, inicioEm: true })
+  .omit({ direcao: true, inicioEm: true, cartaoId: true })
   .partial()
-  .extend({ ativa: z.boolean().optional() })
+  .extend({
+    ativa: z.boolean().optional(),
+    /** `null` desliga a assinatura do cartão e a volta a título avulso. */
+    cartaoId: z.string().uuid().nullable().optional(),
+  })
   .refine((dados) => Object.keys(dados).length > 0, 'Informe ao menos um campo');
 
 export const recorrenciaSchema = z.object({
@@ -173,6 +268,9 @@ export const recorrenciaSchema = z.object({
   ativa: z.boolean(),
   categoriaId: z.string().uuid().nullable(),
   categoria: z.string().nullable(),
+  /** O cartão da assinatura, quando ela é cobrada em fatura. */
+  cartaoId: z.string().uuid().nullable(),
+  cartao: z.string().nullable(),
   /** Quantas parcelas já foram geradas. Encerrar apaga só as futuras sem baixa. */
   parcelasGeradas: z.number().int(),
   /** O mês da próxima parcela, quando a recorrência segue vigente. */
@@ -209,6 +307,7 @@ export type Direcao = z.infer<typeof direcaoSchema>;
 export type CriarLancamento = z.infer<typeof criarLancamentoSchema>;
 export type AtualizarLancamento = z.infer<typeof atualizarLancamentoSchema>;
 export type DarBaixa = z.infer<typeof darBaixaSchema>;
+export type AdiarLancamento = z.infer<typeof adiarLancamentoSchema>;
 export type Lancamento = z.infer<typeof lancamentoSchema>;
 export type CriarRecorrencia = z.infer<typeof criarRecorrenciaSchema>;
 export type AtualizarRecorrencia = z.infer<typeof atualizarRecorrenciaSchema>;
@@ -242,6 +341,15 @@ export const blocoDoDashboardSchema = z.object({
   /** O valor de `?filtro=` que abre a lista deste bloco. */
   filtro: z.string(),
   linhas: z.array(linhaDoDashboardSchema),
+  /**
+   * Quanto do bloco já se moveu e quanto ainda é só previsão.
+   *
+   * As duas colunas existem por causa da assinatura projetada no cartão: ela entra no
+   * previsto do mês antes de o extrato chegar, e mostrar só um número faria a pessoa ler
+   * como cobrança confirmada o que ainda é estimativa.
+   */
+  realizado: z.string(),
+  previsto: z.string(),
 });
 
 const saldoDoDashboardSchema = z.object({
@@ -265,6 +373,14 @@ export const dashboardSchema = z.object({
   saldoPrevisto: saldoDoDashboardSchema,
   atrasados: z.number(),
   aPagar: z.object({ total: z.string(), blocos: z.array(blocoDoDashboardSchema) }),
+  /**
+   * O outro lado do mês, com o total no título e dois blocos dentro.
+   *
+   * Separar por participante e sem participante é a divisão que importa aqui: cobrar de
+   * alguém depende de conversar com essa pessoa, e um salário a receber não depende de
+   * nada. Somá-los num número só esconderia qual parte do mês está na mão de terceiros.
+   */
+  aReceber: z.object({ total: z.string(), blocos: z.array(blocoDoDashboardSchema) }),
   categorias: z.object({ despesas: grupoDeLinhasSchema, entradas: grupoDeLinhasSchema }),
   participantes: z.object({ aReceber: grupoContadoSchema, aPagar: grupoContadoSchema }),
 });

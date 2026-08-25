@@ -25,10 +25,27 @@ mostra o saldo, permite quitar em lote e imprimir o papel.
 
 Em **Mais → Pessoas**, toque em **Fechamento** ao lado da pessoa.
 
+## O resumo
+
+Abre com o **saldo do acerto**, em destaque: é o número da conversa, "quanto dá no fim".
+
+Ele vem **sem sinal**, porque a frase logo abaixo diz melhor do que um `+` ou um `−`: "Fulano
+deve a você" ou "Você deve a Fulano". Abaixo do saldo ficam os totais que o formam, para
+quem quiser conferir de onde ele saiu, e quanto de cada um **já venceu**.
+
+R$ 500 a receber com R$ 450 vencidos não é a mesma situação de R$ 500 que ainda vão vencer —
+e o total sozinho não distingue as duas.
+
+Por fim, quando há compras de cartão, quanto vem de cada um.
+
 ## O que entra
 
 Tudo que está em aberto com aquela pessoa e vence **até o fim do mês escolhido** — inclusive
 o que ficou dos meses anteriores.
+
+Dentro de cada lado, as contas vêm em dois grupos: **vencidos** primeiro, **a vencer** depois.
+Numa conversa de acerto é pelas vencidas que se começa, e o grupo "a vencer" só ganha rótulo
+quando existe algo vencido acima dele.
 
 As contas antigas entram de propósito. Uma dívida de junho que ninguém pagou continua devida
 em agosto, e um fechamento que a ignorasse produziria um acerto que não acerta nada: a conta
@@ -36,6 +53,35 @@ velha seguiria pendurada, fora de qualquer papel.
 
 Cada linha mostra **o que falta**, não o valor original. Uma conta de R$ 100 com R$ 40 já
 pagos entra por R$ 60 — pelo valor cheio, o acerto cobraria de novo o que já foi pago.
+
+### As duas datas de cada linha
+
+Cada lançamento traz **quando foi lançado** e **quando vence**, porque respondem coisas
+diferentes: a primeira identifica o gasto para quem confere o papel, a segunda diz se está
+atrasado.
+
+A diferença aparece no cartão. Uma compra de 3 de agosto entra na fatura que vence em 6 de
+setembro — só o vencimento não responde "que gasto foi esse?", que é a pergunta de quem está
+com a folha na mão.
+
+### De qual cartão veio, e de qual fatura
+
+Lançamento que nasceu de fatura mostra **o cartão e o mês da fatura** — "Nubank · fatura de
+agosto de 2026" —, com o ponto colorido do cartão.
+
+Os dois são necessários. Sem o cartão, quem racha dois cartões com a mesma pessoa não sabe
+onde conferir. Sem o mês, não sabe **qual fatura abrir**: um fechamento junta o que está em
+aberto de vários meses, e o cartão sozinho não localiza a compra.
+
+### Total por cartão no resumo
+
+Logo abaixo dos totais, o resumo lista **quanto vem de cada cartão**, do maior para o menor.
+
+É a pergunta que se faz antes de conferir linha por linha: "o que é do Nubank". Sem esse
+bloco, chegar nesse número exige somar as compras à mão.
+
+A lista não aparece quando nada veio de cartão — lançamento à mão e rateio de rolê não têm
+cartão nenhum.
 
 ## Pular uma conta
 
@@ -49,13 +95,56 @@ confirma é o número que está vendo.
 
 ## Imprimir
 
-O botão **Imprimir relatório** abre a impressão do navegador — de onde você também consegue
-salvar em PDF, escolhendo "Salvar como PDF" no destino.
+Dois botões, porque são dois destinos diferentes:
 
-A folha sai limpa: sem menus, sem botões, sem as marcas de seleção, em preto sobre branco
-mesmo se você usa o tema escuro. No fim há **espaço para as duas assinaturas**.
+| Botão               | Para quê                                                     |
+| ------------------- | ------------------------------------------------------------ |
+| **Para o celular**  | O PDF que você manda no WhatsApp e a pessoa abre no telefone |
+| **Em A4**           | Papel, e leitura no computador                               |
 
-Como a folha é a própria tela, o que você conferiu é exatamente o que sai impresso.
+Os dois abrem a impressão do navegador, de onde você também salva em PDF escolhendo "Salvar
+como PDF" no destino.
+
+### Por que o formato de celular existe
+
+Um PDF em A4 aberto no celular encaixa a largura inteira na tela: o texto fica pequeno demais
+para ler, e quem dá zoom passa a arrastar de um lado para o outro em **cada linha**.
+
+O formato de celular usa uma página estreita, quase na proporção da tela do telefone. Cada
+página cabe inteira, no tamanho em que se lê, e a rolagem é só para baixo.
+
+O conteúdo é o mesmo nos dois — muda a largura da página e, com ela, o arranjo dos blocos.
+
+A folha sai limpa: sem menus, sem botões, sem as marcas de seleção, e sempre com **fundo
+branco e texto preto**, mesmo se você usa o tema escuro — o escuro gastaria uma página inteira
+de tinta.
+
+As **cores que significam alguma coisa** ficam: o azul e o laranja dos dois lados do dinheiro,
+o ponto colorido de cada cartão, o vermelho do que está vencido. Elas são o que permite ler a
+folha de relance, e o destino dela costuma ser um PDF no WhatsApp, onde cor não custa nada.
+
+Imprimindo em preto e branco você não perde nada: no sistema inteiro a cor nunca anda
+sozinha, sempre há um rótulo ou uma frase ao lado dizendo o mesmo.
+
+### Os textos falam com quem recebe a folha
+
+O papel vai para o participante, então na impressão os lados se invertem:
+
+| Na tela            | Na folha impressa                 |
+| ------------------ | --------------------------------- |
+| A receber          | **Você deve**                     |
+| A pagar            | **Você tem a receber**            |
+| Fulano deve a você | **Você deve este valor**          |
+| Você deve a Fulano | **Você tem este valor a receber** |
+
+Manter o texto da tela faria quem recebe ler a própria dívida como crédito — e o acerto
+começaria com os dois lados entendendo coisas opostas.
+
+Os números são os mesmos; só quem fala muda.
+
+O texto **corre de uma página para a outra** sem deixar buraco: o resumo e os lançamentos
+saem juntos, e a quebra só protege a linha, que nunca aparece partida ao meio com a descrição
+numa página e o valor na outra.
 
 ## Quitar
 

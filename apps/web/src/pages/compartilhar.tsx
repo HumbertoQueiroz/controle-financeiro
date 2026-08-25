@@ -15,6 +15,7 @@ import { Campo, Input, InputDeTelefone, Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { Painel } from '@/components/ui/painel';
+import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 
 type ConviteCriado = Extract<ResultadoDoCompartilhamento, { status: 'INVITE_CREATED' }>;
 
@@ -22,6 +23,10 @@ export function Compartilhar() {
   const clienteDeQuery = useQueryClient();
   const [conviteCriado, setConviteCriado] = useState<ConviteCriado | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  // O item inteiro: revogar um acesso concedido e cancelar um convite pendente têm efeitos
+  // diferentes, e é o `tipo` dele que decide o que a confirmação promete.
+  const [confirmando, setConfirmando] = useState<Compartilhamento | null>(null);
+  const [erroDaRevogacao, setErroDaRevogacao] = useState<string | null>(null);
 
   const lista = useQuery({
     queryKey: ['compartilhamentos'],
@@ -56,7 +61,13 @@ export function Compartilhar() {
   const revogar = useMutation({
     mutationFn: (item: Compartilhamento) =>
       api.delete(item.tipo === 'GRANT' ? `/compartilhamentos/${item.id}` : `/convites/${item.id}`),
-    onSuccess: () => clienteDeQuery.invalidateQueries({ queryKey: ['compartilhamentos'] }),
+    onSuccess: async () => {
+      setConfirmando(null);
+      setErroDaRevogacao(null);
+      await clienteDeQuery.invalidateQueries({ queryKey: ['compartilhamentos'] });
+    },
+    onError: (falha) =>
+      setErroDaRevogacao(falha instanceof Error ? falha.message : 'Não foi possível revogar'),
   });
 
   const aoEnviar = (evento: FormEvent<HTMLFormElement>) => {
@@ -83,6 +94,7 @@ export function Compartilhar() {
       <TituloDaSecao
         titulo="Compartilhar meus relatórios"
         descricao="Só você decide quem vê. O acesso pode ser retirado a qualquer momento."
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
       />
 
       <Cartao className="p-5">
@@ -181,7 +193,10 @@ export function Compartilhar() {
                       variante="fantasma"
                       tamanho="icone"
                       aria-label={`Retirar acesso de ${item.nome ?? item.email}`}
-                      onClick={() => revogar.mutate(item)}
+                      onClick={() => {
+                        setErroDaRevogacao(null);
+                        setConfirmando(item);
+                      }}
                     >
                       <Trash size={18} aria-hidden />
                     </Button>
@@ -192,6 +207,40 @@ export function Compartilhar() {
           </ul>
         )}
       </section>
+
+      {/* Os dois tipos moram na mesma lista e o botão é o mesmo, mas o que a revogação faz
+          não é: um corta a visão de quem já entrou, o outro invalida um link que ainda
+          está no bolso de alguém. */}
+      <PainelDeConfirmacao
+        aberto={confirmando !== null}
+        aoFechar={() => setConfirmando(null)}
+        titulo={confirmando?.tipo === 'CONVITE' ? 'Cancelar convite' : 'Retirar acesso'}
+        descricao={
+          confirmando?.tipo === 'CONVITE'
+            ? 'O convite sai da lista e ninguém entra por ele.'
+            : 'A pessoa sai da lista de quem vê seus relatórios.'
+        }
+        rotuloDeConfirmar="Revogar"
+        rotuloEmAndamento="Revogando…"
+        emAndamento={revogar.isPending}
+        erro={erroDaRevogacao}
+        aoConfirmar={() => revogar.mutate(confirmando!)}
+      >
+        <p className="text-sm text-texto">
+          {confirmando?.tipo === 'CONVITE' ? (
+            <>
+              O link enviado para <strong>{confirmando.email}</strong> para de funcionar na hora.
+              Nada foi compartilhado ainda, e você pode gerar um convite novo quando quiser.
+            </>
+          ) : (
+            <>
+              <strong>{confirmando?.nome ?? confirmando?.email}</strong> deixa de ver seus
+              relatórios na hora. Nenhum lançamento seu é apagado, e você pode compartilhar de novo
+              depois.
+            </>
+          )}
+        </p>
+      </PainelDeConfirmacao>
 
       <DialogoDoConvite convite={conviteCriado} aoFechar={() => setConviteCriado(null)} />
     </>

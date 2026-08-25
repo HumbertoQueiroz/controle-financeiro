@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus } from '@phosphor-icons/react';
+import { ArrowLeft, Plus } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import type { Membro, Pessoa, PreviaDoFechamento } from '@controle/shared';
@@ -79,6 +79,16 @@ export function DetalheDoGrupo() {
 
   return (
     <>
+      {/* O destino é a lista de grupos: quem chega por link direto de um aviso não tem
+          para onde o `history.back()` voltar dentro do app. */}
+      <Link
+        to="/app/grupos"
+        className="flex min-h-11 w-fit items-center gap-1 text-sm text-texto-suave transition-colors hover:text-texto"
+      >
+        <ArrowLeft size={16} aria-hidden />
+        Grupos
+      </Link>
+
       <section className="flex flex-col gap-3">
         <TituloDaSecao
           titulo="Participantes"
