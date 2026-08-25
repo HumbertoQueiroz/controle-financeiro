@@ -39,6 +39,26 @@ saber de onde ele veio quando você tem mais de um cartão.
 Só as preenchidas contam como pagas. Se as projetadas contassem, o "quanto falta" pareceria
 menor do que é — o sistema estaria dando por concluído um pagamento que ainda não aconteceu.
 
+## Filtrar por quem paga
+
+No topo da tela, o seletor **Quem paga** mostra só os parcelamentos de uma pessoa:
+
+| Opção        | O que mostra                                                          |
+| ------------ | --------------------------------------------------------------------- |
+| **Todos**    | Tudo que está em curso — é como a tela abre                           |
+| **Seu nome** | Só as compras que ficaram por sua conta                               |
+| **Fulano**   | Só as compras que você repassou àquela pessoa, com a cor dela ao lado |
+
+A lista de pessoas vem dos parcelamentos que estão na tela, não da sua agenda inteira: quem
+não paga nenhuma compra parcelada não aparece, para o filtro não oferecer nomes que não
+escondem nada. Se ninguém além de você paga parcelamento, o seletor nem é exibido.
+
+O filtro escolhido fica na barra de endereço, então dá para guardar ou mandar o link já
+recortado, e o botão voltar do navegador desfaz a escolha.
+
+Quando o filtro esconde tudo, a tela avisa que **há parcelamentos, só não dessa pessoa**, e
+oferece **Ver todos**.
+
 ## Trocar quem paga
 
 Use **Quem paga** no rodapé do cartão. A troca vale para **todas as parcelas, inclusive as

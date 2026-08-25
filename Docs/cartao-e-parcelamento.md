@@ -9,6 +9,22 @@ O compartilhado não muda regra nenhuma — todo lançamento sempre pôde ser re
 diz à tela de classificação que separar responsáveis é o caso comum naquele cartão, e não
 a exceção.
 
+## O total da fatura tem duas naturezas
+
+`totalRealizado` e `totalPrevisto`, que somados dão `total`. O primeiro é o que apareceu em
+extrato; o segundo são as linhas `projected` — parcelas futuras e assinaturas recorrentes.
+
+As duas entram no total de propósito, para o orçamento não ser surpreendido pela parcela do
+mês que vem. Mas um número só faz ler como cobrança confirmada o que ainda pode mudar, e a
+fatura de dezembro é quase toda previsão.
+
+`somasPorNatureza` resolve com um `groupBy` por `(invoiceId, projected)` para a lista inteira:
+a tela do cartão mostra doze meses de uma vez, e somar por fatura seriam doze idas ao banco
+para desenhar uma lista.
+
+O `lancamentoDaFaturaSchema` expõe `projetado` pelo mesmo motivo — sem ele a tela não teria
+como separar as seções, e a parcela do mês que vem apareceria junto das compras já cobradas.
+
 ## A fatura tem duas datas
 
 `closingDate` e `dueDate`. O fechamento é o que decide em qual fatura uma compra entra:
@@ -60,6 +76,39 @@ outra — linha anunciada como nova que o `skipDuplicates` descarta, ou o contr�
 Os já conhecidos **vão junto na confirmação**, e o banco os descarta. Filtrá-los no cliente
 faria a tela e a gravação usarem critérios diferentes para a mesma pergunta, e o contador
 de "já existiam" do resultado deixaria de dizer a verdade.
+
+##### Quando o banco corrige a data de uma compra
+
+Caso real, observado em produção: o Nubank exporta a compra como **pendente** numa data e,
+quando ela liquida, reexporta com outra. `Atacado J L R$ 56,99` saiu como 21/08 num extrato e
+como 22/08 no seguinte; `Mp *Barrado - Parcela 1/2 R$ 80,00` fez o mesmo.
+
+O `dedupeHash` inclui a data, então a segunda importação viu compra nova e lançou de novo — a
+fatura ficou com o valor duas vezes. A dedupe não estava errada: ela não previa que o banco
+corrigisse a data **depois** de já ter exportado a linha.
+
+Como o CSV não traz id de transação, não há identidade estável para casar as duas. O que
+sobra é heurística — e heurística em dinheiro precisa de trava.
+
+**A trava é a contagem do próprio extrato.** `reconciliarDatasCorrigidas` só age num grupo
+(mesma descrição normalizada, mesmo valor, mesma parcela) quando a fatura ficaria com **mais**
+linhas daquele grupo do que o extrato tem. O extrato é a verdade sobre quantas vezes aquela
+compra aconteceu: se a conta fecha, nada é tocado.
+
+É isso que protege os quatro `Lounge Bar R$ 11,00` de dias diferentes do mesmo extrato. Ele
+traz quatro, a fatura ficaria com quatro, bate — e uma compra legitimamente repetida nunca é
+engolida como se fosse correção de data.
+
+Sobrando linhas dos dois lados, o pareamento é pela **menor distância de data primeiro**,
+dentro de sete dias. Um ajuste de liquidação move a compra por poucos dias; o que estiver a
+duas semanas é outra compra.
+
+A decisão é do **conjunto**, então acontece antes do laço de inserção: olhando uma linha por
+vez não há como saber se o grupo tem excedente. Casada, a linha **atualiza** a existente (data
+e hash) em vez de inserir — apagar e criar perderia a categoria e o rateio já ajustados ali.
+
+O resultado da importação ganhou `datasCorrigidas`. Reimportação que muda algo em silêncio é
+o tipo de coisa que se descobre tarde, conferindo o total.
 
 ##### A ocorrência viaja da prévia até a gravação
 
@@ -152,6 +201,28 @@ O que mudou é que ele nunca mais dispara por conta própria.
 
 A idempotência continua garantida pelo banco — único em `(fatura, dedupeHash)` com
 `skipDuplicates` —, então reimportar o mesmo arquivo depois de confirmar não duplica nada.
+
+### Excluir um lançamento da fatura
+
+`DELETE /faturas/lancamentos/:id`.
+
+Sob `/faturas/` porque `DELETE /lancamentos/:id` já é o título a pagar/receber do módulo de
+obrigações. São coisas diferentes — uma é linha de extrato, a outra é dívida — e o caminho
+precisa dizer qual delas está sendo apagada.
+
+Existe porque desfazer a importação inteira é caro demais para uma linha errada: leva junto a
+classificação e o rateio de todas as outras. Tudo numa transação:
+
+1. Carrega o lançamento pelo dono do cartão (`invoice.card.ownerUserId`); 404 se não for dele.
+2. `cancelarCota` em cada cota **antes** do `delete`, pelo mesmo motivo do rateio: a obrigação
+   do terceiro aponta para o id da cota em `originId`, que não é chave estrangeira, e apagar a
+   cota sem cancelar deixaria cobrança órfã.
+3. Apaga as cotas e o `InvoiceEntry`.
+4. `sincronizarFatura` no fim — é ela que recalcula o total e a obrigação do dono.
+
+**Recusa (422) quando alguma cota já foi paga** — `settledAmount > 0` ou status `SETTLED`.
+Mesmo critério e mesma mensagem de desfazer a importação: apagar o título sumiria com o
+registro de um dinheiro que trocou de mãos.
 
 ### Desfazer uma importação
 

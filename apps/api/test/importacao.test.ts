@@ -1907,3 +1907,93 @@ describe('o banco corrige a data de uma compra entre dois extratos', () => {
     expect(depois.categoryId).toBe(categoria.json().id);
   });
 });
+
+describe('o total da fatura, partido em realizado e previsto', () => {
+  it('separa o que veio do extrato do que ainda é projeção', async () => {
+    // O fixture de parcelamento lança a parcela do extrato e projeta as seguintes.
+    const previa = (await analisar('brasileiro-com-pagamento.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const faturas = await app.inject({
+      method: 'GET',
+      url: `/cartoes/${cartaoId}/faturas`,
+      headers: { cookie },
+    });
+
+    const agosto = faturas
+      .json()
+      .find((f: { mesDeReferencia: string }) => f.mesDeReferencia === '2026-08');
+    const setembro = faturas
+      .json()
+      .find((f: { mesDeReferencia: string }) => f.mesDeReferencia === '2026-09');
+
+    // Agosto veio do extrato; setembro é só a parcela projetada. Um total único faria a
+    // fatura de setembro parecer cobrança confirmada.
+    expect(paraNumero(agosto.totalPrevisto)).toBe(0);
+    expect(paraNumero(agosto.totalRealizado)).toBeGreaterThan(0);
+    expect(paraNumero(setembro.totalRealizado)).toBe(0);
+    expect(paraNumero(setembro.totalPrevisto)).toBeGreaterThan(0);
+  });
+
+  it('os dois somados dão o total da fatura', async () => {
+    const previa = (await analisar('brasileiro-com-pagamento.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const faturas = (
+      await app.inject({
+        method: 'GET',
+        url: `/cartoes/${cartaoId}/faturas`,
+        headers: { cookie },
+      })
+    ).json();
+
+    for (const fatura of faturas) {
+      expect(paraNumero(fatura.totalRealizado) + paraNumero(fatura.totalPrevisto)).toBeCloseTo(
+        paraNumero(fatura.total),
+        2,
+      );
+    }
+  });
+
+  it('o detalhe da fatura traz os mesmos dois números', async () => {
+    const previa = (await analisar('brasileiro-com-pagamento.csv')).json();
+    const resultado = (await confirmar(previa, { mesSelecionado: '2026-08' })).json();
+    const faturaId = resultado.faturasAfetadas[0].faturaId;
+
+    const detalhe = await app.inject({
+      method: 'GET',
+      url: `/faturas/${faturaId}`,
+      headers: { cookie },
+    });
+
+    // O resumo do topo da tela lê daqui; divergir da lista faria o mesmo mês mostrar dois
+    // números diferentes conforme a tela.
+    expect(detalhe.json()).toHaveProperty('totalRealizado');
+    expect(detalhe.json()).toHaveProperty('totalPrevisto');
+    expect(
+      paraNumero(detalhe.json().totalRealizado) + paraNumero(detalhe.json().totalPrevisto),
+    ).toBeCloseTo(paraNumero(detalhe.json().total), 2);
+  });
+
+  it('a linha da fatura diz se é projeção', async () => {
+    const previa = (await analisar('brasileiro-com-pagamento.csv')).json();
+    const resultado = (await confirmar(previa, { mesSelecionado: '2026-08' })).json();
+
+    const deSetembro = resultado.faturasAfetadas.find((f: { mes: string }) => f.mes === '2026-09');
+
+    const lancamentos = await app.inject({
+      method: 'GET',
+      url: `/faturas/${deSetembro.faturaId}/lancamentos`,
+      headers: { cookie },
+    });
+
+    // Sem este campo a tela não tem como separar as seções, e a parcela do mês que vem
+    // aparece junto das compras que já foram cobradas.
+    expect(lancamentos.json()[0].projetado).toBe(true);
+  });
+});
+
+/** Converte o valor em texto da API para número, só para as comparações dos testes acima. */
+function paraNumero(valor: string): number {
+  return Number(valor);
+}

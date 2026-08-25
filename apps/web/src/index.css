@@ -321,6 +321,20 @@
   }
 
   /*
+   * Texto **nunca** é cortado no papel; quebra em mais linhas.
+   *
+   * `truncate` existe para a tela, onde o espaço é disputado e o resto do texto está a um
+   * hover ou a um toque de distância. Numa folha não há nem uma coisa nem outra: o que foi
+   * cortado se perdeu, e "Mercado*Mercadolivre - Parcela …" deixa quem confere sem saber de
+   * que parcela se trata. Papel é barato; informação faltando, não.
+   */
+  .truncate {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
+
+  /*
    * A quebra de página é por **linha**, nunca por seção.
    *
    * `break-inside: avoid` numa `section` parece proteger o agrupamento e faz o contrário: a

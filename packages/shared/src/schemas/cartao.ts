@@ -76,6 +76,18 @@ export const faturaSchema = z.object({
   vencimento: z.date(),
   status: statusDaFaturaSchema,
   total: z.string(),
+  /**
+   * O total partido nas duas naturezas que ele mistura.
+   *
+   * `totalRealizado` é o que já apareceu em extrato; `totalPrevisto` são as parcelas futuras
+   * e as assinaturas recorrentes, que entram no total para o orçamento não ser surpreendido —
+   * mas ainda não foram cobradas. Somados, dão `total`.
+   *
+   * Existem porque a fatura de um mês à frente é quase toda previsão, e um número só faz
+   * ler como cobrança confirmada o que ainda pode mudar.
+   */
+  totalRealizado: z.string(),
+  totalPrevisto: z.string(),
   totalPago: z.string(),
 });
 
@@ -107,6 +119,15 @@ export const lancamentoDaFaturaSchema = z.object({
   observacao: z.string().nullable(),
   /** O apelido do fornecedor, quando existe. A descrição segue visível em letra menor. */
   apelido: z.string().nullable(),
+  /**
+   * A cobrança ainda não apareceu em extrato nenhum.
+   *
+   * É a parcela futura de um parcelamento e a assinatura recorrente do mês que vem: elas
+   * entram no total da fatura para o orçamento não ser surpreendido, mas são **previsão**. A
+   * tela precisa dizer isso — misturadas com as compras que já aconteceram, a fatura parece
+   * cobrar hoje o que só vai cobrar depois.
+   */
+  projetado: z.boolean(),
   /** Em que se gastou. Nulo quando ainda não foi classificado. */
   categoriaId: z.string().uuid().nullable(),
   categoriaNome: z.string().nullable(),

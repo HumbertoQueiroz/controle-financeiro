@@ -8,6 +8,7 @@ import type {
   Importacao,
   ResultadoDaExclusao,
 } from '@controle/shared';
+import { formatarValor } from '@controle/shared';
 import { api } from '@/lib/api';
 import { cn, formatarData, formatarMes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -181,7 +182,20 @@ function ItemDeFatura({ fatura, destacada }: { fatura: Fatura; destacada?: boole
           </p>
         </div>
 
-        <Valor valor={fatura.total} />
+        {/* O realizado em destaque e o previsto abaixo, menor.
+
+            O total sozinho mentia por omissão nas faturas à frente: a de dezembro é quase
+            toda parcela futura, e o número grande dava a entender que o cartão já cobrou
+            aquilo. Quem confere com o extrato do banco precisa saber qual parte comparar. */}
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <Valor valor={fatura.totalRealizado} />
+
+          {fatura.totalPrevisto !== '0.00' && (
+            <span className="text-xs tabular-nums text-texto-suave">
+              + {formatarValor(fatura.totalPrevisto)} previsto
+            </span>
+          )}
+        </div>
       </Cartao>
     </Link>
   );
