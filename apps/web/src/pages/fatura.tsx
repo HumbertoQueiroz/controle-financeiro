@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { PencilSimple, Plus } from '@phosphor-icons/react';
+import { PencilSimple, Plus, Trash } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useAutenticacao } from '@/auth/auth-context';
@@ -9,15 +9,16 @@ import type {
   Pessoa,
   RatearLancamento,
 } from '@controle/shared';
-import { formatarValor, paraCentavos } from '@controle/shared';
+import { deCentavos, formatarValor, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
 import { formatarData, formatarMes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/campo';
-import { TituloDaSecao } from '@/components/ui/cartao';
+import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { ListaDeDados, type ColunaDaLista } from '@/components/ui/lista-de-dados';
 import { Painel } from '@/components/ui/painel';
+import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 import { PainelDeRateio } from '@/features/cartao/painel-de-rateio';
 import { SeletorDeCategoria } from '@/features/categorias/seletor-de-categoria';
@@ -46,8 +47,12 @@ export function DetalheDaFatura() {
   // devem ver cada um o seu próprio apelido, não uma palavra genérica.
   const propria = pessoas.data?.find((pessoa) => pessoa.usuarioId === usuario?.id);
 
+  const realizados = lancamentos.data?.filter((item) => !item.projetado) ?? [];
+  const previstos = lancamentos.data?.filter((item) => item.projetado) ?? [];
+
   const [rateando, setRateando] = useState<LancamentoDaFatura | null>(null);
   const [classificando, setClassificando] = useState<LancamentoDaFatura | null>(null);
+  const [excluindo, setExcluindo] = useState<LancamentoDaFatura | null>(null);
 
   const ratear = useMutation({
     mutationFn: ({ lancamentoId, corpo }: { lancamentoId: string; corpo: RatearLancamento }) =>
@@ -78,6 +83,19 @@ export function DetalheDaFatura() {
       observacao: string | null;
     }) => api.patch(`/lancamentos/${lancamentoId}/observacao`, { observacao }),
     onSuccess: () => clienteDeQuery.invalidateQueries({ queryKey: ['lancamentos', id] }),
+  });
+
+  const excluir = useMutation({
+    mutationFn: (lancamentoId: string) => api.delete(`/faturas/lancamentos/${lancamentoId}`),
+    onSuccess: async () => {
+      setExcluindo(null);
+      await clienteDeQuery.invalidateQueries({ queryKey: ['lancamentos', id] });
+      // O cabeçalho desta tela e a lista de faturas do cartão mostram o total, que acabou de
+      // mudar: sem invalidá-las, a linha some da lista e o total continua contando com ela.
+      await clienteDeQuery.invalidateQueries({ queryKey: ['fatura', id] });
+      await clienteDeQuery.invalidateQueries({ queryKey: ['faturas'] });
+      await clienteDeQuery.invalidateQueries({ queryKey: ['resumo'] });
+    },
   });
 
   const categorizar = useMutation({
@@ -215,6 +233,28 @@ export function DetalheDaFatura() {
         <Valor valor={item.valor} tom={Number(item.valor) < 0 ? 'positivo' : 'neutro'} />
       ),
     },
+    {
+      chave: 'excluir',
+      titulo: 'Excluir',
+      alinharADireita: true,
+      // Uma linha errada no extrato — cobrança indevida, duplicidade que a deduplicação não
+      // pegou — antes só saía desfazendo a importação inteira, junto com a classificação e o
+      // rateio de todas as outras.
+      render: (item) => (
+        <Button
+          variante="fantasma"
+          tamanho="pequeno"
+          aria-label={`Excluir ${item.descricao}`}
+          title="Excluir esta linha da fatura"
+          onClick={() => {
+            excluir.reset();
+            setExcluindo(item);
+          }}
+        >
+          <Trash size={16} aria-hidden />
+        </Button>
+      ),
+    },
   ];
 
   return (
@@ -242,8 +282,39 @@ export function DetalheDaFatura() {
         />
       )}
 
-      {lancamentos.data && lancamentos.data.length > 0 && (
-        <ListaDeDados itens={lancamentos.data} colunas={colunas} chaveDoItem={(item) => item.id} />
+      {/* O resumo antes da lista: os dois números que a fatura mistura, e o total que eles
+          formam. Sem ele, saber quanto do mês já foi cobrado exigia rolar até o fim e somar
+          os dois blocos de cabeça. */}
+      {fatura.data && lancamentos.data && lancamentos.data.length > 0 && (
+        <Cartao className="flex flex-wrap items-center justify-between gap-4 p-4">
+          <TotalDaFatura rotulo="Já lançado" valor={fatura.data.totalRealizado} destacado />
+          <TotalDaFatura rotulo="Previsto" valor={fatura.data.totalPrevisto} />
+          <TotalDaFatura rotulo="Total da fatura" valor={fatura.data.total} />
+        </Cartao>
+      )}
+
+      {/* O que já foi cobrado, e o que ainda é previsão.
+
+          As parcelas futuras e as assinaturas recorrentes entram no total da fatura para o
+          orçamento não ser surpreendido — mas elas não apareceram em extrato nenhum. Na
+          mesma lista, a fatura parecia cobrar hoje o que só vai cobrar depois, e conferir
+          contra o extrato do banco dava sempre uma diferença sem explicação na tela. */}
+      {realizados.length > 0 && (
+        <Bloco
+          titulo="Já lançados no cartão"
+          descricao="Compras que apareceram no extrato."
+          itens={realizados}
+          colunas={colunas}
+        />
+      )}
+
+      {previstos.length > 0 && (
+        <Bloco
+          titulo="Previstos"
+          descricao="Parcelas e assinaturas que ainda não chegaram no extrato. Entram no total da fatura, mas podem mudar."
+          itens={previstos}
+          colunas={colunas}
+        />
       )}
 
       <PainelDeRateio
@@ -255,6 +326,34 @@ export function DetalheDaFatura() {
         aoFechar={() => setRateando(null)}
         aoSalvar={(corpo) => rateando && ratear.mutate({ lancamentoId: rateando.id, corpo })}
       />
+
+      <PainelDeConfirmacao
+        aberto={excluindo !== null}
+        aoFechar={() => setExcluindo(null)}
+        titulo="Excluir lançamento"
+        descricao="A linha some da fatura e o total é recalculado. As cobranças de rateio que ela gerou são canceladas."
+        emAndamento={excluir.isPending}
+        erro={
+          excluir.isError
+            ? excluir.error instanceof Error
+              ? excluir.error.message
+              : 'Não foi possível excluir'
+            : null
+        }
+        aoConfirmar={() => excluindo && excluir.mutate(excluindo.id)}
+      >
+        <p className="text-sm text-texto">
+          <strong>{excluindo?.apelido ?? excluindo?.descricao}</strong> ·{' '}
+          {formatarValor(excluindo?.valor ?? '0')}
+        </p>
+
+        {/* Dinheiro que trocou de mãos não se desfaz por aqui: cota já paga faz o servidor
+            recusar, e o aviso evita a tentativa. */}
+        <p className="text-sm text-texto-suave">
+          Não dá para desfazer, mas a próxima importação do mesmo extrato traz a linha de volta.
+          Cota de rateio que já foi paga impede a exclusão.
+        </p>
+      </PainelDeConfirmacao>
 
       <Painel
         aberto={classificando !== null}
@@ -281,6 +380,62 @@ export function DetalheDaFatura() {
  * servir a duas ou três compras. Quando já há observação, ela aparece escrita — é para ser
  * relida meses depois, e esconder atrás de um clique é o mesmo que não a ter.
  */
+function TotalDaFatura({
+  rotulo,
+  valor,
+  destacado,
+}: {
+  rotulo: string;
+  valor: string;
+  /** O já lançado é o número que se confere com o extrato; ele merece o tamanho. */
+  destacado?: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="text-xs text-texto-suave">{rotulo}</span>
+      <Valor valor={valor} tamanho={destacado ? 'grande' : 'padrao'} />
+    </div>
+  );
+}
+
+/**
+ * Um trecho da fatura, com o total ao lado do título.
+ *
+ * O total por bloco é o que torna a separação útil de verdade: sem ele, saber quanto da
+ * fatura é previsão exigiria somar as linhas à mão — que é exatamente a conta que se quer
+ * fazer ao comparar com o extrato do banco.
+ */
+function Bloco({
+  titulo,
+  descricao,
+  itens,
+  colunas,
+}: {
+  titulo: string;
+  descricao: string;
+  itens: LancamentoDaFatura[];
+  colunas: ColunaDaLista<LancamentoDaFatura>[];
+}) {
+  const total = deCentavos(somarCentavos(itens.map((item) => paraCentavos(item.valor))));
+
+  return (
+    <section className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 className="text-base font-semibold text-texto">
+          {titulo}
+          <span className="ml-2 text-xs font-normal text-texto-suave">({itens.length})</span>
+        </h2>
+
+        <Valor valor={total} />
+      </div>
+
+      <p className="text-xs text-texto-suave">{descricao}</p>
+
+      <ListaDeDados itens={itens} colunas={colunas} chaveDoItem={(item) => item.id} />
+    </section>
+  );
+}
+
 function ObservacaoEditavel({
   valor,
   rotulo,

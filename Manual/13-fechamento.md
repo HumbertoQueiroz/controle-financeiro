@@ -47,6 +47,14 @@ Dentro de cada lado, as contas vêm em dois grupos: **vencidos** primeiro, **a v
 Numa conversa de acerto é pelas vencidas que se começa, e o grupo "a vencer" só ganha rótulo
 quando existe algo vencido acima dele.
 
+E dentro de cada grupo, **compras no cartão** vêm separadas dos **outros lançamentos**. São
+duas conversas diferentes: a compra no cartão se confere contra a fatura, linha por linha; o
+empréstimo e a cota de rolê se conferem de memória. Misturados, quem recebe o papel lê trinta
+linhas de extrato e perde no meio delas o título que importava. Com um tipo só, a divisão não
+aparece.
+
+A ordem é sempre do **lançamento mais recente para o mais antigo**.
+
 As contas antigas entram de propósito. Uma dívida de junho que ninguém pagou continua devida
 em agosto, e um fechamento que a ignorasse produziria um acerto que não acerta nada: a conta
 velha seguiria pendurada, fora de qualquer papel.
@@ -97,10 +105,10 @@ confirma é o número que está vendo.
 
 Dois botões, porque são dois destinos diferentes:
 
-| Botão               | Para quê                                                     |
-| ------------------- | ------------------------------------------------------------ |
-| **Para o celular**  | O PDF que você manda no WhatsApp e a pessoa abre no telefone |
-| **Em A4**           | Papel, e leitura no computador                               |
+| Botão              | Para quê                                                     |
+| ------------------ | ------------------------------------------------------------ |
+| **Para o celular** | O PDF que você manda no WhatsApp e a pessoa abre no telefone |
+| **Em A4**          | Papel, e leitura no computador                               |
 
 Os dois abrem a impressão do navegador, de onde você também salva em PDF escolhendo "Salvar
 como PDF" no destino.
@@ -145,6 +153,11 @@ Os números são os mesmos; só quem fala muda.
 O texto **corre de uma página para a outra** sem deixar buraco: o resumo e os lançamentos
 saem juntos, e a quebra só protege a linha, que nunca aparece partida ao meio com a descrição
 numa página e o valor na outra.
+
+**Nenhuma descrição é cortada na folha.** Na tela, um nome comprido termina em "…" para caber
+na coluna, e o resto está a um toque de distância. No papel não há toque: o que foi cortado se
+perdeu, e "Mercado\*Mercadolivre - Parcela …" deixa quem confere sem saber de que parcela se
+trata. Na impressão o texto quebra em quantas linhas precisar.
 
 ## Quitar
 

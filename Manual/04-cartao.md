@@ -62,6 +62,15 @@ Toque no cartão. Cada fatura mostra o mês, a situação (**em aberto**, **fech
 
 Tocar numa fatura abre os lançamentos dela.
 
+Cada fatura mostra **dois valores**: o que já foi lançado, em destaque, e o previsto logo
+abaixo, menor.
+
+O total sozinho mentia por omissão nos meses à frente. A fatura de dezembro é quase toda
+parcela futura, e um número grande dava a entender que o cartão já cobrou aquilo — quem
+confere com o extrato do banco precisa saber qual das duas partes comparar.
+
+O previsto some quando não há nenhum.
+
 ### A ordem da lista
 
 A **próxima fatura** vem sozinha no topo, em destaque. É a pergunta que traz alguém a esta
@@ -135,6 +144,14 @@ As linhas que já estão nesta fatura, de uma importação anterior. **Não ser�
 
 Vem fechada, mostrando quantas são e quanto somam. É o que responde "por que o total de
 novos lançamentos é menor que o do extrato".
+
+> **O banco às vezes muda a data de uma compra** entre um extrato e o outro: ela sai como
+> pendente num dia e, quando liquida, reaparece em outro. O sistema reconhece que é a mesma
+> compra e **corrige a data** em vez de lançar de novo — o resultado da importação diz quantas
+> foram assim.
+>
+> Isso só acontece quando a conta não fecha: se o extrato traz três compras iguais e a fatura
+> tem três, nada é mexido. Duas compras iguais de dias diferentes continuam sendo duas.
 
 > **Compra de 30 de julho no extrato de agosto é normal**, e entra na fatura de agosto — foi
 > nela que o banco a colocou, por ter sido feita depois do fechamento. O sistema não
@@ -213,6 +230,45 @@ Mostra o que aconteceu:
 | **Faturas anteriores criadas** | Pelo "registrar como saldo anterior"  |
 | **Pagamentos ignorados**       | Por escolha sua, ou fatura não aberta |
 | **Faturas afetadas**           | Cada mês tocado e o total dele        |
+
+## Realizados e previstos, em seções separadas
+
+Ao abrir uma fatura, o **resumo no topo** repete os mesmos números da lista de faturas: já
+lançado, previsto e o total que os dois formam.
+
+Abaixo dele, a fatura mostra dois blocos, cada um com o próprio total:
+
+- **Já lançados no cartão** — as compras que apareceram no extrato.
+- **Previstos** — parcelas futuras e assinaturas recorrentes que ainda não chegaram no
+  extrato.
+
+Os previstos entram no total da fatura de propósito, para o orçamento não ser surpreendido
+pela parcela do mês que vem. Mas eles **não foram cobrados ainda**: numa lista só, a fatura
+parecia cobrar hoje o que só vai cobrar depois, e conferir contra o extrato do banco dava uma
+diferença sem explicação na tela.
+
+O total de cada bloco é o que faz a separação valer: sem ele, saber quanto da fatura é
+previsão exigiria somar as linhas à mão — que é justamente a conta que se quer fazer com o
+extrato ao lado.
+
+Quando o extrato chega, a linha prevista **vira** a linha real, com o valor de verdade. Ela
+não é lançada duas vezes.
+
+## Excluir um lançamento da fatura
+
+Cada linha da fatura tem um ícone de lixeira. Ele apaga **aquela linha só** — serve para a
+cobrança indevida ou para a duplicidade que o extrato trouxe de um jeito que o sistema não
+reconheceu.
+
+Antes de excluir, a tela pergunta e diz o que vai acontecer: a linha some da fatura, o **total
+é recalculado** e as **cobranças de rateio que ela gerou são canceladas** — quem ia te
+reembolsar deixa de dever aquilo.
+
+> **Uma linha errada não obriga mais a desfazer a importação inteira**, que levava junto a
+> categoria e o rateio de todas as outras compras.
+
+Não dá para desfazer, mas a próxima importação do mesmo extrato traz a linha de volta. E há um
+caso recusado: quando **alguém já pagou a cota** daquele rateio. Estorne o pagamento antes.
 
 ## Desfazer uma importação
 

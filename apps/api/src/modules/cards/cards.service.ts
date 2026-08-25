@@ -173,6 +173,11 @@ export async function listarFaturas(prisma: PrismaClient, cartaoId: string, dono
     obrigacoes.map((obrigacao) => [obrigacao.originId, obrigacao.settledAmount.toString()]),
   );
 
+  const naturezas = await somasPorNatureza(
+    prisma,
+    faturas.map((fatura) => fatura.id),
+  );
+
   return faturas.map((fatura) => ({
     id: fatura.id,
     cartaoId: fatura.cardId,
@@ -181,8 +186,40 @@ export async function listarFaturas(prisma: PrismaClient, cartaoId: string, dono
     vencimento: fatura.dueDate,
     status: fatura.status,
     total: fatura.total.toString(),
+    ...(naturezas.get(fatura.id) ?? { totalRealizado: '0.00', totalPrevisto: '0.00' }),
     totalPago: pagoPorFatura.get(fatura.id) ?? '0',
   }));
+}
+
+/**
+ * Quanto de cada fatura já veio de extrato e quanto ainda é previsão.
+ *
+ * Um `groupBy` para a lista inteira, e não uma consulta por fatura: a tela do cartão mostra
+ * doze meses de uma vez, e somar linha a linha ali seriam doze idas ao banco para desenhar
+ * uma lista.
+ */
+async function somasPorNatureza(prisma: PrismaClient, faturaIds: string[]) {
+  const mapa = new Map<string, { totalRealizado: string; totalPrevisto: string }>();
+
+  if (faturaIds.length === 0) return mapa;
+
+  const somas = await prisma.invoiceEntry.groupBy({
+    by: ['invoiceId', 'projected'],
+    where: { invoiceId: { in: faturaIds } },
+    _sum: { amount: true },
+  });
+
+  for (const soma of somas) {
+    const atual = mapa.get(soma.invoiceId) ?? { totalRealizado: '0.00', totalPrevisto: '0.00' };
+    const valor = deCentavos(paraCentavos((soma._sum.amount ?? 0).toString()));
+
+    mapa.set(soma.invoiceId, {
+      ...atual,
+      ...(soma.projected ? { totalPrevisto: valor } : { totalRealizado: valor }),
+    });
+  }
+
+  return mapa;
 }
 
 /**
@@ -214,6 +251,8 @@ export async function buscarFatura(prisma: PrismaClient, faturaId: string, donoI
     select: { settledAmount: true },
   });
 
+  const naturezas = await somasPorNatureza(prisma, [fatura.id]);
+
   return {
     id: fatura.id,
     cartaoId: fatura.cardId,
@@ -223,6 +262,7 @@ export async function buscarFatura(prisma: PrismaClient, faturaId: string, donoI
     vencimento: fatura.dueDate,
     status: fatura.status,
     total: fatura.total.toString(),
+    ...(naturezas.get(fatura.id) ?? { totalRealizado: '0.00', totalPrevisto: '0.00' }),
     totalPago: obrigacao?.settledAmount.toString() ?? '0',
   };
 }
@@ -253,6 +293,7 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
       amount: true,
       installmentNumber: true,
       installmentTotal: true,
+      projected: true,
       note: true,
       categoryId: true,
       category: { select: { id: true, name: true, color: true } },
@@ -276,6 +317,7 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
     valor: lancamento.amount.toString(),
     parcelaNumero: lancamento.installmentNumber,
     parcelaTotal: lancamento.installmentTotal,
+    projetado: lancamento.projected,
     observacao: lancamento.note,
     categoriaId: lancamento.categoryId,
     categoriaNome: lancamento.category?.name ?? null,

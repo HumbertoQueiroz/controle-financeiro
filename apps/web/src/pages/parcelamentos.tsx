@@ -1,15 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CreditCard, Trash } from '@phosphor-icons/react';
 import { useState } from 'react';
-import type { Parcelamento } from '@controle/shared';
+import type { Parcelamento, Pessoa } from '@controle/shared';
 import { api } from '@/lib/api';
+import { useParametroDaUrl } from '@/lib/url';
 import { formatarMes } from '@/lib/utils';
+import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
+import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 import { Valor } from '@/components/ui/valor';
 import { SeletorDePessoa } from '@/features/pessoas/seletor-de-pessoa';
+
+/** Valor do filtro para "quem paga sou eu" — o parcelamento sem responsável definido. */
+const MEUS = 'meus';
+const TODOS = 'todos';
 
 /**
  * Todos os parcelamentos em curso, num lugar só.
@@ -20,12 +28,44 @@ import { SeletorDePessoa } from '@/features/pessoas/seletor-de-pessoa';
  */
 export function Parcelamentos() {
   const clienteDeQuery = useQueryClient();
+  const { usuario } = useAutenticacao();
   const [confirmando, setConfirmando] = useState<Parcelamento | null>(null);
+  const [quemPaga, setQuemPaga] = useParametroDaUrl('quemPaga', TODOS);
 
   const parcelamentos = useQuery({
     queryKey: ['parcelamentos'],
     queryFn: () => api.get<Parcelamento[]>('/parcelamentos'),
   });
+
+  // A agenda inteira só entra aqui pela cor. Quem monta as opções é a lista carregada, logo
+  // abaixo — oferecer toda a agenda daria opções que não escondem nem mostram nada.
+  const pessoas = useQuery({ queryKey: ['pessoas'], queryFn: () => api.get<Pessoa[]>('/pessoas') });
+  const propria = pessoas.data?.find((pessoa) => pessoa.usuarioId === usuario?.id);
+  const corDaPessoa = (pessoaId: string) =>
+    pessoas.data?.find((pessoa) => pessoa.id === pessoaId)?.cor ?? null;
+
+  // Uma entrada por responsável que de fato aparece nos parcelamentos, na ordem em que
+  // surgem. `Map` porque a mesma pessoa costuma ter várias compras parceladas.
+  const responsaveis = new Map<string, string>();
+  for (const parcelamento of parcelamentos.data ?? []) {
+    if (parcelamento.responsavelPessoaId)
+      responsaveis.set(parcelamento.responsavelPessoaId, parcelamento.responsavel ?? 'Sem nome');
+  }
+
+  // O filtro na URL pode apontar para alguém que já não paga nada — link antigo, ou troca de
+  // responsável desde então. Nesse caso vale "Todos", senão a tela ficaria vazia sem motivo
+  // visível e com uma opção selecionada que nem está na lista.
+  const filtroValido = quemPaga === TODOS || quemPaga === MEUS || responsaveis.has(quemPaga);
+  const filtro = filtroValido ? quemPaga : TODOS;
+
+  const visiveis = (parcelamentos.data ?? []).filter((parcelamento) => {
+    if (filtro === TODOS) return true;
+    if (filtro === MEUS) return parcelamento.responsavelPessoaId === null;
+    return parcelamento.responsavelPessoaId === filtro;
+  });
+
+  const corDoFiltro =
+    filtro === MEUS ? (propria?.cor ?? null) : filtro === TODOS ? null : corDaPessoa(filtro);
 
   const invalidar = () =>
     Promise.all([
@@ -56,6 +96,34 @@ export function Parcelamentos() {
         descricao="Compras parceladas em curso, com o que já veio e o que ainda vai vir."
       />
 
+      {/* O filtro só aparece quando há alguém além do dono pagando: com todos os
+          parcelamentos no próprio nome, ele não teria o que separar. */}
+      {responsaveis.size > 0 && (
+        <label className="flex items-center gap-2">
+          <span className="text-sm text-texto-suave">Quem paga</span>
+
+          {/* O ponto fica fora do select porque `option` nativo só renderiza texto — mesma
+              solução do seletor de pessoa usado no rodapé de cada cartão. */}
+          <PontoDeCor cor={corDoFiltro} />
+
+          <Select
+            aria-label="Filtrar por quem paga"
+            value={filtro}
+            onChange={(evento) => setQuemPaga(evento.target.value)}
+            className="w-auto flex-1 sm:max-w-56"
+          >
+            <option value={TODOS}>Todos</option>
+            <option value={MEUS}>{propria?.nome ?? 'Meus'}</option>
+
+            {[...responsaveis].map(([pessoaId, nome]) => (
+              <option key={pessoaId} value={pessoaId}>
+                {nome}
+              </option>
+            ))}
+          </Select>
+        </label>
+      )}
+
       {parcelamentos.isLoading && <Carregando linhas={3} />}
       {parcelamentos.isError && (
         <Erro mensagem="Não foi possível carregar" aoTentarDeNovo={() => parcelamentos.refetch()} />
@@ -68,9 +136,23 @@ export function Parcelamentos() {
         />
       )}
 
-      {parcelamentos.data && parcelamentos.data.length > 0 && (
+      {/* Vazio por causa do filtro é outro estado: dizer "nenhum parcelamento" aqui faria a
+          tela mentir sobre o que existe, e a saída é voltar para Todos num toque. */}
+      {parcelamentos.data && parcelamentos.data.length > 0 && visiveis.length === 0 && (
+        <Vazio
+          titulo="Nenhum parcelamento de quem você escolheu"
+          descricao="Há parcelamentos em curso, mas nenhum é pago por essa pessoa."
+          acao={
+            <Button variante="secundaria" onClick={() => setQuemPaga(TODOS)}>
+              Ver todos
+            </Button>
+          }
+        />
+      )}
+
+      {visiveis.length > 0 && (
         <ul className="flex flex-col gap-3">
-          {parcelamentos.data.map((parcelamento) => (
+          {visiveis.map((parcelamento) => (
             <li key={parcelamento.id}>
               <Cartao className="flex flex-col gap-3 p-4">
                 <div className="flex items-start justify-between gap-3">

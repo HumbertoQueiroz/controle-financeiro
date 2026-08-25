@@ -480,7 +480,64 @@ function Secao({
   );
 }
 
+/** Do lançamento mais recente para o mais antigo, dentro de cada grupo. */
+function porDataDecrescente(a: Lancamento, b: Lancamento) {
+  return new Date(b.dataDoLancamento).getTime() - new Date(a.dataDoLancamento).getTime();
+}
+
+/**
+ * Um grupo da seção, com as compras de cartão separadas do resto.
+ *
+ * São duas conversas diferentes. A compra no cartão se confere contra a fatura, linha por
+ * linha; o empréstimo e a cota de rolê se conferem de memória. Misturados, quem recebe o papel
+ * lê trinta linhas de extrato e perde no meio delas o título de R$ 500 que importava.
+ *
+ * O subtítulo só aparece quando os dois existem: com um tipo só, ele rotularia uma divisão
+ * que não há.
+ */
 function Grupo({
+  titulo,
+  itens,
+  desmarcados,
+  aoAlternar,
+}: {
+  titulo: string | null;
+  itens: Lancamento[];
+  desmarcados: Set<string>;
+  aoAlternar: (id: string) => void;
+}) {
+  const doCartao = itens.filter((item) => item.cartaoId).sort(porDataDecrescente);
+  const avulsos = itens.filter((item) => !item.cartaoId).sort(porDataDecrescente);
+  const misturado = doCartao.length > 0 && avulsos.length > 0;
+
+  return (
+    <div className="flex flex-col gap-2">
+      {titulo && (
+        <h3 className="text-xs font-medium uppercase tracking-wide text-texto-suave">{titulo}</h3>
+      )}
+
+      {doCartao.length > 0 && (
+        <Linhas
+          titulo={misturado ? 'Compras no cartão' : null}
+          itens={doCartao}
+          desmarcados={desmarcados}
+          aoAlternar={aoAlternar}
+        />
+      )}
+
+      {avulsos.length > 0 && (
+        <Linhas
+          titulo={misturado ? 'Outros lançamentos' : null}
+          itens={avulsos}
+          desmarcados={desmarcados}
+          aoAlternar={aoAlternar}
+        />
+      )}
+    </div>
+  );
+}
+
+function Linhas({
   titulo,
   itens,
   desmarcados,
@@ -493,9 +550,7 @@ function Grupo({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      {titulo && (
-        <h3 className="text-xs font-medium uppercase tracking-wide text-texto-suave">{titulo}</h3>
-      )}
+      {titulo && <h4 className="text-xs text-texto-suave">{titulo}</h4>}
 
       <ul className="flex flex-col gap-2">
         {itens.map((item) => {
