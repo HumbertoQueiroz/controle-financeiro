@@ -28,6 +28,7 @@ export function HistoricoDeFechamentos() {
   return (
     <div className="flex flex-col gap-4">
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Fechamentos"
         descricao="Os acertos de contas já feitos, com os títulos como estavam no dia."
       />

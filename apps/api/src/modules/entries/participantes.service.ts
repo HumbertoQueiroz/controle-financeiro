@@ -8,7 +8,13 @@ import {
   somarCentavos,
 } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
-import { CAMPOS, fichasDoUsuario, nasceConfirmado, paraSaida } from './entries.service.js';
+import {
+  CAMPOS,
+  fichasDoUsuario,
+  nasceConfirmado,
+  origensNoCartao,
+  paraSaida,
+} from './entries.service.js';
 import { paraSaidaDaAgenda } from './agenda.service.js';
 import { registrarPagamento } from './pagamentos.service.js';
 
@@ -63,7 +69,7 @@ export async function listarSaldos(prisma: PrismaClient, userId: string, mes: st
 
   const pessoas = await prisma.person.findMany({
     where: { ownerId: userId, id: { notIn: minhasFichas }, anonymizedAt: null },
-    select: { id: true, name: true, userId: true },
+    select: { id: true, name: true, color: true, userId: true },
     orderBy: { name: 'asc' },
   });
 
@@ -133,6 +139,7 @@ export async function listarSaldos(prisma: PrismaClient, userId: string, mes: st
       return {
         id: pessoa.id,
         nome: pessoa.name,
+        cor: pessoa.color,
         temConta: pessoa.userId !== null,
         aReceber: deCentavos(total.aReceber),
         aPagar: deCentavos(total.aPagar),
@@ -191,7 +198,8 @@ export async function obterDadosFechamento(
     orderBy: [{ dueDate: 'asc' }, { description: 'asc' }],
   });
 
-  const lancamentos = obrigacoes.map((obrigacao) => paraSaida(obrigacao, minhasFichas));
+  const origens = await origensNoCartao(prisma, obrigacoes);
+  const lancamentos = obrigacoes.map((obrigacao) => paraSaida(obrigacao, minhasFichas, origens));
   const aReceber = lancamentos.filter((item) => item.direcao === 'RECEIVABLE');
   const aPagar = lancamentos.filter((item) => item.direcao === 'PAYABLE');
 
@@ -213,8 +221,52 @@ export async function obterDadosFechamento(
     totalAReceber: deCentavos(totalAReceber),
     totalAPagar: deCentavos(totalAPagar),
     saldo: deCentavos(totalAReceber - totalAPagar),
+    totaisPorCartao: totaisPorCartao(lancamentos),
     agenda: paraSaidaDaAgenda(agenda),
   };
+}
+
+/**
+ * Quanto o acerto tem de cada cartão, para o resumo dizer de onde o valor vem.
+ *
+ * Quem racha o cartão com alguém acerta o mês olhando a fatura: "o que é do Nubank" é a
+ * pergunta que se faz antes de conferir linha por linha. Um total único obriga a somar as
+ * compras à mão para chegar nesse número.
+ *
+ * Só o que veio de cartão entra — lançamento à mão e rateio de rolê não têm cartão, e
+ * inventar um grupo "outros" aqui repetiria o total que já está logo acima.
+ */
+function totaisPorCartao(
+  lancamentos: {
+    cartaoId: string | null;
+    cartao: string | null;
+    cartaoCor: string | null;
+    restante: string;
+  }[],
+) {
+  const porCartao = new Map<string, { nome: string; cor: string | null; valores: number[] }>();
+
+  for (const lancamento of lancamentos) {
+    if (!lancamento.cartaoId) continue;
+
+    const atual = porCartao.get(lancamento.cartaoId) ?? {
+      nome: lancamento.cartao!,
+      cor: lancamento.cartaoCor,
+      valores: [],
+    };
+
+    atual.valores.push(paraCentavos(lancamento.restante));
+    porCartao.set(lancamento.cartaoId, atual);
+  }
+
+  return [...porCartao.entries()]
+    .map(([cartaoId, dados]) => ({
+      cartaoId,
+      nome: dados.nome,
+      cor: dados.cor,
+      total: deCentavos(somarCentavos(dados.valores)),
+    }))
+    .sort((a, b) => paraCentavos(b.total) - paraCentavos(a.total));
 }
 
 /**

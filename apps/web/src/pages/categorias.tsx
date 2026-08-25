@@ -19,20 +19,10 @@ import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { Painel } from '@/components/ui/painel';
+import { SeletorDeCor } from '@/components/ui/seletor-de-cor';
+import { Switch } from '@/components/ui/switch';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
-
-/** Paleta de partida. Cores distinguíveis entre si e legíveis nos dois temas. */
-const CORES = [
-  '#ef4444',
-  '#f97316',
-  '#eab308',
-  '#22c55e',
-  '#14b8a6',
-  '#3b82f6',
-  '#8b5cf6',
-  '#ec4899',
-];
 
 type EmEdicao = Categoria | 'nova' | null;
 
@@ -43,6 +33,11 @@ export function Categorias() {
   // A URL é texto e pode vir com qualquer coisa; um valor inválido cai no padrão em vez de
   // quebrar a tela de quem colou um link editado à mão.
   const direcao: Direcao = direcaoNaUrl === 'RECEIVABLE' ? 'RECEIVABLE' : 'PAYABLE';
+  // Texto e não booleano porque é o que vai na querystring: a rota declara `'true' | 'false'`
+  // e recusaria um booleano serializado de outro jeito. Qualquer coisa fora disso cai no
+  // padrão `'true'`, o recorte mais honesto — o gasto que é de fato seu.
+  const [apenasMinhasNaUrl, setApenasMinhas] = useParametroDaUrl('apenasMinhas', 'true');
+  const apenasMinhas = apenasMinhasNaUrl === 'false' ? 'false' : 'true';
   const [emEdicao, setEmEdicao] = useState<EmEdicao>(null);
   const [vendoArquivadas, setVendoArquivadas] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
@@ -61,9 +56,11 @@ export function Categorias() {
   });
 
   const relatorio = useQuery({
-    queryKey: ['relatorio-categorias', mes, direcao],
+    queryKey: ['relatorio-categorias', mes, direcao, apenasMinhas],
     queryFn: () =>
-      api.get<RelatorioPorCategoria>(`/relatorios/categorias?mes=${mes}&direcao=${direcao}`),
+      api.get<RelatorioPorCategoria>(
+        `/relatorios/categorias?mes=${mes}&direcao=${direcao}&apenasMinhas=${apenasMinhas}`,
+      ),
   });
 
   const editando = emEdicao !== null && emEdicao !== 'nova' ? emEdicao : null;
@@ -136,6 +133,7 @@ export function Categorias() {
   return (
     <div className="flex flex-col gap-4">
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Categorias"
         descricao="Onde o dinheiro entra e sai. O limite avisa quando o mês passa do combinado."
         acao={
@@ -152,17 +150,39 @@ export function Categorias() {
         aoAvancar={() => setMes(deslocarMes(mes, 1))}
       />
 
-      <div className="flex gap-2">
-        {direcaoSchema.options.map((opcao) => (
-          <Button
-            key={opcao}
-            variante={direcao === opcao ? 'primaria' : 'secundaria'}
-            tamanho="pequeno"
-            onClick={() => setDirecao(opcao)}
-          >
-            {ROTULO_DA_DIRECAO[opcao]}
-          </Button>
-        ))}
+      {/* Os dois controles do recorte na mesma linha, o switch à direita: eles respondem à
+          mesma pergunta — que fatia do mês esta tela mostra — e separá-los em duas linhas
+          fazia o segundo parecer configuração de outra coisa.
+
+          O recorte de gasto virou switch, e não um par de botões como a direção: aqui existe
+          um padrão (o gasto que é de fato seu) e um desvio dele, e é isso que o switch diz.
+          A direção continua com dois botões porque "A receber" e "A pagar" se nomeiam — não
+          há um deles que seja o normal. */}
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
+        <div className="flex gap-2">
+          {direcaoSchema.options.map((opcao) => (
+            <Button
+              key={opcao}
+              variante={direcao === opcao ? 'primaria' : 'secundaria'}
+              tamanho="pequeno"
+              onClick={() => setDirecao(opcao)}
+            >
+              {ROTULO_DA_DIRECAO[opcao]}
+            </Button>
+          ))}
+        </div>
+
+        <Switch
+          rotulo="Só meus gastos"
+          auxilio={
+            apenasMinhas === 'true'
+              ? 'De uma compra rateada, entra só a sua parte.'
+              : 'Entra o movimento inteiro do cartão, inclusive o que você repassou.'
+          }
+          ligado={apenasMinhas === 'true'}
+          aoAlternar={(ligado) => setApenasMinhas(ligado ? 'true' : 'false')}
+          className="sm:items-end sm:text-right"
+        />
       </div>
 
       {relatorio.isLoading && <Carregando />}
@@ -304,31 +324,7 @@ export function Categorias() {
             )}
           </Campo>
 
-          <Campo rotulo="Cor">
-            {(id) => (
-              <div id={id} className="flex flex-wrap gap-2">
-                {CORES.map((cor, indice) => (
-                  <label
-                    key={cor}
-                    className="flex size-11 cursor-pointer items-center justify-center rounded-padrao transition-transform hover:scale-110"
-                  >
-                    <input
-                      type="radio"
-                      name="cor"
-                      value={cor}
-                      defaultChecked={editando ? editando.cor === cor : indice === 0 && !editando}
-                      className="sr-only peer"
-                    />
-                    <span
-                      aria-label={`Cor ${indice + 1}`}
-                      className="size-7 rounded-full ring-offset-2 ring-offset-superficie peer-checked:ring-2 peer-checked:ring-texto"
-                      style={{ backgroundColor: cor }}
-                    />
-                  </label>
-                ))}
-              </div>
-            )}
-          </Campo>
+          <SeletorDeCor atual={editando?.cor ?? null} />
 
           <Campo
             rotulo="Serve para"

@@ -62,6 +62,18 @@ export async function authRoutes(app: FastifyInstance) {
       service.aceitarTermos(app.prisma, request.usuario!.id, dadosDaRequisicao(request)),
   );
 
+  rotas.patch(
+    '/auth/eu',
+    {
+      preHandler: app.requireAuth,
+      schema: {
+        body: z.object({ cor: z.string().nullable() }),
+        response: { 200: usuarioAutenticadoSchema },
+      },
+    },
+    async (request) => service.atualizarCor(app.prisma, request.usuario!.id, request.body.cor),
+  );
+
   rotas.post(
     '/auth/trocar-senha',
     {

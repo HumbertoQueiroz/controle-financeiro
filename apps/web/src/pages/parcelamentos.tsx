@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CreditCard, Trash } from '@phosphor-icons/react';
+import { useState } from 'react';
 import type { Parcelamento } from '@controle/shared';
 import { api } from '@/lib/api';
 import { formatarMes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
+import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { Valor } from '@/components/ui/valor';
 import { SeletorDePessoa } from '@/features/pessoas/seletor-de-pessoa';
 
@@ -18,6 +20,7 @@ import { SeletorDePessoa } from '@/features/pessoas/seletor-de-pessoa';
  */
 export function Parcelamentos() {
   const clienteDeQuery = useQueryClient();
+  const [confirmando, setConfirmando] = useState<Parcelamento | null>(null);
 
   const parcelamentos = useQuery({
     queryKey: ['parcelamentos'],
@@ -39,12 +42,16 @@ export function Parcelamentos() {
 
   const excluir = useMutation({
     mutationFn: (id: string) => api.delete(`/parcelamentos/${id}`),
-    onSuccess: invalidar,
+    onSuccess: async () => {
+      await invalidar();
+      setConfirmando(null);
+    },
   });
 
   return (
     <>
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Parcelamentos"
         descricao="Compras parceladas em curso, com o que já veio e o que ainda vai vir."
       />
@@ -124,7 +131,10 @@ export function Parcelamentos() {
                   <Button
                     variante="fantasma"
                     tamanho="pequeno"
-                    onClick={() => excluir.mutate(parcelamento.id)}
+                    onClick={() => {
+                      excluir.reset();
+                      setConfirmando(parcelamento);
+                    }}
                   >
                     <Trash size={16} aria-hidden />
                     Remover parcelas futuras
@@ -135,6 +145,38 @@ export function Parcelamentos() {
           ))}
         </ul>
       )}
+
+      <PainelDeConfirmacao
+        aberto={confirmando !== null}
+        aoFechar={() => setConfirmando(null)}
+        titulo="Remover parcelas futuras"
+        descricao="Somem as parcelas que o sistema projetou e ainda não apareceram em extrato, junto com as cobranças que elas geraram. As faturas dos meses afetados são recalculadas."
+        rotuloDeConfirmar="Remover parcelas futuras"
+        rotuloEmAndamento="Removendo…"
+        emAndamento={excluir.isPending}
+        erro={
+          excluir.isError
+            ? excluir.error instanceof Error
+              ? excluir.error.message
+              : 'Não foi possível remover'
+            : null
+        }
+        aoConfirmar={() => excluir.mutate(confirmando!.id)}
+      >
+        <p className="text-sm text-texto">
+          <strong>{confirmando?.descricao}</strong> —{' '}
+          {confirmando?.parcelas.filter((parcela) => parcela.projetada).length ?? 0} de{' '}
+          {confirmando?.quantidadeDeParcelas} parcelas ainda são projeção.
+        </p>
+
+        {/* O que **não** some é a parte que evita o arrependimento: parcela já vinda do
+            banco é fato consumado, e mexer nela mudaria o total de faturas passadas. */}
+        <p className="text-sm text-texto-suave">
+          As parcelas que já vieram no extrato ficam onde estão, e o acompanhamento desta compra sai
+          desta tela. Não dá para desfazer, mas a próxima importação da fatura recria as parcelas
+          que chegarem.
+        </p>
+      </PainelDeConfirmacao>
     </>
   );
 }

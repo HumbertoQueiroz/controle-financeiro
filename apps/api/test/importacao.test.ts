@@ -87,7 +87,15 @@ function confirmar(
   opcoes: {
     mesSelecionado: string;
     responsaveis?: Record<string, string | null>;
+    /**
+     * Rateio lançado já na classificação, indexado pelo **valor** da linha.
+     *
+     * Pelo valor e não pela descrição: o fixture tem duas linhas do mesmo lugar, e cotas de
+     * R$ 58 aplicadas às duas fariam a compra de R$ 11 ser recusada por excedente.
+     */
+    cotas?: Record<string, { pessoaId: string; valor: string }[]>;
     categorias?: Record<string, string | null>;
+    observacoes?: Record<string, string | null>;
     divergenciaAceita?: boolean;
     excedenteAceito?: boolean;
     /** O que fazer com as linhas de pagamento; o padrão segue a sugestão da prévia. */
@@ -103,7 +111,9 @@ function confirmar(
     valor: linha.valor,
     fatura: linha.faturaSugerida,
     responsavelPessoaId: opcoes.responsaveis?.[linha.descricao] ?? null,
+    cotas: opcoes.cotas?.[linha.valor] ?? [],
     categoriaId: opcoes.categorias?.[linha.descricao] ?? null,
+    observacao: opcoes.observacoes?.[linha.descricao] ?? null,
     parcelaNumero: linha.parcelaNumero,
     parcelaTotal: linha.parcelaTotal,
     ocorrencia: linha.ocorrencia,
@@ -425,10 +435,15 @@ describe('tela de parcelamentos', () => {
     expect(resposta.statusCode).toBe(200);
 
     // Se a compra era do Bruno, todas as doze são dele — inclusive as que ainda não venceram.
+    // Cada parcela ganha uma cota do valor cheio: o responsável do parcelamento é dono da
+    // parcela inteira.
     const parcelas = await app.prisma.invoiceEntry.findMany({
       where: { installmentId: id },
+      include: { cotas: true },
     });
-    expect(parcelas.every((p) => p.forwardedToPersonId === bruno.json().id)).toBe(true);
+    expect(
+      parcelas.every((p) => p.cotas.length === 1 && p.cotas[0]!.personId === bruno.json().id),
+    ).toBe(true);
 
     expect(await app.prisma.obligation.count({ where: { originType: 'CARD_ENTRY' } })).toBe(8);
   });
@@ -600,6 +615,188 @@ describe('categoria do lançamento', () => {
     const resposta = await confirmar(previa, {
       mesSelecionado: '2026-08',
       categorias: { 'Mercado Sao Joao': alheia.json().id },
+    });
+
+    expect(resposta.statusCode).toBe(422);
+    expect(await app.prisma.invoiceEntry.count()).toBe(0);
+  });
+
+  it('troca a categoria depois da importação', async () => {
+    const mercado = await criarCategoria('Mercado');
+    const farmacia = await criarCategoria('Farmácia');
+    const previa = (await analisar('nubank-agosto.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      categorias: { 'Mercado Sao Joao': mercado },
+    });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Mercado Sao Joao' },
+    });
+
+    const resposta = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${lancamento.id}/categoria`,
+      headers: { cookie },
+      payload: { categoriaId: farmacia },
+    });
+
+    expect(resposta.statusCode).toBe(200);
+
+    const atualizado = await app.prisma.invoiceEntry.findUniqueOrThrow({
+      where: { id: lancamento.id },
+    });
+    expect(atualizado.categoryId).toBe(farmacia);
+  });
+
+  it('desclassifica quando a categoria vem nula', async () => {
+    const mercado = await criarCategoria('Mercado');
+    const previa = (await analisar('nubank-agosto.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      categorias: { 'Mercado Sao Joao': mercado },
+    });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Mercado Sao Joao' },
+    });
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${lancamento.id}/categoria`,
+      headers: { cookie },
+      payload: { categoriaId: null },
+    });
+
+    const atualizado = await app.prisma.invoiceEntry.findUniqueOrThrow({
+      where: { id: lancamento.id },
+    });
+    expect(atualizado.categoryId).toBeNull();
+  });
+
+  it('recusa reclassificar para categoria de outro usuário', async () => {
+    await criarUsuario(app, { email: 'bruno@exemplo.com' });
+    const cookieDoBruno = await logar(app, 'bruno@exemplo.com');
+    const alheia = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers: { cookie: cookieDoBruno },
+      payload: { nome: 'Lazer' },
+    });
+
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Mercado Sao Joao' },
+    });
+
+    const resposta = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${lancamento.id}/categoria`,
+      headers: { cookie },
+      payload: { categoriaId: alheia.json().id },
+    });
+
+    expect(resposta.statusCode).toBe(404);
+  });
+});
+
+describe('rateio lançado já na classificação', () => {
+  async function pessoa(nome: string) {
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return resposta.json().id as string;
+  }
+
+  it('grava uma cota por pessoa e deixa o resto para você', async () => {
+    const bruno = await pessoa('Bruno');
+    const carla = await pessoa('Carla');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    const resposta = await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: {
+        '175.00': [
+          { pessoaId: bruno, valor: '58.33' },
+          { pessoaId: carla, valor: '58.33' },
+        ],
+      },
+    });
+
+    expect(resposta.statusCode).toBe(201);
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { amount: '175' },
+      include: { cotas: true },
+    });
+
+    // Duas cotas, e não três: a sua parte de R$ 58,34 continua sua, e ninguém deve a si mesmo.
+    expect(lancamento.cotas.map((cota) => cota.amount.toString()).sort()).toEqual([
+      '58.33',
+      '58.33',
+    ]);
+
+    const obrigacoes = await app.prisma.obligation.findMany({
+      where: { originType: 'CARD_ENTRY' },
+    });
+    expect(obrigacoes).toHaveLength(2);
+  });
+
+  it('tem precedência sobre o responsável único da mesma linha', async () => {
+    const bruno = await pessoa('Bruno');
+    const carla = await pessoa('Carla');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      responsaveis: { 'Lounge Bar': bruno },
+      cotas: { '175.00': [{ pessoaId: carla, valor: '175.00' }] },
+    });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { amount: '175' },
+      include: { cotas: true },
+    });
+
+    expect(lancamento.cotas).toHaveLength(1);
+    expect(lancamento.cotas[0]!.personId).toBe(carla);
+  });
+
+  it('recusa cotas que somam mais que a compra', async () => {
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    const resposta = await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: bruno, valor: '200.00' }] },
+    });
+
+    expect(resposta.statusCode).toBe(422);
+    expect(await app.prisma.invoiceEntry.count()).toBe(0);
+  });
+
+  it('recusa pessoa de outro dono no rateio', async () => {
+    await criarUsuario(app, { email: 'bruno@exemplo.com' });
+    const cookieDoBruno = await logar(app, 'bruno@exemplo.com');
+    const alheia = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie: cookieDoBruno },
+      payload: { nome: 'Fulano' },
+    });
+
+    const previa = (await analisar('lounge-bar.csv')).json();
+    const resposta = await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: alheia.json().id, valor: '50.00' }] },
     });
 
     expect(resposta.statusCode).toBe(422);
@@ -827,5 +1024,886 @@ describe('pagamento da fatura', () => {
     // A segunda vez cai em "ignorar": a fatura de julho agora existe, mas está paga.
     expect(resposta.json().pagamentosIgnorados).toBe(1);
     expect(await app.prisma.payment.count()).toBe(1);
+  });
+});
+
+describe('observação na linha da fatura', () => {
+  it('grava a observação escolhida na importação', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      observacoes: { 'Mercado Sao Joao': 'Compra do mês' },
+    });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Mercado Sao Joao' },
+    });
+
+    expect(lancamento.note).toBe('Compra do mês');
+  });
+
+  it('escreve a observação depois, sem tocar na descrição', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const antes = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Mercado Sao Joao' },
+    });
+
+    const resposta = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${antes.id}/observacao`,
+      headers: { cookie },
+      payload: { observacao: 'Foi churrasco' },
+    });
+
+    const depois = await app.prisma.invoiceEntry.findUniqueOrThrow({ where: { id: antes.id } });
+
+    // A descrição entra no dedupeHash: reescrevê-la faria a reimportação do mesmo extrato
+    // criar uma linha nova. Só a observação é editável.
+    expect(resposta.statusCode).toBe(200);
+    expect(depois.note).toBe('Foi churrasco');
+    expect(depois.description).toBe(antes.description);
+    expect(depois.dedupeHash).toBe(antes.dedupeHash);
+  });
+
+  it('a cota do rateio herda a observação da compra', async () => {
+    const pessoa = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome: 'Bruno' },
+    });
+
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      responsaveis: { 'Mercado Sao Joao': pessoa.json().id },
+    });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Mercado Sao Joao' },
+    });
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${lancamento.id}/observacao`,
+      headers: { cookie },
+      payload: { observacao: 'Rachado com o Bruno' },
+    });
+
+    // A obrigação aponta para a **cota**, não para o lançamento: com N cotas por compra, o
+    // id do lançamento não diria qual obrigação é de qual pessoa.
+    const cota = await app.prisma.entryShare.findFirstOrThrow({
+      where: { entryId: lancamento.id },
+    });
+
+    const repasse = await app.prisma.obligation.findFirstOrThrow({
+      where: { originType: 'CARD_ENTRY', originId: cota.id },
+    });
+
+    // É o mesmo gasto visto do outro lado; escrever duas vezes só cria chance de divergir.
+    expect(repasse.note).toBe('Rachado com o Bruno');
+  });
+});
+
+describe('cabeçalho da fatura', () => {
+  it('devolve o nome do cartão, para a tela saber de onde voltar', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-08' },
+    });
+
+    const resposta = await app.inject({
+      method: 'GET',
+      url: `/faturas/${fatura.id}`,
+      headers: { cookie },
+    });
+
+    expect(resposta.statusCode).toBe(200);
+    // O nome do cartão é o que a tela de detalhe usa no voltar: sem ele o link não tem
+    // destino quando a pessoa chega por link direto.
+    expect(resposta.json()).toMatchObject({
+      cartao: 'Nubank',
+      cartaoId,
+      mesDeReferencia: '2026-08',
+    });
+  });
+
+  it('esconde a fatura de outro dono', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-08' },
+    });
+
+    await criarUsuario(app, { email: 'bruno@exemplo.com', nome: 'Bruno' });
+    const outro = await logar(app, 'bruno@exemplo.com');
+
+    const resposta = await app.inject({
+      method: 'GET',
+      url: `/faturas/${fatura.id}`,
+      headers: { cookie: outro },
+    });
+
+    // 404 e não 403: dizer "existe, mas não é sua" já revela que aquele id é de alguém.
+    expect(resposta.statusCode).toBe(404);
+  });
+});
+
+describe('fornecedor: apelido e sugestão por valor', () => {
+  async function criarCategoria(nome: string) {
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return resposta.json().id as string;
+  }
+
+  function apelidar(descricao: string, apelido: string) {
+    return app.inject({
+      method: 'PUT',
+      url: '/fornecedores',
+      headers: { cookie },
+      payload: { descricao, apelido },
+    });
+  }
+
+  it('mostra o apelido na prévia sem esconder a descrição do banco', async () => {
+    await apelidar('Mercado Sao Joao', 'Mercadinho');
+
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    const linha = previa.lancamentos.find((l: LinhaDaPrevia) => l.descricao === 'Mercado Sao Joao');
+
+    // As duas coisas juntas: o apelido é para ler, a descrição é para conferir com o
+    // extrato do banco.
+    expect(linha.apelido).toBe('Mercadinho');
+    expect(linha.descricao).toBe('Mercado Sao Joao');
+  });
+
+  it('o apelido vale retroativamente, por fornecedor e não por linha', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    await apelidar('Mercado Sao Joao', 'Mercadinho');
+
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-08' },
+    });
+
+    const lancamentos = await app.inject({
+      method: 'GET',
+      url: `/faturas/${fatura.id}/lancamentos`,
+      headers: { cookie },
+    });
+
+    const linha = lancamentos
+      .json()
+      .find((l: { descricao: string }) => l.descricao === 'Mercado Sao Joao');
+
+    // Renomear depois arruma o que já estava lá: o apelido mora no fornecedor.
+    expect(linha.apelido).toBe('Mercadinho');
+  });
+
+  it('ignora variação de espaço e caixa na descrição', async () => {
+    await apelidar('  mercado   SAO joao ', 'Mercadinho');
+
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    const linha = previa.lancamentos.find((l: LinhaDaPrevia) => l.descricao === 'Mercado Sao Joao');
+
+    // O extrato varia o espaçamento entre exportações; dois critérios fariam a pessoa
+    // renomear o mesmo lugar duas vezes.
+    expect(linha.apelido).toBe('Mercadinho');
+  });
+
+  it('sugere a categoria da compra de valor parecido, e não a do valor distante', async () => {
+    const refri = await criarCategoria('Refrigerante');
+    const jantar = await criarCategoria('Jantar');
+
+    const fatura = await app.prisma.invoice.create({
+      data: {
+        cardId: cartaoId,
+        referenceMonth: '2026-07',
+        closingDate: new Date('2026-07-25'),
+        dueDate: new Date('2026-07-05'),
+      },
+    });
+
+    // Duas compras no mesmo bar, com valores muito diferentes e categorias diferentes.
+    for (const [valor, categoryId] of [
+      ['10.00', refri],
+      ['180.00', jantar],
+    ] as const) {
+      await app.prisma.invoiceEntry.create({
+        data: {
+          invoiceId: fatura.id,
+          date: new Date('2026-07-10'),
+          description: 'Lounge Bar',
+          amount: valor,
+          categoryId,
+          dedupeHash: `anterior-${valor}`,
+        },
+      });
+    }
+
+    const previa = (await analisar('lounge-bar.csv')).json();
+    const porValor = Object.fromEntries(
+      previa.lancamentos.map((l: LinhaDaPrevia & { categoriaSugerida: string | null }) => [
+        l.valor,
+        l.categoriaSugerida,
+      ]),
+    );
+
+    // No mesmo lugar, R$ 11 é o refrigerante de sempre e R$ 175 é o jantar. Uma sugestão
+    // só por descrição daria a mesma categoria às duas, e a pessoa desmarcaria uma delas —
+    // sugestão que se desmarca é pior que nenhuma.
+    expect(porValor['11.00']).toBe(refri);
+    expect(porValor['175.00']).toBe(jantar);
+  });
+
+  it('marca a sugestão que veio do valor parecido', async () => {
+    const refri = await criarCategoria('Refrigerante');
+
+    const fatura = await app.prisma.invoice.create({
+      data: {
+        cardId: cartaoId,
+        referenceMonth: '2026-07',
+        closingDate: new Date('2026-07-25'),
+        dueDate: new Date('2026-07-05'),
+      },
+    });
+
+    await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: fatura.id,
+        date: new Date('2026-07-10'),
+        description: 'Lounge Bar',
+        amount: '10.00',
+        categoryId: refri,
+        dedupeHash: 'anterior-10',
+      },
+    });
+
+    const previa = (await analisar('lounge-bar.csv')).json();
+    const proxima = previa.lancamentos.find((l: LinhaDaPrevia) => l.valor === '11.00');
+    const distante = previa.lancamentos.find((l: LinhaDaPrevia) => l.valor === '175.00');
+
+    // A tela diz de onde a sugestão veio: sem isso, uma categoria já marcada parece decisão
+    // do sistema e a pessoa não sabe se pode discordar.
+    expect(proxima.porValorParecido).toBe(true);
+    expect(distante.porValorParecido).toBe(false);
+    expect(distante.categoriaSugerida).toBeNull();
+  });
+
+  it('a categoria padrão do fornecedor vale quando nenhum valor casa', async () => {
+    const lazer = await criarCategoria('Lazer');
+
+    await app.inject({
+      method: 'PUT',
+      url: '/fornecedores',
+      headers: { cookie },
+      payload: { descricao: 'Lounge Bar', apelido: 'Bar do Zé', categoriaId: lazer },
+    });
+
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    // Sem compra anterior de valor parecido, vale o que a pessoa disse que aquele lugar é.
+    for (const linha of previa.lancamentos) {
+      expect(linha.categoriaSugerida).toBe(lazer);
+      expect(linha.apelido).toBe('Bar do Zé');
+      expect(linha.porValorParecido).toBe(false);
+    }
+  });
+});
+
+describe('rateio de uma compra da fatura', () => {
+  async function pessoa(nome: string) {
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return resposta.json().id as string;
+  }
+
+  async function importar() {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { amount: '175' },
+    });
+
+    return lancamento.id;
+  }
+
+  function ratear(lancamentoId: string, corpo: Record<string, unknown>) {
+    return app.inject({
+      method: 'PUT',
+      url: `/lancamentos/${lancamentoId}/rateio`,
+      headers: { cookie },
+      payload: corpo,
+    });
+  }
+
+  it('divide igual entre voce e os outros, e a sua parte nao vira cobranca', async () => {
+    const bruno = await pessoa('Bruno');
+    const carla = await pessoa('Carla');
+    const id = await importar();
+
+    const resposta = await ratear(id, {
+      modo: 'IGUAL',
+      pessoaIds: [bruno, carla],
+      incluirVoce: true,
+    });
+
+    expect(resposta.statusCode).toBe(200);
+
+    const cotas = await app.prisma.entryShare.findMany({ where: { entryId: id } });
+    const obrigacoes = await app.prisma.obligation.findMany({
+      where: { originType: 'CARD_ENTRY' },
+    });
+
+    // R$ 175 entre tres: 58,34 + 58,33 + 58,33. Duas cotas, porque ninguem deve a si mesmo.
+    expect(cotas.map((c) => c.amount.toString()).sort()).toEqual(['58.33', '58.34']);
+    expect(obrigacoes).toHaveLength(2);
+    expect(somaDasObrigacoes(obrigacoes)).toBe('116.67');
+  });
+
+  it('divide entre os outros quando a compra nao e sua', async () => {
+    const bruno = await pessoa('Bruno');
+    const carla = await pessoa('Carla');
+    const id = await importar();
+
+    await ratear(id, { modo: 'IGUAL', pessoaIds: [bruno, carla], incluirVoce: false });
+
+    const cotas = await app.prisma.entryShare.findMany({ where: { entryId: id } });
+
+    // O presente comprado pelos dois: a compra inteira e deles.
+    expect(somarValores(cotas)).toBe('175.00');
+  });
+
+  it('aceita valores digitados e deixa o resto para voce', async () => {
+    const bruno = await pessoa('Bruno');
+    const id = await importar();
+
+    await ratear(id, { modo: 'VALORES', cotas: [{ pessoaId: bruno, valor: '40.00' }] });
+
+    const cotas = await app.prisma.entryShare.findMany({ where: { entryId: id } });
+
+    expect(cotas).toHaveLength(1);
+    expect(cotas[0]!.amount.toString()).toBe('40');
+  });
+
+  it('recusa cobrar dos outros mais do que a compra', async () => {
+    const bruno = await pessoa('Bruno');
+    const id = await importar();
+
+    const resposta = await ratear(id, {
+      modo: 'VALORES',
+      cotas: [{ pessoaId: bruno, valor: '200.00' }],
+    });
+
+    // Cobrar R$ 200 de uma compra de R$ 175 inventaria dinheiro: o excedente nao existe.
+    expect(resposta.statusCode).toBe(422);
+    expect(await app.prisma.entryShare.count()).toBe(0);
+  });
+
+  it('desfaz o rateio com a lista vazia, cancelando as cobrancas', async () => {
+    const bruno = await pessoa('Bruno');
+    const id = await importar();
+
+    await ratear(id, { modo: 'IGUAL', pessoaIds: [bruno], incluirVoce: false });
+    await ratear(id, { modo: 'IGUAL', pessoaIds: [] });
+
+    const obrigacoes = await app.prisma.obligation.findMany({
+      where: { originType: 'CARD_ENTRY' },
+    });
+
+    // A cota sai, mas a cobranca fica **cancelada** em vez de apagada: se ja houve pagamento
+    // parcial, apagar sumiria com o registro de um dinheiro que trocou de maos.
+    expect(await app.prisma.entryShare.count({ where: { entryId: id } })).toBe(0);
+    expect(obrigacoes).toHaveLength(1);
+    expect(obrigacoes[0]!.status).toBe('CANCELLED');
+  });
+
+  it('ajusta a cobranca quando a cota muda de valor', async () => {
+    const bruno = await pessoa('Bruno');
+    const id = await importar();
+
+    await ratear(id, { modo: 'VALORES', cotas: [{ pessoaId: bruno, valor: '100.00' }] });
+    await ratear(id, { modo: 'VALORES', cotas: [{ pessoaId: bruno, valor: '30.00' }] });
+
+    const obrigacoes = await app.prisma.obligation.findMany({
+      where: { originType: 'CARD_ENTRY', status: { not: 'CANCELLED' } },
+    });
+
+    // Uma cobranca por pessoa, atualizada: uma segunda dobraria o que o Bruno deve.
+    expect(obrigacoes).toHaveLength(1);
+    expect(obrigacoes[0]!.amount.toString()).toBe('30');
+  });
+
+  it('recusa a mesma pessoa duas vezes', async () => {
+    const bruno = await pessoa('Bruno');
+    const id = await importar();
+
+    const resposta = await ratear(id, {
+      modo: 'VALORES',
+      cotas: [
+        { pessoaId: bruno, valor: '10.00' },
+        { pessoaId: bruno, valor: '20.00' },
+      ],
+    });
+
+    expect(resposta.statusCode).toBe(422);
+  });
+
+  it('recusa ratear estorno', async () => {
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const estorno = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: { contains: 'Estorno' } },
+    });
+
+    const resposta = await ratear(estorno.id, { modo: 'IGUAL', pessoaIds: [bruno] });
+
+    // Estorno e credito, nao gasto: ratear um valor negativo criaria cobrancas invertidas.
+    expect(resposta.statusCode).toBe(422);
+  });
+
+  it('recusa pessoa que nao e da sua agenda', async () => {
+    await criarUsuario(app, { email: 'zeca@exemplo.com' });
+    const cookieDoZeca = await logar(app, 'zeca@exemplo.com');
+
+    const dele = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie: cookieDoZeca },
+      payload: { nome: 'Amigo do Zeca' },
+    });
+
+    const id = await importar();
+    const resposta = await ratear(id, { modo: 'IGUAL', pessoaIds: [dele.json().id] });
+
+    expect(resposta.statusCode).toBe(404);
+  });
+});
+
+describe('excluir uma linha da fatura', () => {
+  /** Importa o fixture de duas linhas e devolve o id da de R$ 175. */
+  async function importar() {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { amount: '175' },
+    });
+
+    return lancamento.id;
+  }
+
+  async function pessoa(nome: string) {
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return resposta.json().id as string;
+  }
+
+  function excluir(lancamentoId: string, cookieDoUsuario = cookie) {
+    return app.inject({
+      method: 'DELETE',
+      url: `/faturas/lancamentos/${lancamentoId}`,
+      headers: { cookie: cookieDoUsuario },
+    });
+  }
+
+  it('apaga a linha e recalcula o total da fatura', async () => {
+    const id = await importar();
+
+    const resposta = await excluir(id);
+
+    expect(resposta.statusCode).toBe(200);
+    expect(await app.prisma.invoiceEntry.count()).toBe(1);
+
+    // As duas linhas somavam R$ 186; sem a de R$ 175 a fatura precisa cobrar só as outras,
+    // senão continuaria pedindo dinheiro por um gasto que já não existe.
+    const fatura = await app.prisma.invoice.findFirstOrThrow();
+    expect(fatura.total.toString()).toBe('11');
+
+    const obrigacao = await app.prisma.obligation.findFirstOrThrow({
+      where: { originType: 'INVOICE', originId: fatura.id },
+    });
+    expect(obrigacao.amount.toString()).toBe('11');
+  });
+
+  it('cancela a cobrança do terceiro que a linha havia gerado', async () => {
+    const bruno = await pessoa('Bruno');
+    const id = await importar();
+
+    await app.inject({
+      method: 'PUT',
+      url: `/lancamentos/${id}/rateio`,
+      headers: { cookie },
+      payload: { modo: 'VALORES', cotas: [{ pessoaId: bruno, valor: '40.00' }] },
+    });
+
+    await excluir(id);
+
+    // A cobrança some da vida do Bruno: ele não deve mais nada por uma compra que deixou
+    // de existir.
+    expect(await app.prisma.entryShare.count()).toBe(0);
+
+    const repasse = await app.prisma.obligation.findFirstOrThrow({
+      where: { originType: 'CARD_ENTRY' },
+    });
+    expect(repasse.status).toBe('CANCELLED');
+  });
+
+  it('recusa quando a cota já foi paga', async () => {
+    const bruno = await pessoa('Bruno');
+    const id = await importar();
+
+    await app.inject({
+      method: 'PUT',
+      url: `/lancamentos/${id}/rateio`,
+      headers: { cookie },
+      payload: { modo: 'VALORES', cotas: [{ pessoaId: bruno, valor: '40.00' }] },
+    });
+
+    const repasse = await app.prisma.obligation.findFirstOrThrow({
+      where: { originType: 'CARD_ENTRY' },
+    });
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${repasse.id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-08-20', valorPago: '40.00' },
+    });
+
+    const resposta = await excluir(id);
+
+    // O dinheiro trocou de mãos: apagar a linha sumiria com o registro do que o Bruno pagou.
+    expect(resposta.statusCode).toBe(422);
+    expect(await app.prisma.invoiceEntry.count()).toBe(2);
+  });
+
+  it('não exclui lançamento de outro usuário', async () => {
+    const id = await importar();
+
+    await criarUsuario(app, { email: 'zeca@exemplo.com' });
+    const dele = await logar(app, 'zeca@exemplo.com');
+
+    const resposta = await excluir(id, dele);
+
+    expect(resposta.statusCode).toBe(404);
+    expect(await app.prisma.invoiceEntry.count()).toBe(2);
+  });
+});
+
+function somarValores(cotas: { amount: { toString(): string } }[]): string {
+  const total = cotas.reduce(
+    (soma, cota) => soma + Math.round(Number(cota.amount.toString()) * 100),
+    0,
+  );
+
+  return (total / 100).toFixed(2);
+}
+
+function somaDasObrigacoes(obrigacoes: { amount: { toString(): string } }[]): string {
+  return somarValores(obrigacoes);
+}
+
+describe('assinatura recorrente cobrada no cartão', () => {
+  const NETFLIX = {
+    direcao: 'PAYABLE',
+    descricao: 'Netflix',
+    valor: '55.90',
+    diaDoVencimento: 15,
+    formaDePagamento: 'CREDIT_CARD',
+    inicioEm: '2026-08',
+  };
+
+  function criarAssinatura(payload: Record<string, unknown>) {
+    return app.inject({ method: 'POST', url: '/recorrencias', headers: { cookie }, payload });
+  }
+
+  function abrirOrcamento(mes: string) {
+    return app.inject({ method: 'GET', url: `/orcamento?mes=${mes}`, headers: { cookie } });
+  }
+
+  it('nasce como linha projetada da fatura, não como título avulso', async () => {
+    await criarAssinatura({ ...NETFLIX, cartaoId });
+
+    await abrirOrcamento('2026-08');
+
+    const linha = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Netflix' },
+      include: { invoice: true },
+    });
+
+    expect(linha.projected).toBe(true);
+    expect(linha.recurrenceId).not.toBeNull();
+    expect(linha.invoice.referenceMonth.trim()).toBe('2026-08');
+    // A obrigação da fatura existe; a da recorrência não, senão a assinatura seria cobrada
+    // duas vezes no mesmo mês.
+    expect(await app.prisma.obligation.count({ where: { originType: 'RECURRENCE' } })).toBe(0);
+  });
+
+  it('entra no previsto do mês antes de o extrato chegar', async () => {
+    await criarAssinatura({ ...NETFLIX, cartaoId });
+
+    const orcamento = await abrirOrcamento('2026-08');
+
+    // A projeção soma no total da fatura, e o total da fatura é o previsto. O realizado
+    // segue zerado: nada foi pago ainda, e é essa diferença que a home mostra.
+    expect(orcamento.json().saidas.previsto).toBe('55.90');
+    expect(orcamento.json().saidas.realizado).toBe('0.00');
+  });
+
+  it('não duplica ao abrir o mesmo mês de novo', async () => {
+    await criarAssinatura({ ...NETFLIX, cartaoId });
+
+    await abrirOrcamento('2026-08');
+    await abrirOrcamento('2026-08');
+
+    expect(await app.prisma.invoiceEntry.count({ where: { description: 'Netflix' } })).toBe(1);
+  });
+
+  it('projeta em cada mês da vigência', async () => {
+    await criarAssinatura({ ...NETFLIX, cartaoId });
+
+    await abrirOrcamento('2026-08');
+    await abrirOrcamento('2026-09');
+
+    const linhas = await app.prisma.invoiceEntry.findMany({
+      where: { description: 'Netflix' },
+      include: { invoice: true },
+      orderBy: { date: 'asc' },
+    });
+
+    expect(linhas.map((linha) => linha.invoice.referenceMonth.trim())).toEqual([
+      '2026-08',
+      '2026-09',
+    ]);
+  });
+
+  it('o extrato confirma a projeção em vez de duplicá-la', async () => {
+    await criarAssinatura({ ...NETFLIX, cartaoId, diaDoVencimento: 20 });
+    await abrirOrcamento('2026-08');
+
+    const previa = (await analisar('netflix-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const linhas = await app.prisma.invoiceEntry.findMany({
+      where: { recurrenceId: { not: null } },
+    });
+
+    // Uma linha só, agora confirmada e com o valor do extrato. Duas somariam a Netflix duas
+    // vezes no total da fatura, e a pessoa veria o dobro do que o cartão vai cobrar.
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0]!.projected).toBe(false);
+    expect(linhas[0]!.amount.toString()).toBe('59.9');
+  });
+
+  it('casa a projeção mesmo com valor e data diferentes do combinado', async () => {
+    // Reajuste de preço de streaming é o caso comum: o hash não casa as duas, e é por isso
+    // que a reconciliação usa a descrição da assinatura.
+    await criarAssinatura({ ...NETFLIX, cartaoId, valor: '39.90', diaDoVencimento: 2 });
+    await abrirOrcamento('2026-08');
+
+    const previa = (await analisar('netflix-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-08' },
+    });
+
+    expect(fatura.total.toString()).toBe('59.9');
+  });
+
+  it('preserva a categoria já ajustada na projeção ao confirmar', async () => {
+    const categoria = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers: { cookie },
+      payload: { nome: 'Streaming' },
+    });
+
+    await criarAssinatura({ ...NETFLIX, cartaoId, categoriaId: categoria.json().id });
+    await abrirOrcamento('2026-08');
+
+    const previa = (await analisar('netflix-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const linha = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { recurrenceId: { not: null } },
+    });
+
+    // Confirmar atualiza a linha em vez de apagar e criar: apagar perderia a categoria e o
+    // rateio que a pessoa já tinha lançado ali.
+    expect(linha.categoryId).toBe(categoria.json().id);
+  });
+
+  it('encerrar a assinatura apaga as projeções futuras e mantém as confirmadas', async () => {
+    const assinatura = await criarAssinatura({ ...NETFLIX, cartaoId });
+    await abrirOrcamento('2026-08');
+    await abrirOrcamento('2099-12');
+
+    await app.inject({
+      method: 'DELETE',
+      url: `/recorrencias/${assinatura.json().id}`,
+      headers: { cookie },
+    });
+
+    const restantes = await app.prisma.invoiceEntry.findMany({
+      where: { description: 'Netflix' },
+      include: { invoice: true },
+    });
+
+    // A projeção de 2099 era previsão de uma cobrança que não vai mais acontecer. A de
+    // agosto de 2026 já passou, e apagá-la mudaria o total de uma fatura já conferida.
+    expect(restantes.map((linha) => linha.invoice.referenceMonth.trim())).toEqual(['2026-08']);
+  });
+
+  it('recusa cartão de outro usuário', async () => {
+    await criarUsuario(app, { email: 'bruno@exemplo.com' });
+    const cookieDoBruno = await logar(app, 'bruno@exemplo.com');
+
+    const alheio = await app.inject({
+      method: 'POST',
+      url: '/cartoes',
+      headers: { cookie: cookieDoBruno },
+      payload: { nome: 'Outro', diaDeFechamento: 10, diaDeVencimento: 20 },
+    });
+
+    const resposta = await criarAssinatura({ ...NETFLIX, cartaoId: alheio.json().id });
+
+    expect(resposta.statusCode).toBe(404);
+  });
+
+  it('sem cartão segue sendo título avulso', async () => {
+    await criarAssinatura({ ...NETFLIX, formaDePagamento: 'CASH' });
+
+    await abrirOrcamento('2026-08');
+
+    expect(await app.prisma.obligation.count({ where: { originType: 'RECURRENCE' } })).toBe(1);
+    expect(await app.prisma.invoiceEntry.count()).toBe(0);
+  });
+});
+
+describe('o banco corrige a data de uma compra entre dois extratos', () => {
+  /**
+   * O caso é real e foi observado em produção: o Nubank exporta a compra como pendente numa
+   * data e, quando ela liquida, reexporta com outra. `Atacado J L R$ 56,99` saiu como 21/08
+   * num extrato e como 22/08 no seguinte, e a fatura ficou com o valor duas vezes.
+   */
+  async function importar(arquivo: string) {
+    const previa = (await analisar(arquivo)).json();
+
+    return (await confirmar(previa, { mesSelecionado: '2026-08' })).json();
+  }
+
+  it('reconhece a mesma compra com a data corrigida, em vez de lançar de novo', async () => {
+    await importar('nubank-data-ajustada-antes.csv');
+    const segundo = await importar('nubank-data-ajustada-depois.csv');
+
+    const doAtacado = await app.prisma.invoiceEntry.findMany({
+      where: { description: 'Atacado J L' },
+    });
+
+    expect(doAtacado).toHaveLength(1);
+    expect(doAtacado[0]!.date.toISOString()).toContain('2026-08-22');
+    expect(segundo.datasCorrigidas).toBe(1);
+  });
+
+  it('o total da fatura continua batendo com o do extrato', async () => {
+    await importar('nubank-data-ajustada-antes.csv');
+    await importar('nubank-data-ajustada-depois.csv');
+
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-08' },
+    });
+
+    // 56,99 + 9,79 + 11,00 × 3 = 99,78. Com a duplicata seriam 156,77.
+    expect(fatura.total.toString()).toBe('99.78');
+  });
+
+  it('não encosta em compras iguais e legítimas de dias diferentes', async () => {
+    await importar('nubank-data-ajustada-antes.csv');
+    await importar('nubank-data-ajustada-depois.csv');
+
+    // Três `Lounge Bar R$ 11,00`, em 16, 17 e 20 de agosto. O extrato traz três e a fatura
+    // tem três: a conta fecha, e nada ali é tratado como correção de data.
+    const doBar = await app.prisma.invoiceEntry.findMany({
+      where: { description: 'Lounge Bar' },
+      orderBy: { date: 'asc' },
+    });
+
+    expect(doBar).toHaveLength(3);
+    expect(doBar.map((linha) => linha.date.toISOString().slice(0, 10))).toEqual([
+      '2026-08-16',
+      '2026-08-17',
+      '2026-08-20',
+    ]);
+  });
+
+  it('reimportar o mesmo arquivo segue sem corrigir data nenhuma', async () => {
+    await importar('nubank-data-ajustada-antes.csv');
+    const denovo = await importar('nubank-data-ajustada-antes.csv');
+
+    // A idempotência não pode depender da reconciliação: aqui todo hash casa exato, e o
+    // caminho novo nem chega a ser exercido.
+    expect(denovo.datasCorrigidas).toBe(0);
+    expect(denovo.lancamentosIgnorados).toBe(5);
+    expect(await app.prisma.invoiceEntry.count()).toBe(5);
+  });
+
+  it('preserva a categoria e o rateio já ajustados na linha', async () => {
+    const categoria = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers: { cookie },
+      payload: { nome: 'Mercado' },
+    });
+
+    await importar('nubank-data-ajustada-antes.csv');
+
+    const antes = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Atacado J L' },
+    });
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${antes.id}/categoria`,
+      headers: { cookie },
+      payload: { categoriaId: categoria.json().id },
+    });
+
+    await importar('nubank-data-ajustada-depois.csv');
+
+    const depois = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Atacado J L' },
+    });
+
+    // Atualizar em vez de apagar e criar é o que preserva o trabalho de classificação: a
+    // linha é a mesma, só a data mudou.
+    expect(depois.id).toBe(antes.id);
+    expect(depois.categoryId).toBe(categoria.json().id);
   });
 });

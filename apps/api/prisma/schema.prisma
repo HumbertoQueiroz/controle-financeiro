@@ -130,6 +130,7 @@ model User {
   fechamentos      ParticipantSettlement[]
   agendasDeFechamento SettlementSchedule[]
   avisosLidos         NoticeRead[]
+  fornecedores        Merchant[]
 
   @@index([email])
 }
@@ -145,6 +146,12 @@ model Person {
   name         String
   email        String?
   phone        String?
+  /// Cor da pessoa, para reconhecê-la de relance numa fatura de trinta linhas.
+  ///
+  /// Atribuída na criação a partir de uma paleta fixa, e não escolhida: pedir a cor no
+  /// cadastro é uma pergunta a mais para cadastrar alguém, e uma pessoa sem cor nenhuma
+  /// obrigaria toda tela a ter um caminho para o caso "sem cor". Editável depois.
+  color        String?
   /// Quem cadastrou esta pessoa e responde pelos dados dela perante a LGPD.
   ownerId      String
   /// Preenchido quando esta pessoa é (ou virou) usuária do sistema.
@@ -168,7 +175,7 @@ model Person {
   recorrencias          Recurrence[]
   obligationsAsDebtor   Obligation[]         @relation("Devedor")
   obligationsAsCreditor Obligation[]         @relation("Credor")
-  forwardedEntries      InvoiceEntry[]
+  cotasDeFatura         EntryShare[]
   parcelamentos         Installment[]
   groupMemberships      GroupMember[]
   expensesPaid          GroupExpense[]
@@ -279,6 +286,14 @@ model Obligation {
   amount        Decimal @db.Decimal(14, 2)
   settledAmount Decimal @default(0) @db.Decimal(14, 2)
 
+  /// O que a descrição não conta: "combinei de pagar em duas vezes", "é o do carro do
+  /// Bruno".
+  ///
+  /// Separada da descrição de propósito. A descrição é o nome do lançamento e aparece em
+  /// lista, busca e relatório; enfiar o contexto nela faria a coluna crescer e a busca
+  /// casar com o texto errado. É aqui que fica o que se quer reler meses depois.
+  note String?
+
   /// As duas datas que controlam todo lançamento financeiro.
   ///
   /// `dueDate` é quando vence; `settledAt` é quando de fato foi pago ou recebido — a
@@ -302,6 +317,15 @@ model Obligation {
   /// Classificação do lançamento. Opcional: exigir categoria travaria o lançamento
   /// rápido, e um lançamento não feito é pior que um sem categoria.
   categoryId String?
+
+  /// De onde o título veio quando foi adiado, em YYYY-MM, e quantas vezes já foi.
+  ///
+  /// Adiar move o `dueDate` — é o mesmo título, e o combinado com o amigo mudou a data, não
+  /// criou uma dívida nova. Mas mover a data sem registrar nada apaga a informação de que
+  /// aquilo era de outro mês, e é justamente ela que responde "esta conta está me
+  /// perseguindo há quanto tempo?".
+  postponedFrom  String? @db.Char(7)
+  postponedCount Int     @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -350,6 +374,14 @@ model Recurrence {
   dayOfMonth Int
   /// Categoria herdada pelas parcelas geradas.
   categoryId String?
+
+  /// O cartão em que a assinatura é cobrada, quando é o caso.
+  ///
+  /// Com cartão, a parcela do mês nasce como linha **projetada** da fatura daquele cartão em
+  /// vez de obrigação avulsa: a Netflix do mês que vem entra no orçamento sem esperar o
+  /// extrato, e quando o extrato chega a linha real substitui a projeção. Sem cartão, a
+  /// recorrência é um título avulso como antes — é o aluguel, não a assinatura.
+  cardId     String?
   /// Vigência em YYYY-MM. Sem `endsOn`, a recorrência não tem prazo.
   startsOn   String  @db.Char(7)
   endsOn     String? @db.Char(7)
@@ -361,9 +393,12 @@ model Recurrence {
   owner       User         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
   person      Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
   category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  card        CreditCard?  @relation(fields: [cardId], references: [id], onDelete: SetNull)
   obligations Obligation[]
+  entries     InvoiceEntry[]
 
   @@index([ownerUserId, active])
+  @@index([cardId])
 }
 
 // ---------------------------------------------------------------------------
@@ -382,6 +417,10 @@ model CreditCard {
   closingDay  Int
   dueDay      Int
   active      Boolean @default(true)
+  /// Hex, para reconhecer o cartão de relance na home e na lista de faturas. Nulo usa a cor
+  /// neutra do tema. Vem da mesma paleta das pessoas e das categorias, girando pela ordem
+  /// de cadastro — sortear faria dois cartões cadastrados em seguida saírem iguais.
+  color       String?
   /// Cartão usado por mais de uma pessoa. Não muda a regra — todo lançamento continua
   /// podendo ser repassado —, mas diz à tela de classificação que separar responsáveis é
   /// o caso comum ali, e não a exceção.
@@ -394,6 +433,7 @@ model CreditCard {
   invoices     Invoice[]
   imports      ImportBatch[]
   installments Installment[]
+  recurrences  Recurrence[]
 
   @@index([ownerUserId])
 }
@@ -523,6 +563,11 @@ model InvoiceEntry {
   description String
   amount      Decimal  @db.Decimal(14, 2)
 
+  /// Observação da linha do extrato. A descrição vem do banco e não dá para mudar sem
+  /// quebrar a deduplicação — a observação é onde cabe o que a pessoa quer lembrar sobre
+  /// aquela compra.
+  note String?
+
   installmentNumber Int?
   installmentTotal  Int?
   /// Liga a parcela ao plano de parcelamento que a gerou.
@@ -530,15 +575,19 @@ model InvoiceEntry {
   /// Verdadeiro nas parcelas futuras criadas na importação, que ainda não apareceram em
   /// nenhum extrato. É o que permite reconhecê-las quando o extrato do mês chegar.
   projected         Boolean @default(false)
+  /// Liga a linha à assinatura recorrente que a projetou.
+  ///
+  /// Existe para o extrato reconhecer a projeção em vez de duplicá-la: a Netflix projetada
+  /// e a Netflix do CSV são a mesma cobrança, e o `dedupeHash` não as casa porque a data e
+  /// o centavo do extrato só se conhecem quando ele chega.
+  recurrenceId      String?
 
   /// Chave de deduplicação derivada da linha do CSV. O par (invoiceId, dedupeHash) é
   /// único no banco: é isso que torna a reimportação da mesma fatura idempotente mesmo
   /// sob concorrência. Checar-antes-de-inserir no código teria race condition.
   dedupeHash String
 
-  /// Preenchido quando o gasto foi repassado a um terceiro — gera o "a receber".
-  forwardedToPersonId String?
-  importBatchId       String?
+  importBatchId String?
 
   /// Em que se gastou. Fica aqui, e não na obrigação, porque a obrigação do cartão é a
   /// **fatura inteira** — categorizar ali só permitiria dizer "mil reais de cartão", que
@@ -549,16 +598,50 @@ model InvoiceEntry {
   createdAt DateTime @default(now())
 
   invoice     Invoice      @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
-  forwardedTo Person?      @relation(fields: [forwardedToPersonId], references: [id], onDelete: SetNull)
   importBatch ImportBatch? @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
+  /// Quanto cada terceiro deve desta compra. Vazio significa que ela é toda sua.
+  cotas       EntryShare[]
   installment Installment? @relation(fields: [installmentId], references: [id], onDelete: SetNull)
   category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  recurrence  Recurrence?  @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
 
   @@unique([invoiceId, dedupeHash])
+  /// Uma projeção por assinatura por fatura: a segunda seria a mesma Netflix contada duas
+  /// vezes no orçamento do mês.
+  @@unique([invoiceId, recurrenceId])
   @@index([categoryId])
   @@index([installmentId])
   @@index([invoiceId, date])
-  @@index([forwardedToPersonId])
+}
+
+/// Quanto um terceiro deve de uma compra da fatura.
+///
+/// Substitui o antigo "repassado a uma pessoa", que só sabia dizer "esta compra é toda do
+/// Bruno". Ratear entre três é o mesmo problema com N em vez de 1, e manter os dois
+/// mecanismos faria a correção de um esquecer o outro.
+///
+/// **A sua parte não é cota.** As cotas somam no máximo o valor da compra, e o que sobra é
+/// seu — a mesma regra do rateio de grupo, onde a cota de quem pagou não vira obrigação
+/// porque ninguém deve a si mesmo.
+///
+/// Cada cota gera **uma** obrigação `CARD_ENTRY`, e o `originId` dela é o id da cota, não o
+/// do lançamento: com N cotas por compra, apontar para o lançamento tornaria impossível
+/// saber qual obrigação corresponde a qual pessoa.
+model EntryShare {
+  id       String  @id @default(uuid())
+  entryId  String
+  personId String
+  amount   Decimal @db.Decimal(14, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  entry  InvoiceEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  person Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  /// Uma cota por pessoa em cada compra: duas dobrariam o que ela deve.
+  @@unique([entryId, personId])
+  @@index([personId])
 }
 
 /// Auditoria de cada importação de CSV.
@@ -718,6 +801,37 @@ enum AccountKind {
   MEAL_VOUCHER
 }
 
+/// O fornecedor por trás da descrição que o banco manda.
+///
+/// O extrato traz "PG *LOUNGEBAR 04" e a pessoa quer ler "Lounge Bar". O apelido fica aqui,
+/// e não na linha da fatura, para valer **retroativamente**: renomear uma vez arruma todas
+/// as compras daquele lugar, passadas e futuras. Na linha, cada importação traria a mesma
+/// correção de novo.
+///
+/// A chave é a descrição normalizada — trim, espaços colapsados, caixa alta —, a mesma que a
+/// deduplicação e a classificação em lote usam. Um segundo critério aqui faria "UBER  TRIP"
+/// e "Uber Trip" virarem dois fornecedores para a pessoa renomear duas vezes.
+model Merchant {
+  id      String @id @default(uuid())
+  ownerId String
+
+  /// Descrição normalizada, como ela chega do banco. É a identidade do fornecedor.
+  descriptionKey String
+  /// O nome que a pessoa quer ler. A descrição original continua visível, em letra menor.
+  nickname       String?
+  /// Categoria padrão deste fornecedor, quando o valor não diz nada de diferente.
+  categoryId     String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner    User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+
+  @@unique([ownerId, descriptionKey])
+  @@index([categoryId])
+}
+
 /// Classificação de um lançamento: "Mercado", "Aluguel", "Salário".
 ///
 /// A categoria é do **usuário**, não global: cada um organiza as próprias contas do jeito
@@ -745,6 +859,7 @@ model Category {
   recurrences    Recurrence[]
   budgets        CategoryBudget[]
   invoiceEntries InvoiceEntry[]
+  fornecedores   Merchant[]
 
   @@unique([ownerId, name])
   @@index([ownerId, archived])

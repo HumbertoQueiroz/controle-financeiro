@@ -1,5 +1,11 @@
 import type { Direction, OriginType, PaymentMethod, Prisma, PrismaClient } from '@prisma/client';
-import type { AtualizarLancamento, CriarLancamento, DarBaixa, Direcao } from '@controle/shared';
+import type {
+  AdiarLancamento,
+  AtualizarLancamento,
+  CriarLancamento,
+  DarBaixa,
+  Direcao,
+} from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
 import { garantirContaDoUsuario } from '../accounts/accounts.service.js';
@@ -25,6 +31,11 @@ export const CAMPOS = {
   debtorId: true,
   creditorId: true,
   categoryId: true,
+  note: true,
+  postponedFrom: true,
+  postponedCount: true,
+  createdAt: true,
+  originId: true,
   debtor: { select: { name: true, userId: true } },
   creditor: { select: { name: true, userId: true } },
   category: { select: { name: true, color: true } },
@@ -54,7 +65,108 @@ export async function fichasDoUsuario(prisma: PrismaClient, userId: string): Pro
   return fichas.map((ficha) => ficha.id);
 }
 
-export function paraSaida(obrigacao: ObrigacaoDoBanco, idsDasFichas: string[]) {
+/**
+ * De onde a compra veio, para as obrigações que nasceram de uma linha de fatura.
+ *
+ * A obrigação guarda `originId` como texto solto, sem chave estrangeira — ela aponta ora
+ * para uma cota, ora para uma despesa de grupo, ora para uma fatura, e um `originId` por
+ * tipo multiplicaria colunas que ficariam nulas na maior parte das linhas. O preço é este:
+ * a origem do cartão se resolve numa consulta à parte, e não numa relação do Prisma.
+ */
+export interface OrigemNoCartao {
+  data: Date;
+  cartaoId: string;
+  cartao: string;
+  cartaoCor: string | null;
+  /** Em que fatura a compra caiu, em YYYY-MM. */
+  mesDaFatura: string;
+}
+
+/**
+ * Resolve, de uma vez, o cartão e a data de compra das obrigações de cartão da lista.
+ *
+ * Uma consulta para todas em vez de uma por linha: um fechamento com trinta compras faria
+ * trinta idas ao banco, e o tempo apareceria na tela.
+ *
+ * `CARD_ENTRY` aponta para a **cota** (`EntryShare`), e não para o lançamento: com N cotas
+ * por compra, apontar para o lançamento tornaria impossível saber qual obrigação é de quem.
+ * `INVOICE` aponta para a fatura inteira.
+ */
+export async function origensNoCartao(
+  prisma: PrismaClient,
+  obrigacoes: { originType: OriginType; originId: string | null }[],
+): Promise<Map<string, OrigemNoCartao>> {
+  const porCota = obrigacoes
+    .filter((item) => item.originType === 'CARD_ENTRY' && item.originId)
+    .map((item) => item.originId!);
+
+  const porFatura = obrigacoes
+    .filter((item) => item.originType === 'INVOICE' && item.originId)
+    .map((item) => item.originId!);
+
+  const mapa = new Map<string, OrigemNoCartao>();
+
+  if (porCota.length === 0 && porFatura.length === 0) return mapa;
+
+  const cartao = { select: { id: true, name: true, color: true } };
+
+  const [cotas, faturas] = await Promise.all([
+    porCota.length > 0
+      ? prisma.entryShare.findMany({
+          where: { id: { in: porCota } },
+          select: {
+            id: true,
+            entry: {
+              select: {
+                date: true,
+                invoice: { select: { referenceMonth: true, card: cartao } },
+              },
+            },
+          },
+        })
+      : [],
+    porFatura.length > 0
+      ? prisma.invoice.findMany({
+          where: { id: { in: porFatura } },
+          select: { id: true, closingDate: true, referenceMonth: true, card: cartao },
+        })
+      : [],
+  ]);
+
+  for (const cota of cotas) {
+    const dono = cota.entry.invoice.card;
+    mapa.set(cota.id, {
+      data: cota.entry.date,
+      cartaoId: dono.id,
+      cartao: dono.name,
+      cartaoCor: dono.color,
+      // `trim` porque a coluna é `CHAR(7)` e o Postgres devolve o texto preenchido à direita.
+      mesDaFatura: cota.entry.invoice.referenceMonth.trim(),
+    });
+  }
+
+  for (const fatura of faturas) {
+    // A fatura não tem data de compra: ela é o agregado do mês. O fechamento dela é o que
+    // mais se aproxima de "quando isto foi lançado".
+    mapa.set(fatura.id, {
+      data: fatura.closingDate,
+      cartaoId: fatura.card.id,
+      cartao: fatura.card.name,
+      cartaoCor: fatura.card.color,
+      mesDaFatura: fatura.referenceMonth.trim(),
+    });
+  }
+
+  return mapa;
+}
+
+export function paraSaida(
+  obrigacao: ObrigacaoDoBanco,
+  idsDasFichas: string[],
+  origens?: Map<string, OrigemNoCartao>,
+) {
+  const origem = obrigacao.originId ? origens?.get(obrigacao.originId) : undefined;
+
   const ehReceber = obrigacao.creditorId !== null && idsDasFichas.includes(obrigacao.creditorId);
   const valor = paraCentavos(obrigacao.amount.toString());
   const liquidado = paraCentavos(obrigacao.settledAmount.toString());
@@ -74,6 +186,9 @@ export function paraSaida(obrigacao: ObrigacaoDoBanco, idsDasFichas: string[]) {
     contraparte:
       obrigacao.counterpartyLabel ??
       (ehReceber ? (obrigacao.debtor?.name ?? null) : (obrigacao.creditor?.name ?? null)),
+    // A ficha do outro lado, quando há uma. É o que distingue "cobrar do Bruno" de "receber
+    // da Empresa X": o segundo tem contraparte escrita e pessoa nenhuma.
+    contraparteId: ehReceber ? obrigacao.debtorId : obrigacao.creditorId,
     // Só o que foi lançado à mão se edita aqui. Fatura, rateio e repasse se corrigem na
     // origem — editar a obrigação deixaria o valor divergente do que a originou.
     editavel: obrigacao.originType === 'MANUAL' || obrigacao.originType === 'RECURRENCE',
@@ -85,6 +200,16 @@ export function paraSaida(obrigacao: ObrigacaoDoBanco, idsDasFichas: string[]) {
     categoriaId: obrigacao.categoryId,
     categoria: obrigacao.category?.name ?? null,
     categoriaCor: obrigacao.category?.color ?? null,
+    observacao: obrigacao.note,
+    adiadoDe: obrigacao.postponedFrom,
+    vezesAdiado: obrigacao.postponedCount,
+    // A data da compra quando ela existe; senão, quando o título foi cadastrado. As duas
+    // respondem a mesma pergunta — quando este valor entrou na conta.
+    dataDoLancamento: origem?.data ?? obrigacao.createdAt,
+    cartaoId: origem?.cartaoId ?? null,
+    cartao: origem?.cartao ?? null,
+    cartaoCor: origem?.cartaoCor ?? null,
+    mesDaFatura: origem?.mesDaFatura ?? null,
   };
 }
 
@@ -139,6 +264,7 @@ export async function listar(
     situacao: 'ABERTAS' | 'BAIXADAS' | 'TODAS';
     origem?: OriginType;
     formaDePagamento?: PaymentMethod[];
+    incluirAtrasados?: boolean;
   },
 ) {
   const idsDasFichas = await fichasDoUsuario(prisma, userId);
@@ -150,13 +276,34 @@ export async function listar(
       }
     : undefined;
 
+  /**
+   * O recorte de data: o mês pedido, e — se pedido — o que ficou para trás sem pagar.
+   *
+   * O ramo dos anteriores é restrito a `OPEN`/`PARTIAL` **dentro dele mesmo**, e não pelo
+   * filtro de situação geral: com `situacao=TODAS`, sem essa restrição, abrir setembro
+   * arrastaria o histórico inteiro de contas pagas dos meses anteriores.
+   *
+   * Em `BAIXADAS` o ramo não existe: atrasado é, por definição, o que não teve baixa.
+   */
+  const recorteDeData: Prisma.ObligationWhereInput =
+    periodo && filtro.incluirAtrasados && filtro.situacao !== 'BAIXADAS'
+      ? {
+          OR: [
+            { dueDate: periodo },
+            { dueDate: { lt: periodo.gte }, status: { in: ['OPEN', 'PARTIAL'] } },
+          ],
+        }
+      : periodo
+        ? { dueDate: periodo }
+        : {};
+
   const obrigacoes = await prisma.obligation.findMany({
     where: {
       // O lado define a direção: a receber é o que cai numa ficha minha como credora.
       ...(filtro.direcao === 'RECEIVABLE'
         ? { creditorId: { in: idsDasFichas } }
         : { debtorId: { in: idsDasFichas } }),
-      ...(periodo ? { dueDate: periodo } : {}),
+      ...recorteDeData,
       ...(filtro.situacao === 'ABERTAS' ? { status: { in: ['OPEN', 'PARTIAL'] } } : {}),
       ...(filtro.situacao === 'BAIXADAS' ? { status: 'SETTLED' } : {}),
       // Os dois recortes que o dashboard usa para abrir "a lista deste número". Sem eles,
@@ -172,7 +319,9 @@ export async function listar(
     orderBy: [{ dueDate: 'asc' }, { description: 'asc' }],
   });
 
-  return obrigacoes.map((obrigacao) => paraSaida(obrigacao, idsDasFichas));
+  const origens = await origensNoCartao(prisma, obrigacoes);
+
+  return obrigacoes.map((obrigacao) => paraSaida(obrigacao, idsDasFichas, origens));
 }
 
 export async function criar(prisma: PrismaClient, userId: string, dados: CriarLancamento) {
@@ -208,6 +357,7 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarLa
       paymentMethod: dados.formaDePagamento,
       originType: 'MANUAL',
       categoryId: dados.categoriaId ?? null,
+      note: dados.observacao ?? null,
     },
     select: CAMPOS,
   });
@@ -233,20 +383,145 @@ export async function atualizar(
     throw new ErroDeRegra('Estorne a baixa antes de alterar o valor');
   }
 
+  if (dados.pessoaId) {
+    const pessoa = await prisma.person.findFirst({
+      where: { id: dados.pessoaId, ownerId: userId },
+      select: { id: true },
+    });
+
+    if (!pessoa) {
+      throw new ErroNaoEncontrado('Pessoa não encontrada');
+    }
+  }
+
+  /**
+   * Trocar a contraparte é trocar **o outro lado** da obrigação, não um campo qualquer.
+   *
+   * Qual lado depende da direção: num a receber eu sou o credor e a contraparte é quem deve;
+   * num a pagar, o inverso. Era o campo que faltava — a tela oferecia escolher a pessoa e o
+   * serviço ignorava em silêncio, então corrigir "de quem é esta conta" não fazia nada.
+   */
+  const ehReceber = obrigacao.creditorId !== null && idsDasFichas.includes(obrigacao.creditorId);
+
+  const trocaDeContraparte =
+    dados.pessoaId === undefined
+      ? {}
+      : {
+          ...(ehReceber ? { debtorId: dados.pessoaId } : { creditorId: dados.pessoaId }),
+          // Escolher alguém da agenda substitui o rótulo escrito à mão, quando o próprio
+          // PATCH não manda um novo. `paraSaida` dá precedência ao rótulo, então mantê-lo
+          // faria a lista seguir mostrando "Empresa X" depois de a conta passar para a Carla
+          // — e a troca pareceria não ter funcionado.
+          ...(dados.contraparte === undefined ? { counterpartyLabel: null } : {}),
+        };
+
   const atualizada = await prisma.obligation.update({
     where: { id },
     data: {
+      ...trocaDeContraparte,
       ...(dados.descricao !== undefined && { description: dados.descricao }),
       ...(dados.valor !== undefined && { amount: dados.valor }),
       ...(dados.vencimento !== undefined && { dueDate: dados.vencimento }),
       ...(dados.formaDePagamento !== undefined && { paymentMethod: dados.formaDePagamento }),
       ...(dados.contraparte !== undefined && { counterpartyLabel: dados.contraparte || null }),
       ...(dados.categoriaId !== undefined && { categoryId: dados.categoriaId || null }),
+      ...(dados.observacao !== undefined && { note: dados.observacao || null }),
     },
     select: CAMPOS,
   });
 
   return paraSaida(atualizada, idsDasFichas);
+}
+
+/**
+ * Adia o título para outro mês, preservando o dia do vencimento.
+ *
+ * Move o `dueDate` em vez de criar um título novo: o combinado com a outra ponta mudou a
+ * data, não gerou uma dívida nova. Dois títulos fariam o mesmo valor aparecer duas vezes num
+ * relatório de período longo, e o saldo de quem deve sairia dobrado.
+ *
+ * Vale para os dois lados. Adiar um a pagar é "não paguei este mês"; adiar um a receber é o
+ * amigo que combinou de te pagar mês que vem. O mecanismo é o mesmo porque a pagar e a
+ * receber são a mesma linha vista das duas pontas.
+ *
+ * Título com baixa não se adia: o dinheiro já se moveu, e mudar o vencimento depois disso
+ * jogaria um pagamento de agosto no orçamento de setembro.
+ */
+export async function adiar(
+  prisma: PrismaClient,
+  id: string,
+  userId: string,
+  dados: AdiarLancamento,
+) {
+  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, userId);
+
+  if (obrigacao.status === 'SETTLED') {
+    throw new ErroDeRegra('Este título já foi quitado');
+  }
+
+  if (paraCentavos(obrigacao.settledAmount.toString()) > 0) {
+    throw new ErroDeRegra('Estorne a baixa antes de adiar');
+  }
+
+  // A obrigação da fatura não se adia: o vencimento dela vem do dia de vencimento do cartão,
+  // e `sincronizarFatura` o reescreveria na próxima alteração da fatura. Quem quer mudar
+  // aquela data muda o cartão.
+  if (obrigacao.originType === 'INVOICE') {
+    throw new ErroDeRegra('A fatura vence no dia do cartão. Ajuste o cartão para mudar a data');
+  }
+
+  const vencimentoAtual = obrigacao.dueDate;
+  const mesAtual = mesDaData(vencimentoAtual);
+  const destino = dados.para ?? somarMesAoMes(mesAtual, 1);
+
+  if (destino <= mesAtual) {
+    throw new ErroDeRegra('Só dá para adiar para um mês à frente do vencimento');
+  }
+
+  const novoVencimento = mesmoDiaNoMes(destino, vencimentoAtual.getUTCDate());
+
+  const atualizada = await prisma.obligation.update({
+    where: { id },
+    data: {
+      dueDate: novoVencimento,
+      // O mês de origem é gravado **uma vez**: adiar duas vezes deve continuar dizendo de
+      // onde a conta veio originalmente, não do mês do último adiamento.
+      postponedFrom: obrigacao.postponedFrom ?? mesAtual,
+      postponedCount: { increment: 1 },
+      ...(dados.motivo && {
+        note: obrigacao.note ? `${obrigacao.note}\n${dados.motivo}` : dados.motivo,
+      }),
+    },
+    select: CAMPOS,
+  });
+
+  return paraSaida(atualizada, idsDasFichas);
+}
+
+/** O mês YYYY-MM de uma data, em UTC — o mesmo fuso em que os vencimentos são gravados. */
+function mesDaData(data: Date): string {
+  return `${data.getUTCFullYear()}-${String(data.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function somarMesAoMes(mes: string, passos: number): string {
+  const [ano, numero] = mes.split('-').map(Number);
+  const data = new Date(Date.UTC(ano!, numero! - 1 + passos, 1));
+
+  return mesDaData(data);
+}
+
+/**
+ * O mesmo dia do mês, no mês de destino.
+ *
+ * Mês curto usa o último dia disponível, a mesma regra da recorrência: uma conta do dia 31
+ * adiada para fevereiro precisa cair no dia 28, e não transbordar para março — que é o que
+ * `new Date(ano, 1, 31)` faz sozinho.
+ */
+function mesmoDiaNoMes(mes: string, dia: number): Date {
+  const [ano, numero] = mes.split('-').map(Number);
+  const ultimoDia = new Date(Date.UTC(ano!, numero!, 0)).getUTCDate();
+
+  return new Date(Date.UTC(ano!, numero! - 1, Math.min(dia, ultimoDia)));
 }
 
 export async function excluir(prisma: PrismaClient, id: string, userId: string) {

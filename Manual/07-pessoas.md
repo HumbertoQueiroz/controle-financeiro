@@ -23,9 +23,13 @@ Toque em **Nova pessoa**.
 | **E-mail**   | Opcional. Serve para convidá-la depois                                        |
 | **WhatsApp** | Opcional. Serve para montar o link do convite. **11 dígitos**: DDD e o número |
 
-O campo de WhatsApp aceita colar do jeito que você tem em mãos — `(65) 99645-2787`,
-`+55 65 99645-2787`, um contato copiado da agenda — e guarda só os números, já sem o `55`.
-O código do país é acrescentado sozinho na hora de montar o link.
+O campo de WhatsApp **aplica a máscara sozinho** e aceita colar do jeito que você tem em mãos
+— `(65) 99645-2787`, `+55 (66) 9.9999-9999`, um contato copiado da agenda com pontuação no
+meio. Ele higieniza o que entra e mostra `(65) 99645-2787`, sempre no mesmo formato.
+
+O banco guarda só os números, já sem o `55`; o código do país é acrescentado sozinho na hora
+de montar o link. Corrigir um dígito no meio funciona: o cursor fica onde você digitou, e não
+salta para o fim.
 
 Não é possível ter duas pessoas com o mesmo e-mail na sua lista: ficaria indefinido a qual
 delas uma dívida pertence, e o convite não saberia qual vincular.
@@ -36,13 +40,26 @@ O botão **Fechamento**, ao lado de cada pessoa, abre o acerto de contas com ela
 aberto entre vocês dois, o saldo, a quitação em lote e o papel para imprimir. Veja
 [Fechamento com um participante](13-fechamento.md).
 
-## Você mesmo na lista
+## Seu apelido e sua cor
 
-Sua própria ficha aparece com seu nome e **não pode ser editada nem excluída**. Ela é sua
-identidade nas contas — é ela que aparece como devedora ou credora quando você participa de
-um rateio. Apagá-la deixaria você sem contraparte e quebraria os saldos onde você aparece.
+Ao criar conta, você entra na própria lista como participante, com o apelido **Eu**. É a sua
+identidade nas contas — é essa ficha que aparece como devedora ou credora quando você
+participa de um rateio.
+
+Toque no **lápis** para trocar **apelido**, **WhatsApp** e **cor**. O apelido é o que aparece
+onde antes se lia "Meu": na coluna Rateio da fatura, no "Quem paga" da importação, nos
+seletores de pessoa. Quem prefere ver o próprio nome, ou "Casa", ou "Mim", escreve ali.
+
+**O e-mail não é editável**: ele é o seu login, e mostrado só como texto. Trocá-lo aqui
+deixaria a ficha divergente da conta.
+
+A ficha também **não pode ser excluída** — apagá-la deixaria você sem contraparte e
+quebraria os saldos onde você aparece. E não tem botão de **Fechamento**: acertar contas
+consigo mesmo não é uma operação que exista.
 
 ## Excluir
+
+Pede confirmação, e o aviso já diz qual dos dois casos abaixo é o seu.
 
 O comportamento depende do que existe:
 
@@ -63,3 +80,25 @@ Só você. Sua lista é sua, e ninguém mais tem acesso a ela.
 > que não aceitou os termos deste sistema. Cadastre apenas pessoas com quem você de fato
 > tem contas, e informe-as se elas perguntarem. Os detalhes estão na
 > [Política de Privacidade](../Docs/legal/privacidade-v1.md).
+
+## A cor de cada pessoa
+
+Toda pessoa recebe uma cor ao ser cadastrada, e ela aparece como um ponto ao lado do nome —
+na lista de pessoas, na fatura, no rateio, nos participantes e nos seletores da importação.
+
+Serve para reconhecer quem é quem **sem ler**: numa fatura de trinta linhas, a cor responde
+"de quem é isso?" antes de o olho chegar no nome.
+
+A cor é escolhida pelo sistema, girando uma paleta de 24 pela ordem de cadastro — duas
+pessoas cadastradas em seguida nunca saem com a mesma. O campo é opcional de propósito:
+registrar alguém não deveria exigir decidir uma cor.
+
+### Trocar a cor depois
+
+Toque no **lápis** ao lado da pessoa. Além da cor, dá para corrigir nome, e-mail e WhatsApp —
+na sua própria ficha, apelido, WhatsApp e cor, e o e-mail só como texto.
+
+Você escolhe entre as 24 cores da paleta ou usa o **seletor de cor livre**, ao lado da
+paleta, para qualquer cor. Mexer no seletor já escolhe — não precisa clicar em mais nada.
+
+A cor nova aparece na hora em toda parte: fatura, rateio, participantes e importação.

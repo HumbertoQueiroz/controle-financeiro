@@ -9,6 +9,8 @@ import { Campo, Input } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { Painel } from '@/components/ui/painel';
+import { PontoDeCor } from '@/components/ui/ponto-de-cor';
+import { SeletorDeCor } from '@/components/ui/seletor-de-cor';
 
 /** Nulo com o painel fechado; o cartão em edição, ou `'novo'` para o cadastro. */
 type EmEdicao = TipoDeCartao | 'novo' | null;
@@ -56,6 +58,10 @@ export function Cartoes() {
       finalDoCartao: editando
         ? String(dados.get('finalDoCartao') ?? '')
         : String(dados.get('finalDoCartao') ?? '') || undefined,
+      // A cor sai como hex ou não vai: `''` reprovaria na regex do schema. Ausente deixa o
+      // servidor girar a paleta pela ordem de cadastro — cadastrar cartão não deve exigir
+      // decidir uma cor. Por isso não há como "apagar" a cor, só trocá-la.
+      cor: String(dados.get('cor') ?? '') || undefined,
       diaDeFechamento: Number(dados.get('diaDeFechamento')),
       diaDeVencimento: Number(dados.get('diaDeVencimento')),
       compartilhado: dados.get('compartilhado') === 'on',
@@ -94,7 +100,14 @@ export function Cartoes() {
             <li key={cartao.id}>
               {/* O lápis fica fora do Link: dentro dele, editar navegaria para a fatura. */}
               <Cartao className="flex min-h-14 items-center gap-1 p-1 transition-colors hover:bg-superficie-2">
-                <Link to={`/app/cartoes/${cartao.id}`} className="flex min-w-0 flex-1 p-3">
+                <Link
+                  to={`/app/cartoes/${cartao.id}`}
+                  className="flex min-w-0 flex-1 items-center gap-3 p-3"
+                >
+                  {/* O ponto fica dentro do Link para acompanhar a coluna de texto: fora
+                      dele, ele viraria um alvo morto ao lado de uma linha clicável. */}
+                  <PontoDeCor cor={cartao.cor} />
+
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <p className="truncate font-medium text-texto">
                       {cartao.nome}
@@ -157,6 +170,11 @@ export function Cartoes() {
               />
             )}
           </Campo>
+
+          <SeletorDeCor
+            atual={editando?.cor ?? null}
+            auxilio="Serve para reconhecer o cartão de relance na lista e na fatura. Em branco, o sistema escolhe."
+          />
 
           <Campo rotulo="Bandeira (opcional)">
             {(id) => <Input id={id} name="bandeira" defaultValue={editando?.bandeira ?? ''} />}

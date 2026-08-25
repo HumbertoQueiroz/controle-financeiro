@@ -7,7 +7,7 @@ import { formatarData } from '@/lib/utils';
 import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
-import { CampoDeSenha } from '@/components/ui/campo-de-senha';
+import { ParDeSenhas } from '@/components/ui/par-de-senhas';
 import { TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro } from '@/components/ui/estados';
 import { ListaDeDados, type ColunaDaLista } from '@/components/ui/lista-de-dados';
@@ -101,6 +101,7 @@ export function AdminUsuarios() {
   return (
     <>
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Usuários"
         descricao="Administradores enxergam os dados de todos."
         acao={
@@ -137,7 +138,7 @@ export function AdminUsuarios() {
           <Campo rotulo="E-mail">
             {(id) => <Input id={id} name="email" type="email" required />}
           </Campo>
-          <CampoDeSenha rotulo="Senha provisória" name="senha" required />
+          <ParDeSenhas rotulo="Senha provisória" />
           <Campo rotulo="Papel">
             {(id) => (
               <Select id={id} name="papel" defaultValue="USER">

@@ -29,6 +29,15 @@ export const linhaDaPreviaSchema = z.object({
   ocorrencia: z.number().int().min(0).default(0),
   /** Categoria de um lançamento igual já classificado antes. Nula quando não há de onde tirar. */
   categoriaSugerida: z.string().uuid().nullable().default(null),
+  /** Quem pagou compras parecidas neste fornecedor. */
+  responsavelSugerido: z.string().uuid().nullable().default(null),
+  /** O apelido do fornecedor, quando a pessoa deu um. A descrição continua visível. */
+  apelido: z.string().nullable().default(null),
+  /**
+   * Verdadeiro quando a sugestão veio de uma compra de **valor parecido**, e não do padrão
+   * do fornecedor. A tela diz isso, porque é o que explica por que ela apareceu.
+   */
+  porValorParecido: z.boolean().default(false),
 });
 
 export const parcelamentoDaPreviaSchema = linhaDaPreviaSchema.extend({
@@ -94,10 +103,35 @@ export const classificacaoDeLancamentoSchema = z.object({
   valor: z.string(),
   fatura: mesDeReferenciaSchema,
   responsavelPessoaId: responsavelSchema,
+  /**
+   * Rateio já lançado na própria classificação, antes de a linha existir no banco.
+   *
+   * Vazio é o caso comum — a compra é toda sua ou toda do responsável. Quando preenchido,
+   * substitui o `responsavelPessoaId`: a compra é dividida entre estas pessoas, e o que
+   * sobra é seu, a mesma regra do rateio feito depois na fatura.
+   */
+  cotas: z
+    .array(
+      z.object({
+        pessoaId: z.string().uuid(),
+        valor: z
+          .string()
+          .regex(/^\d+(\.\d{1,2})?$/, 'Valor inválido')
+          .refine((valor) => Number(valor) > 0, 'A cota precisa ser maior que zero'),
+      }),
+    )
+    .default([]),
   parcelaNumero: z.number().nullable().optional(),
   parcelaTotal: z.number().nullable().optional(),
   ocorrencia: z.number().int().min(0).default(0),
   categoriaId: z.string().uuid().nullable().default(null),
+  /**
+   * O que a pessoa quer lembrar sobre aquela compra.
+   *
+   * A descrição vem do banco e não dá para mudar sem quebrar a deduplicação da
+   * reimportação — a observação é o campo que sobra para o contexto.
+   */
+  observacao: z.string().trim().max(500).nullable().default(null),
 });
 
 export const confirmarImportacaoSchema = z.object({
@@ -141,6 +175,14 @@ export const resultadoDaImportacaoSchema = z.object({
   layout: z.string(),
   lancamentosInseridos: z.number(),
   lancamentosIgnorados: z.number(),
+  /**
+   * Compras que já estavam na fatura e tiveram **a data corrigida** pelo banco.
+   *
+   * Não são novas nem ignoradas: são as mesmas linhas, reencontradas com outra data. Aparecem
+   * no resultado porque uma reimportação que muda algo em silêncio é o tipo de coisa que se
+   * descobre tarde, conferindo o total.
+   */
+  datasCorrigidas: z.number().default(0),
   parcelasGeradas: z.number(),
   parcelamentosCriados: z.number(),
   pagamentosRegistrados: z.number(),

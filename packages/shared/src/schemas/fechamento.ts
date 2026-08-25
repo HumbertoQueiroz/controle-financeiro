@@ -79,6 +79,23 @@ export const fechamentoDoParticipanteSchema = z.object({
   totalAPagar: z.string(),
   /** A receber − a pagar. Positivo: tem a receber. Negativo: tem a pagar. */
   saldo: z.string(),
+  /**
+   * Quanto do acerto vem de cada cartão, do maior para o menor.
+   *
+   * Quem racha o cartão com alguém acerta o mês olhando a fatura: "o que é do Nubank" é a
+   * pergunta que se faz antes de conferir linha por linha, e um total único obriga a somar
+   * as compras à mão para chegar nesse número.
+   *
+   * Vazia quando nada veio de cartão — lançamento à mão e rateio de rolê não têm cartão.
+   */
+  totaisPorCartao: z.array(
+    z.object({
+      cartaoId: z.string().uuid(),
+      nome: z.string(),
+      cor: z.string().nullable(),
+      total: z.string(),
+    }),
+  ),
   /** A combinação de repetir este fechamento todo mês, quando existe. */
   agenda: agendaDeFechamentoSchema.nullable(),
 });
@@ -144,6 +161,7 @@ export const fechamentoDoHistoricoSchema = z.object({
 export const saldoComParticipanteSchema = z.object({
   id: z.string().uuid(),
   nome: z.string(),
+  cor: z.string().nullable(),
   temConta: z.boolean(),
   aReceber: z.string(),
   aPagar: z.string(),

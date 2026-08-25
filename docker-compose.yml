@@ -2,7 +2,12 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: controle-financeiro-db
-    restart: unless-stopped
+    # `always`, e não `unless-stopped`: o banco de desenvolvimento precisa estar de pé
+    # sempre que o Docker estiver, inclusive depois de um `docker stop` avulso. Com
+    # `unless-stopped`, uma parada manual sobrevive ao reinício da máquina e o app volta
+    # sem banco — e o erro que aparece é `P1000: Authentication failed`, que parece senha
+    # errada e não é.
+    restart: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-controle}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-controle}

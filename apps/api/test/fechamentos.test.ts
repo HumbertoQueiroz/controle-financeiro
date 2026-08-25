@@ -369,3 +369,169 @@ describe('saldo com cada participante', () => {
     expect(doZeca.json().participantes).toHaveLength(0);
   });
 });
+
+describe('origem no cartão dentro do fechamento', () => {
+  /** Um cartão com uma compra rateada com o Bruno, que é o caso que a tela precisa mostrar. */
+  async function compraRateadaComBruno(nomeDoCartao: string, valor: string, dataDaCompra: string) {
+    const cartao = await app.inject({
+      method: 'POST',
+      url: '/cartoes',
+      headers: { cookie },
+      payload: { nome: nomeDoCartao, diaDeFechamento: 30, diaDeVencimento: 10 },
+    });
+
+    const fatura = await app.prisma.invoice.create({
+      data: {
+        cardId: cartao.json().id,
+        referenceMonth: '2026-08',
+        closingDate: new Date('2026-08-30'),
+        dueDate: new Date('2026-08-10'),
+      },
+    });
+
+    const lancamento = await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: fatura.id,
+        date: new Date(dataDaCompra),
+        description: `Compra no ${nomeDoCartao}`,
+        amount: valor,
+        dedupeHash: `hash-${nomeDoCartao}-${dataDaCompra}`,
+      },
+    });
+
+    await app.inject({
+      method: 'PUT',
+      url: `/lancamentos/${lancamento.id}/rateio`,
+      headers: { cookie },
+      payload: { modo: 'VALORES', cotas: [{ pessoaId: brunoFichaId, valor }] },
+    });
+
+    return { cartaoId: cartao.json().id as string, cor: cartao.json().cor as string };
+  }
+
+  function fechamentoDe(mes: string) {
+    return app.inject({
+      method: 'GET',
+      url: `/participantes/${brunoFichaId}/fechamento?mes=${mes}`,
+      headers: { cookie },
+    });
+  }
+
+  it('diz de qual cartão a compra veio, com a cor dele', async () => {
+    const nubank = await compraRateadaComBruno('Nubank', '80.00', '2026-08-03');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+    const linha = dados.aReceber[0];
+
+    // Sem isto, quem racha dois cartões com a mesma pessoa não consegue conferir a linha
+    // contra a fatura certa.
+    expect(linha.cartaoId).toBe(nubank.cartaoId);
+    expect(linha.cartao).toBe('Nubank');
+    expect(linha.cartaoCor).toBe(nubank.cor);
+  });
+
+  it('diz em qual fatura do cartão a compra entrou', async () => {
+    await compraRateadaComBruno('Nubank', '80.00', '2026-08-03');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+
+    // O cartão sozinho não localiza a compra: um fechamento junta o que está em aberto de
+    // vários meses, e conferir contra o extrato exige saber qual fatura abrir.
+    expect(dados.aReceber[0].mesDaFatura).toBe('2026-08');
+  });
+
+  it('não inventa mês de fatura para o que não veio de cartão', async () => {
+    await aReceber('Empréstimo', '200.00', '2026-08-10');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+
+    expect(dados.aReceber[0].mesDaFatura).toBeNull();
+  });
+
+  it('traz a data da compra, e não só a do vencimento', async () => {
+    await compraRateadaComBruno('Nubank', '80.00', '2026-08-03');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+    const linha = dados.aReceber[0];
+
+    // As duas datas respondem coisas diferentes: a compra identifica o gasto, o vencimento
+    // decide se está atrasado. Uma compra de 3 de agosto vence junto com a fatura.
+    expect(linha.dataDoLancamento).toContain('2026-08-03');
+    expect(linha.vencimento).not.toContain('2026-08-03');
+  });
+
+  it('soma o total de cada cartão no resumo', async () => {
+    const nubank = await compraRateadaComBruno('Nubank', '80.00', '2026-08-03');
+    const itau = await compraRateadaComBruno('Itaú', '120.00', '2026-08-05');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+
+    // Do maior para o menor: é a ordem em que se confere.
+    expect(dados.totaisPorCartao).toEqual([
+      { cartaoId: itau.cartaoId, nome: 'Itaú', cor: itau.cor, total: '120.00' },
+      { cartaoId: nubank.cartaoId, nome: 'Nubank', cor: nubank.cor, total: '80.00' },
+    ]);
+  });
+
+  it('agrupa duas compras do mesmo cartão num total só', async () => {
+    const cartao = await app.inject({
+      method: 'POST',
+      url: '/cartoes',
+      headers: { cookie },
+      payload: { nome: 'Nubank', diaDeFechamento: 30, diaDeVencimento: 10 },
+    });
+
+    const fatura = await app.prisma.invoice.create({
+      data: {
+        cardId: cartao.json().id,
+        referenceMonth: '2026-08',
+        closingDate: new Date('2026-08-30'),
+        dueDate: new Date('2026-08-10'),
+      },
+    });
+
+    for (const [indice, valor] of ['30.00', '45.50'].entries()) {
+      const lancamento = await app.prisma.invoiceEntry.create({
+        data: {
+          invoiceId: fatura.id,
+          date: new Date('2026-08-03'),
+          description: `Compra ${indice}`,
+          amount: valor,
+          dedupeHash: `hash-${indice}`,
+        },
+      });
+
+      await app.inject({
+        method: 'PUT',
+        url: `/lancamentos/${lancamento.id}/rateio`,
+        headers: { cookie },
+        payload: { modo: 'VALORES', cotas: [{ pessoaId: brunoFichaId, valor }] },
+      });
+    }
+
+    const dados = (await fechamentoDe('2026-08')).json();
+
+    expect(dados.totaisPorCartao).toHaveLength(1);
+    expect(dados.totaisPorCartao[0].total).toBe('75.50');
+  });
+
+  it('deixa a lista de cartões vazia quando nada veio de fatura', async () => {
+    await aReceber('Empréstimo', '200.00', '2026-08-10');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+
+    // Lançamento à mão e rateio de rolê não têm cartão. Um grupo "outros" aqui repetiria o
+    // total que já está logo acima.
+    expect(dados.totaisPorCartao).toEqual([]);
+    expect(dados.aReceber[0].cartao).toBeNull();
+  });
+
+  it('usa a data de cadastro quando o lançamento não vem de cartão', async () => {
+    await aReceber('Empréstimo', '200.00', '2026-08-10');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+
+    expect(dados.aReceber[0].dataDoLancamento).not.toBeNull();
+    expect(dados.aReceber[0].vencimento).toContain('2026-08-10');
+  });
+});

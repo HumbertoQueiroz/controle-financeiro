@@ -9,11 +9,12 @@ import type {
   ResultadoDaExclusao,
 } from '@controle/shared';
 import { api } from '@/lib/api';
-import { formatarData, formatarMes } from '@/lib/utils';
+import { cn, formatarData, formatarMes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { Painel } from '@/components/ui/painel';
+import { SecaoRecolhivel } from '@/components/ui/secao-recolhivel';
 import { Valor } from '@/components/ui/valor';
 import { AssistenteDeImportacao } from '@/features/cartao/assistente-de-importacao';
 
@@ -38,6 +39,7 @@ export function DetalheDoCartao() {
   });
 
   const cartao = cartoes.data?.find((item) => item.id === id);
+  const { proxima, futuras, antigas } = separarFaturas(faturas.data ?? []);
 
   return (
     <>
@@ -48,6 +50,7 @@ export function DetalheDoCartao() {
             ? `${cartao.nome} · fecha dia ${cartao.diaDeFechamento}, vence dia ${cartao.diaDeVencimento}${cartao.compartilhado ? ' · compartilhado' : ''}`
             : undefined
         }
+        voltar={{ para: '/app/cartoes', rotulo: 'Cartões' }}
         acao={
           <Button onClick={() => setImportando(true)}>
             <UploadSimple size={18} aria-hidden />
@@ -70,28 +73,27 @@ export function DetalheDoCartao() {
       )}
 
       {faturas.data && faturas.data.length > 0 && (
-        <ul className="flex flex-col gap-2">
-          {faturas.data.map((fatura) => (
-            <li key={fatura.id}>
-              <Link to={`/app/faturas/${fatura.id}`}>
-                <Cartao className="flex min-h-14 items-center justify-between gap-3 p-4 transition-colors hover:bg-superficie-2">
-                  <div className="flex flex-col gap-0.5">
-                    <p className="font-medium capitalize text-texto">
-                      {formatarMes(fatura.mesDeReferencia)}
-                    </p>
-                    {/* As duas datas da fatura: quando fecha e quando vence. */}
-                    <p className="text-xs text-texto-suave">
-                      {ROTULO_DO_STATUS[fatura.status]} · fecha {formatarData(fatura.fechamento)} ·
-                      vence {formatarData(fatura.vencimento)}
-                    </p>
-                  </div>
+        <div className="flex flex-col gap-3">
+          {/* A próxima fatura sozinha e em destaque, o resto recolhido.
 
-                  <Valor valor={fatura.total} />
-                </Cartao>
-              </Link>
-            </li>
-          ))}
-        </ul>
+              É a única que responde a pergunta que traz alguém a esta tela: quanto vou pagar
+              agora. Numa lista plana de doze meses ela era só a primeira linha, do mesmo
+              tamanho da fatura de janeiro do ano passado. */}
+          {proxima && (
+            <div className="flex flex-col gap-1">
+              <p className="text-sm font-medium text-texto-suave">Próxima fatura</p>
+              <ItemDeFatura fatura={proxima} destacada />
+            </div>
+          )}
+
+          <SecaoRecolhivel titulo="Próximas faturas" quantidade={futuras.length}>
+            <ListaDeFaturas faturas={futuras} />
+          </SecaoRecolhivel>
+
+          <SecaoRecolhivel titulo="Faturas antigas" quantidade={antigas.length}>
+            <ListaDeFaturas faturas={antigas} />
+          </SecaoRecolhivel>
+        </div>
       )}
 
       <HistoricoDeImportacoes cartaoId={id} />
@@ -106,6 +108,82 @@ export function DetalheDoCartao() {
         cartaoInicial={id}
       />
     </>
+  );
+}
+
+/**
+ * A próxima fatura, as que vêm depois dela e as que já passaram.
+ *
+ * "Próxima" é a **não paga de menor vencimento**, o que inclui uma atrasada. Não é engano:
+ * uma fatura vencida e em aberto é exatamente a próxima que se tem de pagar, e escondê-la em
+ * "antigas" para pôr a do mês que vem no destaque seria mostrar a conta errada.
+ *
+ * Todas pagas, a próxima é a de mês mais recente — o cartão está em dia, e o que interessa
+ * então é a última fatura fechada.
+ *
+ * A partição é pelo **mês de referência** e não pelo vencimento: é o mês que a tela mostra em
+ * cada linha, e dividir por um critério que não aparece deixaria a ordem inexplicável.
+ */
+function separarFaturas(faturas: Fatura[]) {
+  if (faturas.length === 0) return { proxima: null, futuras: [], antigas: [] };
+
+  const porVencimento = (a: Fatura, b: Fatura) =>
+    new Date(a.vencimento).getTime() - new Date(b.vencimento).getTime();
+
+  const emAberto = faturas.filter((fatura) => fatura.status !== 'PAID').sort(porVencimento);
+  // Nada em aberto: a lista chega do servidor por mês decrescente, então a primeira é a mais
+  // recente — a última fatura fechada, que é o que interessa num cartão em dia.
+  const proxima = emAberto[0] ?? faturas[0]!;
+
+  const resto = faturas.filter((fatura) => fatura.id !== proxima.id);
+
+  return {
+    proxima,
+    // Crescente nas futuras: a primeira da lista é a que vem logo depois da próxima, e é ela
+    // que interessa antes das de seis meses à frente. Nas antigas, o inverso — a mais recente
+    // primeiro, porque procurar no histórico começa pelo que passou há menos tempo.
+    futuras: resto
+      .filter((fatura) => fatura.mesDeReferencia > proxima.mesDeReferencia)
+      .sort((a, b) => a.mesDeReferencia.localeCompare(b.mesDeReferencia)),
+    antigas: resto
+      .filter((fatura) => fatura.mesDeReferencia < proxima.mesDeReferencia)
+      .sort((a, b) => b.mesDeReferencia.localeCompare(a.mesDeReferencia)),
+  };
+}
+
+function ListaDeFaturas({ faturas }: { faturas: Fatura[] }) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {faturas.map((fatura) => (
+        <li key={fatura.id}>
+          <ItemDeFatura fatura={fatura} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ItemDeFatura({ fatura, destacada }: { fatura: Fatura; destacada?: boolean }) {
+  return (
+    <Link to={`/app/faturas/${fatura.id}`}>
+      <Cartao
+        className={cn(
+          'flex min-h-14 items-center justify-between gap-3 p-4 transition-colors hover:bg-superficie-2',
+          destacada && 'border-destaque',
+        )}
+      >
+        <div className="flex flex-col gap-0.5">
+          <p className="font-medium capitalize text-texto">{formatarMes(fatura.mesDeReferencia)}</p>
+          {/* As duas datas da fatura: quando fecha e quando vence. */}
+          <p className="text-xs text-texto-suave">
+            {ROTULO_DO_STATUS[fatura.status]} · fecha {formatarData(fatura.fechamento)} · vence{' '}
+            {formatarData(fatura.vencimento)}
+          </p>
+        </div>
+
+        <Valor valor={fatura.total} />
+      </Cartao>
+    </Link>
   );
 }
 

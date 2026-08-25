@@ -156,6 +156,30 @@
     appearance: textfield;
   }
 
+  /*
+   * A mãozinha em tudo que se clica.
+   *
+   * O navegador desenha a seta comum no `button`, e neste app boa parte da edição começa
+   * clicando em texto — o nome do fornecedor, a coluna de rateio, o "+ observação". Com a
+   * seta, nada nessas linhas diz que ali existe uma ação, e a pessoa só descobre por acidente.
+   *
+   * Fica na camada base, e não numa classe repetida em cada tela: uma tela nova nasce com o
+   * cursor certo sem ninguém lembrar de pedir.
+   */
+  button:not(:disabled),
+  summary,
+  [role='button']:not([aria-disabled='true']),
+  [role='radio']:not([aria-disabled='true']),
+  [role='tab']:not([aria-disabled='true']),
+  select:not(:disabled),
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled),
+  input[type='color']:not(:disabled),
+  input[type='file']:not(:disabled),
+  input[type='range']:not(:disabled) {
+    cursor: pointer;
+  }
+
   /* Foco sempre visível: navegação por teclado é piso de acessibilidade, não extra. */
   :focus-visible {
     outline: 2px solid var(--cor-destaque);
@@ -226,6 +250,33 @@
     display: flex !important;
   }
 
+  /*
+   * A variante para texto **dentro** de uma frase.
+   *
+   * `.apenas-impressao` vira `flex`, que é nível de bloco: usada num trecho de texto, ela
+   * arrancaria o trecho para uma linha própria. O par tela/papel de um título ou rótulo é
+   * exatamente esse caso — a mesma frase, dita de dois jeitos, no mesmo lugar.
+   */
+  .apenas-impressao-inline {
+    display: inline !important;
+  }
+
+  /*
+   * Fundo branco e texto preto; a **cor que significa** fica.
+   *
+   * O tema escuro imprimiria uma página inteira de toner, e os cinzas claros somem no papel —
+   * daí forçar o fundo e o texto. Mas apagar as cores semânticas junto foi longe demais: o
+   * azul de entrada e o laranja de saída dizem de que lado do dinheiro cada bloco está, e o
+   * ponto colorido diz de qual cartão a compra veio. Em preto, o fechamento chega ao
+   * participante sem a informação que a tela dá.
+   *
+   * O destino real desta folha é quase sempre um PDF enviado pelo WhatsApp, onde cor não
+   * custa nada. Quem imprime de verdade em preto e branco continua lendo tudo: a cor nunca
+   * anda sozinha aqui — sempre há rótulo ou frase ao lado.
+   *
+   * Os tons **suaves** viram branco de propósito: eles são fundo, e fundo colorido no papel
+   * borra o texto por cima. Aqui a cor vive no texto e nos pontos, não em áreas chapadas.
+   */
   :root,
   .dark {
     --cor-fundo: #ffffff;
@@ -234,12 +285,20 @@
     --cor-texto: #000000;
     --cor-texto-suave: #404040;
     --cor-borda: #9ca3af;
-    --cor-positivo: #000000;
-    --cor-negativo: #000000;
-    --cor-destaque: #000000;
-    --cor-entrada: #000000;
+
+    /* Os tons do tema claro, que já nasceram para contrastar com fundo branco. */
+    --cor-positivo: #15803d;
+    --cor-negativo: #b91c1c;
+    --cor-atencao: #a16207;
+    --cor-destaque: #4f46e5;
+    --cor-entrada: #1d4ed8;
+    --cor-saida: #c2410c;
+
+    --cor-positivo-suave: #ffffff;
+    --cor-negativo-suave: #ffffff;
+    --cor-atencao-suave: #ffffff;
+    --cor-destaque-suave: #ffffff;
     --cor-entrada-suave: #ffffff;
-    --cor-saida: #000000;
     --cor-saida-suave: #ffffff;
   }
 
@@ -247,24 +306,66 @@
     background: #ffffff;
   }
 
-  /* Nada de sombra, canto arredondado ou fundo cinza: no papel viram borrão. */
+  /*
+   * Pede ao navegador para não descartar as cores de fundo que sobraram.
+   *
+   * Sem isto, o padrão do Chrome é imprimir sem `background-color` nenhum — e o `PontoDeCor`,
+   * que é um `span` pintado por `background`, sairia invisível. Ele é justamente o que diz de
+   * qual cartão e de qual pessoa a linha é.
+   */
+  /* Sombra some junto: no papel ela vira borrão. */
   * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
     box-shadow: none !important;
   }
 
-  /* Uma seção não pode começar no fim de uma página e continuar na seguinte sem título. */
-  section,
+  /*
+   * A quebra de página é por **linha**, nunca por seção.
+   *
+   * `break-inside: avoid` numa `section` parece proteger o agrupamento e faz o contrário: a
+   * seção de lançamentos raramente cabe no que sobrou da primeira página, então ela é
+   * empurrada inteira para a seguinte — e a primeira fica com o resumo e um palmo de branco.
+   * Quanto mais lançamentos, maior o buraco.
+   *
+   * O que precisa ficar inteiro é a **linha**: um lançamento partido ao meio, com a descrição
+   * numa página e o valor na outra, é ilegível. A seção pode atravessar a quebra à vontade.
+   */
   li {
     break-inside: avoid;
   }
 
+  /* Título no rodapé da página, com a lista começando na seguinte, é título órfão. */
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+
+  /*
+   * A casca do app reserva a altura da janela para a barra inferior e para o rodapé grudar
+   * embaixo. No papel isso vira uma página inteira de altura mínima reservada antes de o
+   * conteúdo começar — o mesmo branco, por outro caminho.
+   */
+  .min-h-dvh {
+    min-height: 0 !important;
+  }
+
+  /*
+   * O padrão de quem imprime pelo Ctrl+P, sem passar por um botão da tela.
+   *
+   * O fechamento oferece dois formatos — A4 e um estreito, do tamanho de uma tela de celular
+   * — e injeta o `@page` correspondente na hora de imprimir. Aquela regra entra depois desta
+   * no `<head>` e ganha. Esta fica como o que acontece quando ninguém escolheu nada.
+   */
   @page {
     margin: 1.5cm;
   }
 }
 
-/* Fora da impressão, o bloco de assinaturas não existe. */
-.apenas-impressao {
+/* Fora da impressão, o que é só do papel não existe. */
+.apenas-impressao,
+.apenas-impressao-inline {
   display: none;
 }
 

@@ -1,16 +1,19 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { CaretRight, Warning } from '@phosphor-icons/react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CaretRight, Plus, Warning } from '@phosphor-icons/react';
 import { useRef, useState, type FormEvent } from 'react';
 import type {
   AcaoDoPagamento,
   Cartao,
+  Pessoa,
   PagamentoDaPrevia,
   PreviaDaImportacao,
+  RatearLancamento,
   ResultadoDaImportacao,
 } from '@controle/shared';
 import { deCentavos, formatarValor, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { formatarData, formatarMes, mesAtual } from '@/lib/utils';
+import { useAutenticacao } from '@/auth/auth-context';
+import { formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao as CartaoUi } from '@/components/ui/cartao';
@@ -18,7 +21,11 @@ import { Painel } from '@/components/ui/painel';
 import { Valor } from '@/components/ui/valor';
 import { SeletorDeCategoria } from '@/features/categorias/seletor-de-categoria';
 import { SeletorDePessoa } from '@/features/pessoas/seletor-de-pessoa';
+import { PainelDeRateio, type CompraARatear } from '@/features/cartao/painel-de-rateio';
 import { SeletorDeCartao } from './seletor-de-cartao';
+
+/** Uma cota do rateio lançado ainda na classificação, antes de a linha existir no banco. */
+type CotaLocal = { pessoaId: string; valor: string };
 
 type Etapa = 'arquivo' | 'classificar' | 'resultado';
 
@@ -53,6 +60,7 @@ export function AssistenteDeImportacao({
   cartaoInicial?: string;
 }) {
   const clienteDeQuery = useQueryClient();
+  const { usuario } = useAutenticacao();
   const referenciaDoArquivo = useRef<HTMLInputElement>(null);
 
   const [etapa, setEtapa] = useState<Etapa>('arquivo');
@@ -67,16 +75,23 @@ export function AssistenteDeImportacao({
    */
   const cartaoId = escolhido || cartaoInicial || (cartoes[0]?.id ?? '');
   const setCartaoId = setEscolhido;
-  const [mes, setMes] = useState(mesAtual());
+  const [mes, setMes] = useState(mesDeTrabalho());
   const [previa, setPrevia] = useState<PreviaDaImportacao | null>(null);
   const [resultado, setResultado] = useState<ResultadoDaImportacao | null>(null);
   const [responsaveis, setResponsaveis] = useState<Record<string, string | null>>({});
   const [faturas, setFaturas] = useState<Record<string, string>>({});
   const [acoes, setAcoes] = useState<Record<string, AcaoDoPagamento>>({});
   const [categoriaDaLinha, setCategoriaDaLinha] = useState<Record<string, string | null>>({});
+  const [observacaoDaLinha, setObservacaoDaLinha] = useState<Record<string, string | null>>({});
+  // Rateio lançado já na classificação — antes da linha existir no banco, e por isso
+  // guardado por chave e não por id de lançamento.
+  const [cotasDaLinha, setCotasDaLinha] = useState<Record<string, CotaLocal[]>>({});
+  const [rateando, setRateando] = useState<CompraARatear | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [divergenciaAceita, setDivergenciaAceita] = useState(false);
   const [excedenteAceito, setExcedenteAceito] = useState(false);
+
+  const pessoas = useQuery({ queryKey: ['pessoas'], queryFn: () => api.get<Pessoa[]>('/pessoas') });
 
   const reiniciar = () => {
     setEtapa('arquivo');
@@ -87,6 +102,9 @@ export function AssistenteDeImportacao({
     setFaturas({});
     setAcoes({});
     setCategoriaDaLinha({});
+    setObservacaoDaLinha({});
+    setCotasDaLinha({});
+    setRateando(null);
     setErro(null);
     setDivergenciaAceita(false);
     setExcedenteAceito(false);
@@ -124,8 +142,10 @@ export function AssistenteDeImportacao({
         descricao: linha.descricao,
         valor: linha.valor,
         fatura: faturas[linha.chave] ?? linha.faturaSugerida,
-        responsavelPessoaId: responsaveis[linha.chave] ?? null,
+        responsavelPessoaId: responsavelDe(linha),
+        cotas: cotasDaLinha[linha.chave] ?? [],
         categoriaId: categoriaDaLinha[linha.chave] ?? linha.categoriaSugerida,
+        observacao: observacaoDaLinha[linha.chave] ?? null,
         parcelaNumero: linha.parcelaNumero,
         parcelaTotal: linha.parcelaTotal,
         ocorrencia: linha.ocorrencia,
@@ -202,6 +222,15 @@ export function AssistenteDeImportacao({
   const categoriaDe = (linha: { chave: string; categoriaSugerida: string | null }) =>
     linha.chave in categoriaDaLinha ? categoriaDaLinha[linha.chave]! : linha.categoriaSugerida;
 
+  /**
+   * Quem paga: a escolha da pessoa, ou quem pagou compras parecidas neste fornecedor.
+   *
+   * `null` explícito é "meu", e por isso o teste é `in` e não `??`: com `??`, desmarcar a
+   * sugestão a traria de volta na renderização seguinte.
+   */
+  const responsavelDe = (linha: { chave: string; responsavelSugerido: string | null }) =>
+    linha.chave in responsaveis ? responsaveis[linha.chave]! : linha.responsavelSugerido;
+
   const titulos: Record<Etapa, string> = {
     arquivo: 'Importar fatura',
     classificar: 'Conferir e classificar',
@@ -209,260 +238,344 @@ export function AssistenteDeImportacao({
   };
 
   return (
-    <Painel
-      aberto={aberto}
-      aoFechar={fechar}
-      // A classificação tem colunas próprias — descrição, valor, quem paga e qual fatura.
-      // Na largura de formulário, cada seletor fica com metade de meia coluna.
-      largura={etapa === 'classificar' ? 'largo' : 'estreito'}
-      titulo={titulos[etapa]}
-      descricao={
-        etapa === 'arquivo'
-          ? 'Escolha o cartão e o arquivo. Nada é gravado antes de você conferir.'
-          : etapa === 'classificar'
-            ? 'Diga de quem é cada gasto e em qual fatura ele entra.'
-            : undefined
-      }
-    >
-      {etapa === 'arquivo' && (
-        <form onSubmit={aoEnviarArquivo} className="flex flex-col gap-4">
-          <SeletorDeCartao cartoes={cartoes} valor={cartaoId} aoMudar={setCartaoId} />
+    <>
+      <Painel
+        aberto={aberto}
+        aoFechar={fechar}
+        // A classificação tem colunas próprias — descrição, valor, quem paga e qual fatura.
+        // Na largura de formulário, cada seletor fica com metade de meia coluna.
+        largura={etapa === 'classificar' ? 'largo' : 'estreito'}
+        titulo={titulos[etapa]}
+        descricao={
+          etapa === 'arquivo'
+            ? 'Escolha o cartão e o arquivo. Nada é gravado antes de você conferir.'
+            : etapa === 'classificar'
+              ? 'Diga de quem é cada gasto e em qual fatura ele entra.'
+              : undefined
+        }
+      >
+        {etapa === 'arquivo' && (
+          <form onSubmit={aoEnviarArquivo} className="flex flex-col gap-4">
+            <SeletorDeCartao cartoes={cartoes} valor={cartaoId} aoMudar={setCartaoId} />
 
-          <Campo
-            rotulo="Mês da fatura"
-            auxilio="Todos os lançamentos do arquivo entram nesta fatura."
-          >
-            {(id) => (
-              <Input
-                id={id}
-                type="month"
-                value={mes}
-                onChange={(evento) => setMes(evento.target.value)}
-                required
-              />
+            <Campo
+              rotulo="Mês da fatura"
+              auxilio="Todos os lançamentos do arquivo entram nesta fatura."
+            >
+              {(id) => (
+                <Input
+                  id={id}
+                  type="month"
+                  value={mes}
+                  onChange={(evento) => setMes(evento.target.value)}
+                  required
+                />
+              )}
+            </Campo>
+
+            <Campo rotulo="Arquivo CSV" auxilio="O arquivo que você baixou do seu banco.">
+              {(id) => (
+                <input
+                  id={id}
+                  ref={referenciaDoArquivo}
+                  type="file"
+                  accept=".csv,text/csv"
+                  required
+                  className="min-h-11 w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-sm text-texto transition-colors hover:bg-superficie-2 file:mr-3 file:rounded-md file:border-0 file:bg-superficie-2 file:px-3 file:py-1.5 file:text-sm file:text-texto"
+                />
+              )}
+            </Campo>
+
+            {erro && (
+              <p role="alert" className="text-sm text-negativo">
+                {erro}
+              </p>
             )}
-          </Campo>
 
-          <Campo rotulo="Arquivo CSV" auxilio="O arquivo que você baixou do seu banco.">
-            {(id) => (
-              <input
-                id={id}
-                ref={referenciaDoArquivo}
-                type="file"
-                accept=".csv,text/csv"
-                required
-                className="min-h-11 w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-sm text-texto transition-colors hover:bg-superficie-2 file:mr-3 file:rounded-md file:border-0 file:bg-superficie-2 file:px-3 file:py-1.5 file:text-sm file:text-texto"
-              />
-            )}
-          </Campo>
+            <Button type="submit" largura="cheia" disabled={analisar.isPending || !cartaoId}>
+              {analisar.isPending ? 'Lendo…' : 'Continuar'}
+            </Button>
+          </form>
+        )}
 
-          {erro && (
-            <p role="alert" className="text-sm text-negativo">
-              {erro}
-            </p>
-          )}
-
-          <Button type="submit" largura="cheia" disabled={analisar.isPending || !cartaoId}>
-            {analisar.isPending ? 'Lendo…' : 'Continuar'}
-          </Button>
-        </form>
-      )}
-
-      {etapa === 'classificar' && previa && (
-        <div className="flex flex-col gap-4">
-          <Secao
-            titulo="Novos lançamentos"
-            descricao="Marque o que for de outra pessoa e em que se gastou."
-            vazio="Nenhuma compra avulsa nova neste arquivo."
-            quantidade={previa.lancamentos.length}
-            total={somar(previa.lancamentos)}
-            padraoAberto
-          >
-            {previa.lancamentos.map((linha) => (
-              <LinhaClassificavel
-                key={linha.chave}
-                linha={linha}
-                mes={mes}
-                fatura={faturas[linha.chave] ?? linha.faturaSugerida}
-                responsavel={responsaveis[linha.chave] ?? null}
-                categoria={categoriaDe(linha)}
-                aoTrocarFatura={(valor) =>
-                  setFaturas((atual) => ({ ...atual, [linha.chave]: valor }))
-                }
-                aoTrocarResponsavel={(valor) =>
-                  setResponsaveis((atual) => ({ ...atual, [linha.chave]: valor }))
-                }
-                aoTrocarCategoria={(valor) =>
-                  setCategoriaDaLinha((atual) => ({ ...atual, [linha.chave]: valor }))
-                }
-              />
-            ))}
-          </Secao>
-
-          <Secao
-            titulo="Já importados antes"
-            descricao="Estas linhas já estão nesta fatura. Não serão duplicadas."
-            vazio="Nenhuma."
-            quantidade={previa.lancamentosConhecidos.length}
-            total={somar(previa.lancamentosConhecidos)}
-          >
-            {previa.lancamentosConhecidos.map((linha) => (
-              <LinhaSimples
-                key={linha.chave}
-                descricao={linha.descricao}
-                detalhe={formatarData(linha.data)}
-                valor={linha.valor}
-              />
-            ))}
-          </Secao>
-
-          <Secao
-            titulo="Novos parcelamentos"
-            descricao="As parcelas seguintes serão criadas nas próximas faturas."
-            vazio="Nenhuma compra parcelada nova."
-            quantidade={previa.novosParcelamentos.length}
-            total={somar(previa.novosParcelamentos)}
-            padraoAberto
-          >
-            {previa.novosParcelamentos.map((linha) => (
-              <LinhaClassificavel
-                key={linha.chave}
-                linha={linha}
-                mes={mes}
-                fatura={faturas[linha.chave] ?? linha.faturaSugerida}
-                responsavel={responsaveis[linha.chave] ?? null}
-                categoria={categoriaDe(linha)}
-                aoTrocarFatura={(valor) =>
-                  setFaturas((atual) => ({ ...atual, [linha.chave]: valor }))
-                }
-                aoTrocarResponsavel={(valor) =>
-                  setResponsaveis((atual) => ({ ...atual, [linha.chave]: valor }))
-                }
-                aoTrocarCategoria={(valor) =>
-                  setCategoriaDaLinha((atual) => ({ ...atual, [linha.chave]: valor }))
-                }
-                detalhe={`Parcela ${linha.parcelaNumero} de ${linha.parcelaTotal} · gera ${linha.mesesDasParcelas.length} parcela(s)`}
-              />
-            ))}
-          </Secao>
-
-          <Secao
-            titulo="Parcelamentos anteriores"
-            descricao="Já lançados numa importação passada. Não serão duplicados."
-            vazio="Nenhum."
-            quantidade={previa.parcelamentosAnteriores.length}
-            total={somar(previa.parcelamentosAnteriores)}
-          >
-            {previa.parcelamentosAnteriores.map((linha) => (
-              <LinhaSimples
-                key={linha.parcelamentoId + linha.parcelaNumero}
-                descricao={linha.descricao}
-                detalhe={`Parcela ${linha.parcelaNumero} de ${linha.parcelaTotal} · fatura ${formatarMes(linha.faturaDaParcela)}${linha.responsavel ? ` · ${linha.responsavel}` : ''}`}
-                valor={linha.valor}
-              />
-            ))}
-          </Secao>
-
-          {previa.pagamentos.length > 0 && (
+        {etapa === 'classificar' && previa && (
+          <div className="flex flex-col gap-4">
             <Secao
-              titulo="Pagamento da fatura anterior"
-              descricao="O pagamento que aparece neste extrato quitou a fatura do mês passado."
-              vazio=""
-              quantidade={previa.pagamentos.length}
-              total={somar(previa.pagamentos)}
+              titulo="Novos lançamentos"
+              descricao="Classifique os novos lançamentos, defina quem irá paga e qual a categoria."
+              vazio="Nenhuma compra avulsa nova neste arquivo."
+              quantidade={previa.lancamentos.length}
+              total={somar(previa.lancamentos)}
               padraoAberto
             >
-              {previa.pagamentos.map((linha) => (
-                <LinhaDePagamento
+              {previa.lancamentos.map((linha) => (
+                <LinhaClassificavel
                   key={linha.chave}
                   linha={linha}
-                  acao={acoes[linha.chave] ?? linha.acaoSugerida}
-                  aoTrocarAcao={(valor) =>
-                    setAcoes((atual) => ({ ...atual, [linha.chave]: valor }))
+                  mes={mes}
+                  fatura={faturas[linha.chave] ?? linha.faturaSugerida}
+                  responsavel={responsavelDe(linha)}
+                  categoria={categoriaDe(linha)}
+                  observacao={observacaoDaLinha[linha.chave] ?? null}
+                  aoTrocarFatura={(valor) =>
+                    setFaturas((atual) => ({ ...atual, [linha.chave]: valor }))
                   }
+                  aoTrocarResponsavel={(valor) =>
+                    setResponsaveis((atual) => ({ ...atual, [linha.chave]: valor }))
+                  }
+                  aoTrocarCategoria={(valor) =>
+                    setCategoriaDaLinha((atual) => ({ ...atual, [linha.chave]: valor }))
+                  }
+                  aoTrocarObservacao={(valor) =>
+                    setObservacaoDaLinha((atual) => ({ ...atual, [linha.chave]: valor }))
+                  }
+                  cotas={cotasDaLinha[linha.chave] ?? []}
+                  aoRatear={() =>
+                    setRateando({
+                      id: linha.chave,
+                      descricao: linha.descricao,
+                      apelido: linha.apelido,
+                      valor: linha.valor,
+                      cotas: (cotasDaLinha[linha.chave] ?? []).map((cota) => ({
+                        pessoaId: cota.pessoaId,
+                      })),
+                    })
+                  }
+                  pessoas={pessoas.data ?? []}
                 />
               ))}
             </Secao>
-          )}
 
-          <Resumo previa={previa} mes={mes} />
+            <Secao
+              titulo="Já importados antes"
+              descricao="Estas linhas já estão nesta fatura. Não serão duplicadas."
+              vazio="Nenhuma."
+              quantidade={previa.lancamentosConhecidos.length}
+              total={somar(previa.lancamentosConhecidos)}
+            >
+              {previa.lancamentosConhecidos.map((linha) => (
+                <LinhaSimples
+                  key={linha.chave}
+                  descricao={linha.descricao}
+                  detalhe={formatarData(linha.data)}
+                  valor={linha.valor}
+                />
+              ))}
+            </Secao>
 
-          {erro && (
-            <CartaoUi className="flex items-start gap-3 border-atencao/40 bg-superficie-2 p-4">
-              <Warning size={20} className="mt-0.5 shrink-0 text-atencao" aria-hidden />
-              <p role="alert" className="text-sm text-texto">
-                {erro}
-              </p>
-            </CartaoUi>
-          )}
+            <Secao
+              titulo="Novos parcelamentos"
+              descricao="As parcelas seguintes serão criadas nas próximas faturas."
+              vazio="Nenhuma compra parcelada nova."
+              quantidade={previa.novosParcelamentos.length}
+              total={somar(previa.novosParcelamentos)}
+              padraoAberto
+            >
+              {previa.novosParcelamentos.map((linha) => (
+                <LinhaClassificavel
+                  key={linha.chave}
+                  linha={linha}
+                  mes={mes}
+                  fatura={faturas[linha.chave] ?? linha.faturaSugerida}
+                  responsavel={responsavelDe(linha)}
+                  categoria={categoriaDe(linha)}
+                  observacao={observacaoDaLinha[linha.chave] ?? null}
+                  aoTrocarFatura={(valor) =>
+                    setFaturas((atual) => ({ ...atual, [linha.chave]: valor }))
+                  }
+                  aoTrocarResponsavel={(valor) =>
+                    setResponsaveis((atual) => ({ ...atual, [linha.chave]: valor }))
+                  }
+                  aoTrocarCategoria={(valor) =>
+                    setCategoriaDaLinha((atual) => ({ ...atual, [linha.chave]: valor }))
+                  }
+                  aoTrocarObservacao={(valor) =>
+                    setObservacaoDaLinha((atual) => ({ ...atual, [linha.chave]: valor }))
+                  }
+                  cotas={cotasDaLinha[linha.chave] ?? []}
+                  aoRatear={() =>
+                    setRateando({
+                      id: linha.chave,
+                      descricao: linha.descricao,
+                      apelido: linha.apelido,
+                      valor: linha.valor,
+                      cotas: (cotasDaLinha[linha.chave] ?? []).map((cota) => ({
+                        pessoaId: cota.pessoaId,
+                      })),
+                    })
+                  }
+                  pessoas={pessoas.data ?? []}
+                  detalhe={`Parcela ${linha.parcelaNumero} de ${linha.parcelaTotal} · gera ${linha.mesesDasParcelas.length} parcela(s)`}
+                />
+              ))}
+            </Secao>
 
-          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button variante="secundaria" onClick={() => setEtapa('arquivo')}>
-              Voltar
-            </Button>
+            <Secao
+              titulo="Parcelamentos anteriores"
+              descricao="Já lançados numa importação passada. Não serão duplicados."
+              vazio="Nenhum."
+              quantidade={previa.parcelamentosAnteriores.length}
+              total={somar(previa.parcelamentosAnteriores)}
+            >
+              {previa.parcelamentosAnteriores.map((linha) => (
+                <LinhaSimples
+                  key={linha.parcelamentoId + linha.parcelaNumero}
+                  descricao={linha.descricao}
+                  detalhe={`Parcela ${linha.parcelaNumero} de ${linha.parcelaTotal} · fatura ${formatarMes(linha.faturaDaParcela)}${linha.responsavel ? ` · ${linha.responsavel}` : ''}`}
+                  valor={linha.valor}
+                />
+              ))}
+            </Secao>
 
-            <Button onClick={() => confirmar.mutate()} disabled={confirmar.isPending}>
-              {confirmar.isPending
-                ? 'Gravando…'
-                : divergenciaAceita || excedenteAceito
-                  ? 'Confirmar mesmo assim'
-                  : 'Confirmar importação'}
-            </Button>
+            {previa.pagamentos.length > 0 && (
+              <Secao
+                titulo="Pagamento da fatura anterior"
+                descricao="O pagamento que aparece neste extrato quitou a fatura do mês passado."
+                vazio=""
+                quantidade={previa.pagamentos.length}
+                total={somar(previa.pagamentos)}
+                padraoAberto
+              >
+                {previa.pagamentos.map((linha) => (
+                  <LinhaDePagamento
+                    key={linha.chave}
+                    linha={linha}
+                    acao={acoes[linha.chave] ?? linha.acaoSugerida}
+                    aoTrocarAcao={(valor) =>
+                      setAcoes((atual) => ({ ...atual, [linha.chave]: valor }))
+                    }
+                  />
+                ))}
+              </Secao>
+            )}
+
+            <Resumo previa={previa} mes={mes} />
+
+            {erro && (
+              <CartaoUi className="flex items-start gap-3 border-atencao/40 bg-superficie-2 p-4">
+                <Warning size={20} className="mt-0.5 shrink-0 text-atencao" aria-hidden />
+                <p role="alert" className="text-sm text-texto">
+                  {erro}
+                </p>
+              </CartaoUi>
+            )}
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variante="secundaria" onClick={() => setEtapa('arquivo')}>
+                Voltar
+              </Button>
+
+              <Button onClick={() => confirmar.mutate()} disabled={confirmar.isPending}>
+                {confirmar.isPending
+                  ? 'Gravando…'
+                  : divergenciaAceita || excedenteAceito
+                    ? 'Confirmar mesmo assim'
+                    : 'Confirmar importação'}
+              </Button>
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {etapa === 'resultado' && resultado && (
-        <div className="flex flex-col gap-4">
-          <dl className="flex flex-col gap-2">
-            <Linha rotulo="Lançamentos novos" valor={String(resultado.lancamentosInseridos)} />
-            <Linha
-              rotulo="Já existiam (não duplicados)"
-              valor={String(resultado.lancamentosIgnorados)}
-            />
-            {resultado.parcelamentosCriados > 0 && (
+        {etapa === 'resultado' && resultado && (
+          <div className="flex flex-col gap-4">
+            <dl className="flex flex-col gap-2">
+              <Linha rotulo="Lançamentos novos" valor={String(resultado.lancamentosInseridos)} />
               <Linha
-                rotulo="Parcelamentos criados"
-                valor={`${resultado.parcelamentosCriados} (${resultado.parcelasGeradas} parcelas)`}
+                rotulo="Já existiam (não duplicados)"
+                valor={String(resultado.lancamentosIgnorados)}
               />
-            )}
-            <Linha
-              rotulo="Pagamentos registrados"
-              valor={String(resultado.pagamentosRegistrados)}
-            />
-            {resultado.saldosAnterioresCriados > 0 && (
+              {resultado.parcelamentosCriados > 0 && (
+                <Linha
+                  rotulo="Parcelamentos criados"
+                  valor={`${resultado.parcelamentosCriados} (${resultado.parcelasGeradas} parcelas)`}
+                />
+              )}
               <Linha
-                rotulo="Faturas anteriores criadas"
-                valor={String(resultado.saldosAnterioresCriados)}
+                rotulo="Pagamentos registrados"
+                valor={String(resultado.pagamentosRegistrados)}
               />
-            )}
-            {resultado.pagamentosIgnorados > 0 && (
-              <Linha rotulo="Pagamentos ignorados" valor={String(resultado.pagamentosIgnorados)} />
-            )}
-          </dl>
+              {resultado.saldosAnterioresCriados > 0 && (
+                <Linha
+                  rotulo="Faturas anteriores criadas"
+                  valor={String(resultado.saldosAnterioresCriados)}
+                />
+              )}
+              {resultado.pagamentosIgnorados > 0 && (
+                <Linha
+                  rotulo="Pagamentos ignorados"
+                  valor={String(resultado.pagamentosIgnorados)}
+                />
+              )}
+            </dl>
 
-          <div className="flex flex-col gap-2">
-            <p className="text-sm font-medium text-texto">Faturas afetadas</p>
+            <div className="flex flex-col gap-2">
+              <p className="text-sm font-medium text-texto">Faturas afetadas</p>
 
-            {resultado.faturasAfetadas.map((fatura) => (
-              <div key={fatura.faturaId} className="flex items-center justify-between gap-3">
-                <span className="text-sm text-texto-suave first-letter:uppercase">
-                  {formatarMes(fatura.mes)}
-                </span>
-                <Valor valor={fatura.total} />
-              </div>
-            ))}
-          </div>
+              {resultado.faturasAfetadas.map((fatura) => (
+                <div key={fatura.faturaId} className="flex items-center justify-between gap-3">
+                  <span className="text-sm text-texto-suave first-letter:uppercase">
+                    {formatarMes(fatura.mes)}
+                  </span>
+                  <Valor valor={fatura.total} />
+                </div>
+              ))}
+            </div>
 
-          {/* Respiro antes do botão: colado no último número, ele parece parte da lista e
+            {/* Respiro antes do botão: colado no último número, ele parece parte da lista e
               vira alvo de toque acidental de quem só ia conferir o total. */}
-          <Button largura="cheia" className="mt-4" onClick={fechar}>
-            Fechar
-          </Button>
-        </div>
-      )}
-    </Painel>
+            <Button largura="cheia" className="mt-4" onClick={fechar}>
+              Fechar
+            </Button>
+          </div>
+        )}
+      </Painel>
+
+      <PainelDeRateio
+        lancamento={rateando}
+        pessoas={pessoas.data?.filter((pessoa) => pessoa.editavel) ?? []}
+        propria={pessoas.data?.find((pessoa) => pessoa.usuarioId === usuario?.id) ?? null}
+        erro={null}
+        salvando={false}
+        aoFechar={() => setRateando(null)}
+        aoSalvar={(corpo) => {
+          if (!rateando) return;
+
+          setCotasDaLinha((atual) => ({
+            ...atual,
+            [rateando.id]: cotasDoResultado(corpo, rateando.valor),
+          }));
+          // Rateio já lançado substitui o "quem paga" único desta linha — evita os dois
+          // caminhos coexistindo e a gravação não saber qual dos dois vale.
+          setResponsaveis((atual) => ({ ...atual, [rateando.id]: null }));
+          setRateando(null);
+        }}
+      />
+    </>
   );
+}
+
+/**
+ * As cotas em centavos que o `PainelDeRateio` calculou, prontas para viajar no payload da
+ * classificação. O painel não fecha a soma sozinho — quem decide o que sobra pra você é
+ * quem gravou a linha, então esta função só traduz o que ele já calculou.
+ */
+function cotasDoResultado(corpo: RatearLancamento, valorDaCompra: string): CotaLocal[] {
+  if (corpo.modo === 'VALORES') {
+    return corpo.cotas;
+  }
+
+  const total = paraCentavos(valorDaCompra);
+  const partes = corpo.pessoaIds.length + (corpo.incluirVoce ? 1 : 0);
+
+  if (partes === 0) return [];
+
+  const base = Math.trunc(total / partes);
+  const resto = total - base * partes;
+
+  return corpo.pessoaIds.map((pessoaId, indice) => ({
+    pessoaId,
+    valor: deCentavos(indice < resto ? base + 1 : base),
+  }));
 }
 
 /**
@@ -633,47 +746,132 @@ function LinhaClassificavel({
   fatura,
   responsavel,
   categoria,
+  observacao,
   aoTrocarFatura,
   aoTrocarResponsavel,
   aoTrocarCategoria,
+  aoTrocarObservacao,
+  cotas,
+  aoRatear,
+  pessoas,
   detalhe,
 }: {
-  linha: { chave: string; data: string | Date; descricao: string; valor: string };
+  linha: {
+    chave: string;
+    data: string | Date;
+    descricao: string;
+    valor: string;
+    apelido?: string | null;
+    porValorParecido?: boolean;
+  };
   mes: string;
   fatura: string;
   responsavel: string | null;
   categoria: string | null;
+  observacao: string | null;
   aoTrocarFatura: (valor: string) => void;
   aoTrocarResponsavel: (valor: string | null) => void;
   aoTrocarCategoria: (valor: string | null) => void;
+  aoTrocarObservacao: (valor: string | null) => void;
+  /** O rateio já lançado nesta linha, antes de ela existir no banco. */
+  cotas: CotaLocal[];
+  aoRatear: () => void;
+  /** Para mostrar nome e cor de quem entra no rateio, em vez de só o id. */
+  pessoas: Pessoa[];
   detalhe?: string;
 }) {
   const divergente = fatura !== mes;
+  // A observação nasce escondida atrás do "+": ela é a exceção, não a regra. Um campo de
+  // texto em cada uma das trinta linhas do extrato dobraria a altura da tela para servir a
+  // duas ou três compras.
+  const [escrevendo, setEscrevendo] = useState(observacao !== null);
 
   return (
     <CartaoUi className="flex flex-col gap-3 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <p className="truncate text-sm font-medium text-texto">{linha.descricao}</p>
-          <p className="text-xs text-texto-suave">
+          {/* O apelido em destaque e a descrição do banco embaixo, em letra menor. A
+              descrição não pode desaparecer: é ela que aparece no extrato, e esconder
+              deixaria a conferência impossível. */}
+          <p className="truncate text-sm font-medium text-texto">
+            {linha.apelido ?? linha.descricao}
+          </p>
+
+          <p className="text-xl text-texto-suave">
+            {linha.apelido && <span className="mr-1 opacity-80">{linha.descricao} ·</span>}
             {formatarData(linha.data)}
             {detalhe ? ` · ${detalhe}` : ''}
           </p>
+
+          {/* Dizer de onde a sugestão veio é o que a torna confiável: sem isso, uma
+              categoria já marcada parece decisão do sistema, e a pessoa não sabe se pode
+              discordar. */}
+          {linha.porValorParecido && (
+            <p className="text-xs text-destaque">Classificado automaticamente.</p>
+          )}
         </div>
 
-        <Valor valor={linha.valor} />
+        <div className="flex shrink-0 items-center gap-2">
+          <Valor valor={linha.valor} />
+
+          {!escrevendo && (
+            <Button
+              variante="fantasma"
+              tamanho="icone"
+              aria-label={`Adicionar observação em ${linha.descricao}`}
+              title="Adicionar observação"
+              onClick={() => setEscrevendo(true)}
+            >
+              <Plus size={16} aria-hidden />
+            </Button>
+          )}
+        </div>
       </div>
 
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <label className="flex flex-1 flex-col gap-1">
-          <span className="text-xs text-texto-suave">Quem paga</span>
-          <SeletorDePessoa
-            valor={responsavel}
-            aoMudar={aoTrocarResponsavel}
-            rotulo={`Quem paga ${linha.descricao}`}
-          />
-        </label>
+      {/* O rateio já feito aqui substitui o "quem paga" único: uma compra dividida entre
+          três pessoas não tem UM responsável, tem três cotas. Editar o rateio de novo é
+          sempre possível — a lista de pessoas some enquanto ele existir, e reaparece se
+          o rateio for desfeito. */}
+      {cotas.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-padrao border border-borda p-2">
+          <span className="text-xs text-texto-suave">Rateado:</span>
 
+          {cotas.map((cota) => (
+            <span key={cota.pessoaId} className="text-xs text-texto">
+              {pessoas.find((pessoa) => pessoa.id === cota.pessoaId)?.nome ?? '?'} ·{' '}
+              {formatarValor(cota.valor)}
+            </span>
+          ))}
+
+          <Button variante="fantasma" tamanho="pequeno" onClick={aoRatear}>
+            Editar rateio
+          </Button>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <label className="flex flex-1 flex-col gap-1">
+            <span className="text-xs text-texto-suave">Quem paga</span>
+            <span className="flex items-center gap-2">
+              <SeletorDePessoa
+                valor={responsavel}
+                aoMudar={aoTrocarResponsavel}
+                rotulo={`Quem paga ${linha.descricao}`}
+              />
+
+              <Button
+                variante="fantasma"
+                tamanho="pequeno"
+                title="Dividir esta compra entre várias pessoas"
+                onClick={aoRatear}
+              >
+                Ratear
+              </Button>
+            </span>
+          </label>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2 sm:flex-row">
         <label className="flex flex-1 flex-col gap-1">
           <span className="text-xs text-texto-suave">
             Fatura
@@ -711,6 +909,27 @@ function LinhaClassificavel({
           />
         </label>
       </div>
+
+      {escrevendo && (
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-texto-suave">Observação</span>
+
+          <textarea
+            rows={2}
+            maxLength={500}
+            autoFocus
+            value={observacao ?? ''}
+            placeholder="O que você quer lembrar sobre esta compra"
+            onChange={(evento) => aoTrocarObservacao(evento.target.value || null)}
+            onBlur={() => {
+              // Fecha ao sair vazia: um campo aberto e em branco em cada linha vira o
+              // mesmo ruído que o "+" existe para evitar.
+              if (!observacao) setEscrevendo(false);
+            }}
+            className="w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-sm text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave"
+          />
+        </label>
+      )}
     </CartaoUi>
   );
 }

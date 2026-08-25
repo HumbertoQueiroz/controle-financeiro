@@ -32,6 +32,7 @@ export function Grupos() {
   return (
     <>
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Grupos"
         descricao="Divida as contas do rolê e feche o mês sabendo quem paga quem."
         acao={

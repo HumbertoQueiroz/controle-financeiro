@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowsClockwise, PencilSimple, Prohibit } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
-import type { Categoria, Recorrencia } from '@controle/shared';
+import type { Cartao as TipoDeCartao, Categoria, Recorrencia } from '@controle/shared';
 import {
   ROTULO_DA_DIRECAO,
   ROTULO_DA_FORMA_DE_PAGAMENTO,
@@ -14,6 +14,7 @@ import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { Painel } from '@/components/ui/painel';
+import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { Valor } from '@/components/ui/valor';
 
 /**
@@ -27,6 +28,10 @@ export function Recorrencias() {
   const clienteDeQuery = useQueryClient();
   const [editando, setEditando] = useState<Recorrencia | null>(null);
   const [erro, setErro] = useState<string | null>(null);
+  // A recorrência inteira, e não o id: a confirmação muda de texto conforme ela seja uma
+  // assinatura de cartão ou um título avulso, e o id sozinho não diz qual é o caso.
+  const [confirmando, setConfirmando] = useState<Recorrencia | null>(null);
+  const [erroDoEncerramento, setErroDoEncerramento] = useState<string | null>(null);
 
   const lista = useQuery({
     queryKey: ['recorrencias'],
@@ -38,11 +43,19 @@ export function Recorrencias() {
     queryFn: () => api.get<Categoria[]>('/categorias'),
   });
 
+  const cartoes = useQuery({
+    queryKey: ['cartoes'],
+    queryFn: () => api.get<TipoDeCartao[]>('/cartoes'),
+  });
+
   const invalidar = () =>
     Promise.all([
       clienteDeQuery.invalidateQueries({ queryKey: ['recorrencias'] }),
       clienteDeQuery.invalidateQueries({ queryKey: ['lancamentos'] }),
       clienteDeQuery.invalidateQueries({ queryKey: ['orcamento'] }),
+      // A fatura entra na lista porque amarrar (ou soltar) a assinatura de um cartão muda a
+      // projeção dela — sem invalidar, a fatura segue mostrando o previsto de antes.
+      clienteDeQuery.invalidateQueries({ queryKey: ['faturas'] }),
     ]);
 
   const salvar = useMutation({
@@ -58,7 +71,13 @@ export function Recorrencias() {
 
   const encerrar = useMutation({
     mutationFn: (id: string) => api.delete(`/recorrencias/${id}`),
-    onSuccess: invalidar,
+    onSuccess: async () => {
+      setConfirmando(null);
+      setErroDoEncerramento(null);
+      await invalidar();
+    },
+    onError: (falha) =>
+      setErroDoEncerramento(falha instanceof Error ? falha.message : 'Não foi possível encerrar'),
   });
 
   const aoEnviar = (evento: FormEvent<HTMLFormElement>) => {
@@ -71,8 +90,13 @@ export function Recorrencias() {
       diaDoVencimento: Number(campos.get('diaDoVencimento')),
       formaDePagamento: String(campos.get('formaDePagamento')),
       contraparte: String(campos.get('contraparte') ?? ''),
-      fimEm: String(campos.get('fimEm') ?? ''),
-      categoriaId: String(campos.get('categoriaId') ?? ''),
+      // `undefined`, e não `''`, nos campos com formato: o schema valida uuid e `AAAA-MM`,
+      // e a string vazia reprovaria a requisição inteira em vez de significar "sem valor".
+      fimEm: String(campos.get('fimEm') ?? '') || undefined,
+      categoriaId: String(campos.get('categoriaId') ?? '') || undefined,
+      // O cartão é o único que aceita `null`: é assim que se **desliga** a assinatura do
+      // cartão e ela volta a ser título avulso.
+      cartaoId: String(campos.get('cartaoId') ?? '') || null,
     });
   };
 
@@ -82,6 +106,7 @@ export function Recorrencias() {
   return (
     <div className="flex flex-col gap-4">
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Recorrentes"
         descricao="O que se repete todo mês. Cadastre no lançamento, marcando “Se repete todo mês”."
       />
@@ -105,7 +130,10 @@ export function Recorrencias() {
           setErro(null);
           setEditando(item);
         }}
-        aoEncerrar={(id) => encerrar.mutate(id)}
+        aoEncerrar={(item) => {
+          setErroDoEncerramento(null);
+          setConfirmando(item);
+        }}
       />
 
       <Secao titulo="Encerradas" itens={encerradas} />
@@ -199,6 +227,28 @@ export function Recorrencias() {
             )}
           </Campo>
 
+          <Campo
+            rotulo="Cartão (opcional)"
+            auxilio="Com cartão, a parcela do mês nasce como linha projetada da fatura dele: a assinatura entra no previsto do mês antes de o extrato chegar. Sem cartão, é um título avulso, como o aluguel."
+          >
+            {(id) => (
+              <Select id={id} name="cartaoId" defaultValue={editando?.cartaoId ?? ''}>
+                <option value="">Sem cartão (título avulso)</option>
+                {/* Inativos ficam fora da escolha, mas o já escolhido continua na lista: sem
+                    isso, abrir a edição de uma assinatura num cartão aposentado a
+                    desligaria do cartão em silêncio ao salvar. */}
+                {cartoes.data
+                  ?.filter((cartao) => cartao.ativo || cartao.id === editando?.cartaoId)
+                  .map((cartao) => (
+                    <option key={cartao.id} value={cartao.id}>
+                      {cartao.nome}
+                      {cartao.finalDoCartao ? ` · final ${cartao.finalDoCartao}` : ''}
+                    </option>
+                  ))}
+              </Select>
+            )}
+          </Campo>
+
           <Campo rotulo="Até (opcional)" auxilio="Deixe vazio para não ter prazo.">
             {(id) => (
               <Input
@@ -222,6 +272,29 @@ export function Recorrencias() {
           </Button>
         </form>
       </Painel>
+
+      {/* Encerrar não é apagar: o molde para de gerar e as parcelas que já venceram ficam
+          nos meses delas. O que some é só previsão — parcela futura sem baixa e, na
+          assinatura de cartão, a projeção que ela punha nas próximas faturas. */}
+      <PainelDeConfirmacao
+        aberto={confirmando !== null}
+        aoFechar={() => setConfirmando(null)}
+        titulo={`Encerrar ${confirmando?.descricao ?? 'recorrente'}`}
+        descricao="Ela para de gerar parcelas novas e vai para a lista de encerradas."
+        rotuloDeConfirmar="Encerrar"
+        rotuloEmAndamento="Encerrando…"
+        emAndamento={encerrar.isPending}
+        erro={erroDoEncerramento}
+        aoConfirmar={() => encerrar.mutate(confirmando!.id)}
+      >
+        <p className="text-sm text-texto">
+          As parcelas já vencidas continuam como estão, com a baixa que tiverem. Somem as parcelas
+          futuras que ainda não receberam baixa
+          {confirmando?.cartao
+            ? ` e as projeções desta assinatura nas próximas faturas do ${confirmando.cartao} — o que já veio do extrato fica.`
+            : '.'}
+        </p>
+      </PainelDeConfirmacao>
     </div>
   );
 }
@@ -235,7 +308,7 @@ function Secao({
   titulo: string;
   itens: Recorrencia[];
   aoEditar?: (item: Recorrencia) => void;
-  aoEncerrar?: (id: string) => void;
+  aoEncerrar?: (item: Recorrencia) => void;
 }) {
   if (itens.length === 0) return null;
 
@@ -254,6 +327,9 @@ function Secao({
                     {ROTULO_DA_DIRECAO[item.direcao]} · todo dia {item.diaDoVencimento}
                     {item.contraparte && ` · ${item.contraparte}`}
                     {item.categoria && ` · ${item.categoria}`}
+                    {/* O cartão aparece porque muda o que a linha é: em fatura, ela entra no
+                        previsto do mês como projeção; sem cartão, é título avulso. */}
+                    {item.cartao && ` · ${item.cartao}`}
                   </p>
                   <p className="text-xs text-texto-suave">
                     {/* O próximo vencimento é o que responde "quando isso cai de novo". O
@@ -279,11 +355,7 @@ function Secao({
                   )}
 
                   {aoEncerrar && (
-                    <Button
-                      variante="fantasma"
-                      tamanho="pequeno"
-                      onClick={() => aoEncerrar(item.id)}
-                    >
+                    <Button variante="fantasma" tamanho="pequeno" onClick={() => aoEncerrar(item)}>
                       <Prohibit size={16} aria-hidden />
                       Encerrar
                     </Button>

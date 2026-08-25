@@ -33,6 +33,7 @@ export function Orcamento() {
   return (
     <>
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Orçamento do mês"
         descricao="Tudo que vence neste mês, com baixa ou sem."
       />

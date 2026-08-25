@@ -17,6 +17,7 @@ export interface UsuarioDaSessao {
   papel: Role;
   precisaTrocarSenha: boolean;
   precisaAceitarTermos: boolean;
+  cor: string | null;
 }
 
 /**
@@ -45,6 +46,13 @@ async function montarSessao(prisma: PrismaClient, userId: string): Promise<Usuar
     select: { id: true, name: true, email: true, role: true, mustChangePassword: true },
   });
 
+  // A cor da pessoa que é você: na fatura, rateios e grupo, você aparece com a mesma cor
+  // do seu cadastro de participante. Sem isso você e os outros teriam visual diferente.
+  const pessoa = await prisma.person.findFirst({
+    where: { userId },
+    select: { color: true },
+  });
+
   return {
     id: usuario.id,
     nome: usuario.name,
@@ -52,6 +60,7 @@ async function montarSessao(prisma: PrismaClient, userId: string): Promise<Usuar
     papel: usuario.role,
     precisaTrocarSenha: usuario.mustChangePassword,
     precisaAceitarTermos: await precisaAceitarTermos(prisma, usuario.id),
+    cor: pessoa?.color ?? null,
   };
 }
 
@@ -98,9 +107,11 @@ export async function cadastrar(
     });
 
     // A Person espelho nasce junto: sem ela o usuário autenticaria mas não poderia ser
-    // parte de uma obrigação, e metade do produto ficaria inacessível para ele.
+    // parte de uma obrigação, e metade do produto ficaria inacessível para ele. O nome
+    // nasce "Eu" e não o nome de cadastro — é o apelido que aparece no rateio e na fatura
+    // do próprio dono, e ele pode trocá-lo depois em Pessoas.
     await tx.person.create({
-      data: { name: dados.nome, email, ownerId: criado.id, userId: criado.id },
+      data: { name: 'Eu', email, ownerId: criado.id, userId: criado.id },
     });
 
     await registrarAceite(tx, criado.id, requisicao);
@@ -152,6 +163,28 @@ export async function aceitarTermos(
   requisicao: DadosDaRequisicao,
 ): Promise<UsuarioDaSessao> {
   await prisma.$transaction((tx) => registrarAceite(tx, userId, requisicao));
+  return montarSessao(prisma, userId);
+}
+
+/**
+ * Edita a cor da própria pessoa.
+ *
+ * A pessoa não tem um endpoint de edição assim como tem — a edição fica na lista de pessoas,
+ * onde ela aparece como inedita ble (a sua Person tem `userId`, o que a bloqueia). Mas a cor
+ * é visual e vem junto da sessão, então o painel de pessoas não ofereceria a correção na hora.
+ * Um endpoint de sessão resolve isso, e é o único campo que faz sentido editar de forma
+ * independente — nome e e-mail não entram por aqui.
+ */
+export async function atualizarCor(
+  prisma: PrismaClient,
+  userId: string,
+  cor: string | null,
+): Promise<UsuarioDaSessao> {
+  await prisma.person.updateMany({
+    where: { userId },
+    data: { color: cor },
+  });
+
   return montarSessao(prisma, userId);
 }
 

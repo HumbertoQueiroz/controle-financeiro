@@ -241,3 +241,125 @@ divergirem no primeiro estorno.
 A data da baixa é a do **último** pagamento — o que quitou. Para a fatura, é a data do
 último pagamento do extrato: usar "hoje" faria uma fatura antiga importada agora cair no
 caixa do mês errado.
+
+## Fornecedor: apelido e classificação por valor
+
+`Merchant`, uma linha por descrição normalizada e por usuário.
+
+**O apelido mora no fornecedor, não na linha.** O extrato traz "PG *LOUNGEBAR 04" e a pessoa
+quer ler "Lounge Bar". Renomear uma vez arruma todas as compras daquele lugar, passadas e
+futuras; na linha, cada importação traria a mesma correção de novo.
+
+A chave é a descrição normalizada — a mesma da deduplicação e da classificação em lote. Um
+segundo critério faria "UBER TRIP" e "Uber Trip" virarem dois fornecedores para renomear
+duas vezes.
+
+**A descrição do banco nunca desaparece**, fica em letra menor ao lado. É ela que aparece no
+extrato, e esconder deixaria a conferência impossível.
+
+### A sugestão depende do valor, não só da descrição
+
+No mesmo bar, R$ 10 é o refrigerante de sempre e R$ 180 é o jantar de aniversário. Uma
+sugestão por descrição daria a mesma categoria às duas, e a pessoa desmarcaria uma — sugestão
+que se desmarca é pior que nenhuma.
+
+A ordem de precedência é:
+
+1. A compra anterior do mesmo fornecedor com **valor mais próximo**, dentro da tolerância.
+2. A categoria padrão do fornecedor, se houver.
+3. Nada.
+
+A tolerância é **relativa com piso**: 25% ou R$ 3, o que for maior. Só relativa, uma compra de
+R$ 3 exigiria bater em 75 centavos; só absoluta, uma de R$ 3.000 aceitaria qualquer coisa e
+nunca casaria. A sugestão traz também **quem pagou** compras parecidas, e a tela diz de onde
+ela veio — sem isso, uma categoria já marcada parece decisão do sistema e a pessoa não sabe se
+pode discordar.
+
+Só a cota **única** serve de sugestão de responsável: uma compra rateada entre três não tem
+"o responsável", e escolher um deles seria inventar.
+
+## A ordem da lista de faturas
+
+`separarFaturas` (em `cartao.tsx`) parte a lista em três: a próxima, as futuras e as antigas.
+
+**Próxima é a não paga de menor vencimento**, o que inclui uma atrasada. Não é engano: uma
+fatura vencida e em aberto é exatamente a próxima a pagar, e escondê-la em "antigas" para dar
+o destaque à do mês seguinte mostraria a conta errada. Todas pagas, a próxima é a de mês mais
+recente — o cartão está em dia, e o que interessa é a última fatura fechada.
+
+A **partição** é pelo mês de referência, não pelo vencimento: o mês é o que a tela mostra em
+cada linha, e dividir por um critério invisível deixaria a ordem inexplicável.
+
+As duas seções nascem fechadas e usam `SecaoRecolhivel`, um `<details>` nativo — abrir e
+fechar é comportamento que o navegador já tem, com a semântica de expansível que o leitor de
+tela entende sem `aria-expanded` escrito à mão. A contagem fica no título: fechada, a seção
+precisa dizer o que guarda, senão abrir vira tentativa e erro.
+
+## Rateio de uma compra da fatura
+
+`EntryShare`: quanto cada terceiro deve de uma compra. Substituiu o `forwardedToPersonId`, que
+só sabia dizer "esta compra é toda do Bruno" — ratear entre três é o mesmo problema com N em
+vez de 1, e manter os dois mecanismos faria a correção de um esquecer o outro.
+
+**A sua parte não é cota.** As cotas somam no máximo o valor da compra, e o que sobra é seu —
+a mesma regra do rateio de grupo, onde a cota de quem pagou não vira obrigação porque ninguém
+deve a si mesmo. Cobrar dos outros mais que a compra é recusado: o excedente não existe.
+
+### O `originId` aponta para a cota, não para o lançamento
+
+Com N cotas por compra, apontar para o lançamento tornaria impossível saber qual obrigação é
+de qual pessoa. A migration reapontou as obrigações existentes junto com a conversão dos
+repasses em cotas.
+
+Isso muda dois lugares que buscavam por id de lançamento: a exclusão de importação e a
+verificação de "rateio já pago".
+
+### Cota que sai é cancelada antes de apagada
+
+Com a cota fora do banco, o `originId` da obrigação não aponta mais para nada e não há como
+saber a que lançamento ela pertencia — sobrariam cobranças órfãs contra quem já não deve.
+Por isso `cancelarCota` roda **antes** do `delete`, e não há caça a órfãs depois.
+
+Cancela em vez de apagar porque, se já houve pagamento parcial, apagar sumiria com o registro
+de um dinheiro que trocou de mãos.
+
+### Os dois modos
+
+**Dividir igual** é o caso comum, e a conta é feita no **servidor**, com `dividirEmPartesIguais`
+— a mesma função e a mesma regra de centavo do rateio de grupo. A tela mostra uma prévia com a
+mesma aritmética, mas quem decide é o servidor: duas contas em lugares diferentes divergem no
+primeiro centavo de sobra.
+
+**Digitar valores** é quando as partes não são iguais, e aí só quem esteve lá sabe quanto é de
+cada um.
+
+Lista vazia desfaz o rateio. Um botão à parte precisaria de outra rota e outra confirmação
+para dizer a mesma coisa.
+
+Estorno não pode ser rateado: é crédito, não gasto, e ratear um valor negativo criaria
+cobranças invertidas, em que o outro passaria a ter a receber por uma compra que não fez.
+
+### Ratear já na classificação da importação
+
+`classificacaoDeLancamentoSchema.cotas` carrega o rateio de uma linha que **ainda não existe**
+no banco. Quando vem preenchido, `inserirLancamento` cria N `EntryShare` em vez da cota única
+do `responsavelPessoaId`, e a tela zera o responsável ao salvar o rateio — os dois caminhos
+coexistindo faria a gravação não saber qual dos dois vale.
+
+O `PainelDeRateio` é o mesmo dos dois lados, e por isso recebe `CompraARatear` em vez de
+`LancamentoDaFatura`: na classificação não há id de verdade nem cota gravada, e exigir o tipo
+cheio obrigaria a inventar campos que não fazem sentido antes da gravação.
+
+A divisão igual é reproduzida na tela (`cotasDoResultado`) porque aqui não há servidor para
+consultar antes de gravar — a validação de soma que **decide** continua no serviço, que recusa
+cotas maiores que a compra.
+
+## Categoria editável na fatura
+
+`PATCH /lancamentos/:id/categoria`. A categoria vive na linha do extrato, não na obrigação: a
+obrigação do cartão é a fatura inteira, e categorizar ali só permitiria dizer "mil reais de
+cartão".
+
+Corrigir depois é o que evita reimportar a fatura só para trocar "Outros" por "Farmácia" — a
+importação nem sempre sabe em que se gastou, e a linha sem categoria não entra em gráfico nem
+em limite.

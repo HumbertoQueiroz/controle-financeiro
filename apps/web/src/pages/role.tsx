@@ -9,12 +9,14 @@ import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { Painel } from '@/components/ui/painel';
+import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { Valor } from '@/components/ui/valor';
 
 export function DetalheDoRole() {
   const { id = '' } = useParams();
   const clienteDeQuery = useQueryClient();
   const [aberto, setAberto] = useState(false);
+  const [confirmando, setConfirmando] = useState<Despesa | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   const despesas = useQuery({
@@ -44,7 +46,15 @@ export function DetalheDoRole() {
 
   const excluir = useMutation({
     mutationFn: (despesaId: string) => api.delete(`/despesas/${despesaId}`),
-    onSuccess: () => clienteDeQuery.invalidateQueries({ queryKey: ['despesas', id] }),
+    onSuccess: async () => {
+      // O resumo entra junto: apagar a despesa desfaz cobranças, e o saldo de quem devia
+      // muda na mesma hora.
+      await Promise.all([
+        clienteDeQuery.invalidateQueries({ queryKey: ['despesas', id] }),
+        clienteDeQuery.invalidateQueries({ queryKey: ['resumo'] }),
+      ]);
+      setConfirmando(null);
+    },
   });
 
   // Quem pode pagar sai de quem já aparece nas cotas das despesas existentes; sem
@@ -71,6 +81,7 @@ export function DetalheDoRole() {
       <TituloDaSecao
         titulo="Despesas do rolê"
         descricao="Sem escolher entre quem dividir, divide entre todos os participantes."
+        voltar={{ para: '/app/grupos', rotulo: 'Grupos' }}
         acao={
           <Button onClick={() => setAberto(true)}>
             <Plus size={18} aria-hidden />
@@ -112,7 +123,10 @@ export function DetalheDoRole() {
                       variante="fantasma"
                       tamanho="icone"
                       aria-label={`Excluir ${despesa.descricao}`}
-                      onClick={() => excluir.mutate(despesa.id)}
+                      onClick={() => {
+                        excluir.reset();
+                        setConfirmando(despesa);
+                      }}
                     >
                       <Trash size={18} aria-hidden />
                     </Button>
@@ -134,6 +148,36 @@ export function DetalheDoRole() {
           ))}
         </ul>
       )}
+
+      <PainelDeConfirmacao
+        aberto={confirmando !== null}
+        aoFechar={() => setConfirmando(null)}
+        titulo="Excluir despesa"
+        descricao="A despesa sai do rolê e as cobranças que ela gerou entre os participantes são canceladas. O rateio é recalculado sem ela."
+        rotuloDeConfirmar="Excluir despesa"
+        emAndamento={excluir.isPending}
+        erro={
+          excluir.isError
+            ? excluir.error instanceof Error
+              ? excluir.error.message
+              : 'Não foi possível excluir'
+            : null
+        }
+        aoConfirmar={() => excluir.mutate(confirmando!.id)}
+      >
+        <p className="text-sm text-texto">
+          <strong>{confirmando?.descricao}</strong> —{' '}
+          {confirmando && <Valor valor={confirmando.valor} className="text-sm" />}, que{' '}
+          {confirmando?.pagante} pagou, dividido entre {confirmando?.cotas.length} participante(s).
+        </p>
+
+        {/* A regra do servidor dita aos dois: cota já acertada trava a exclusão. Dizer isso
+            aqui evita que a recusa apareça como erro genérico depois do clique. */}
+        <p className="text-sm text-texto-suave">
+          Não dá para desfazer. Se alguém já acertou a parte dele nesta despesa, a exclusão é
+          recusada — o dinheiro que trocou de mãos não pode sumir do histórico.
+        </p>
+      </PainelDeConfirmacao>
 
       <Painel aberto={aberto} aoFechar={() => setAberto(false)} titulo="Nova despesa">
         <form onSubmit={aoEnviar} className="flex flex-col gap-4">

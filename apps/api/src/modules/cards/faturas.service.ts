@@ -173,45 +173,33 @@ export async function sincronizarFatura(tx: Transacao, faturaId: string) {
 }
 
 /**
- * Cria, atualiza ou cancela o "a receber" de um lançamento repassado a terceiro.
+ * Cria, atualiza e cancela os "a receber" das cotas de um lançamento rateado.
  *
- * O lançamento repassado gera **duas** obrigações que coexistem e não se anulam: o dono
- * continua devendo à fatura, e o terceiro passa a dever ao dono. Anular uma com a outra
- * faria a fatura parecer menor do que é.
+ * O lançamento rateado gera obrigações que **coexistem** com a da fatura e não a anulam: o
+ * dono continua devendo o valor cheio ao cartão, e cada participante passa a dever a sua
+ * cota ao dono. Abater uma da outra faria a fatura parecer menor do que é.
+ *
+ * Uma obrigação por cota, com `originId` apontando para a **cota**. Com N cotas por compra,
+ * apontar para o lançamento tornaria impossível saber qual obrigação é de qual pessoa — e
+ * era exatamente o que o modelo antigo, de uma pessoa só, permitia.
+ *
+ * Cota que deixou de existir tem a obrigação **cancelada**, não apagada: se já houve
+ * pagamento parcial, apagar sumiria com o registro de um dinheiro que trocou de mãos.
  */
-export async function sincronizarRepasse(tx: Transacao, lancamentoId: string) {
+export async function sincronizarRateio(tx: Transacao, lancamentoId: string) {
   const lancamento = await tx.invoiceEntry.findUniqueOrThrow({
     where: { id: lancamentoId },
     select: {
       id: true,
       description: true,
-      amount: true,
-      forwardedToPersonId: true,
       categoryId: true,
+      note: true,
+      cotas: { select: { id: true, personId: true, amount: true } },
       invoice: {
         select: { dueDate: true, card: { select: { ownerUserId: true } } },
       },
     },
   });
-
-  const existente = await tx.obligation.findFirst({
-    where: { originType: 'CARD_ENTRY', originId: lancamentoId },
-    select: { id: true, settledAmount: true },
-  });
-
-  if (!lancamento.forwardedToPersonId) {
-    if (existente) {
-      // Cancelar, não apagar: se já houve pagamento parcial, apagar sumiria com o
-      // registro de um dinheiro que trocou de mãos.
-      await tx.obligation.update({
-        where: { id: existente.id },
-        // Cancelada deixa de ter data de baixa: ela não foi paga, foi desfeita.
-        data: { status: 'CANCELLED', settledAt: null },
-      });
-    }
-
-    return;
-  }
 
   const dono = await tx.person.findFirstOrThrow({
     where: {
@@ -221,40 +209,76 @@ export async function sincronizarRepasse(tx: Transacao, lancamentoId: string) {
     select: { id: true },
   });
 
-  const dados = {
-    description: lancamento.description,
-    amount: lancamento.amount,
-    dueDate: lancamento.invoice.dueDate,
-    paymentMethod: 'CREDIT_CARD' as const,
-    // O repasse herda a categoria da compra: é o mesmo gasto visto do outro lado, e
-    // classificar duas vezes a mesma coisa só cria chance de divergir.
-    categoryId: lancamento.categoryId,
-  };
+  const idsDasCotas = lancamento.cotas.map((cota) => cota.id);
 
-  if (existente) {
-    await tx.obligation.update({
-      where: { id: existente.id },
+  const existentes = await tx.obligation.findMany({
+    where: { originType: 'CARD_ENTRY', originId: { in: idsDasCotas } },
+    select: { id: true, originId: true, settledAmount: true },
+  });
+
+  const porCota = new Map(existentes.map((obrigacao) => [obrigacao.originId, obrigacao]));
+
+  for (const cota of lancamento.cotas) {
+    const dados = {
+      description: lancamento.description,
+      amount: cota.amount,
+      dueDate: lancamento.invoice.dueDate,
+      paymentMethod: 'CREDIT_CARD' as const,
+      // A cota herda a categoria **e a observação** da compra: é o mesmo gasto visto do
+      // outro lado, e escrever duas vezes a mesma coisa só cria chance de divergir.
+      categoryId: lancamento.categoryId,
+      note: lancamento.note,
+    };
+
+    const existente = porCota.get(cota.id);
+
+    if (existente) {
+      await tx.obligation.update({
+        where: { id: existente.id },
+        data: {
+          ...dados,
+          debtorId: cota.personId,
+          creditorId: dono.id,
+          // O valor liquidado é cache dos pagamentos e pode passar da cota nova quando ela
+          // encolhe; sem prendê-lo, o CHECK do banco derruba a transação.
+          settledAmount: existente.settledAmount.greaterThan(cota.amount)
+            ? cota.amount
+            : existente.settledAmount,
+          status: existente.settledAmount.greaterThan(0) ? 'PARTIAL' : 'OPEN',
+          // Reabrir a cota limpa a baixa: o que estava quitado voltou a ser devido.
+          settledAt: null,
+        },
+      });
+
+      continue;
+    }
+
+    await tx.obligation.create({
       data: {
         ...dados,
-        debtorId: lancamento.forwardedToPersonId,
+        debtorId: cota.personId,
         creditorId: dono.id,
-        status: existente.settledAmount.greaterThan(0) ? 'PARTIAL' : 'OPEN',
-        // Reabrir o repasse limpa a baixa: o que estava quitado voltou a ser devido.
-        settledAt: null,
+        originType: 'CARD_ENTRY',
+        originId: cota.id,
       },
     });
-
-    return;
   }
+}
 
-  await tx.obligation.create({
-    data: {
-      ...dados,
-      debtorId: lancamento.forwardedToPersonId,
-      creditorId: dono.id,
-      originType: 'CARD_ENTRY',
-      originId: lancamentoId,
-    },
+/**
+ * Cancela a obrigação de uma cota que está saindo do rateio.
+ *
+ * Chamada **antes** de a cota ser apagada, e não depois: com a cota fora do banco, o
+ * `originId` da obrigação não aponta mais para nada e não há como saber a qual lançamento
+ * ela pertencia. Sobrariam cobranças órfãs contra pessoas que já não devem.
+ *
+ * Cancela, não apaga: se já houve pagamento parcial, apagar sumiria com o registro de um
+ * dinheiro que trocou de mãos.
+ */
+export async function cancelarCota(tx: Transacao, cotaId: string) {
+  await tx.obligation.updateMany({
+    where: { originType: 'CARD_ENTRY', originId: cotaId },
+    data: { status: 'CANCELLED', settledAt: null },
   });
 }
 

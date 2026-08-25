@@ -7,6 +7,15 @@ import { fileURLToPath, URL } from 'node:url';
 const raiz = fileURLToPath(new URL('.', import.meta.url));
 
 export default defineConfig({
+  // O `.env` do projeto é **um só, na raiz**, e o Vite procura o dele na pasta do app.
+  // Sem isto, `VITE_API_URL` chegava sempre indefinido e o cliente caía no endereço
+  // fixo do fallback — que por coincidência era o valor padrão, então o erro ficou
+  // invisível até o dia em que a porta da API mudou e a tela passou a dizer só
+  // "Failed to fetch".
+  //
+  // Só variáveis com o prefixo `VITE_` são expostas ao navegador, então o segredo do JWT
+  // e a senha do banco continuam fora do pacote.
+  envDir: fileURLToPath(new URL('../..', import.meta.url)),
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {

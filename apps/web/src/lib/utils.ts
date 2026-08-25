@@ -42,6 +42,34 @@ export function mesAtual(): string {
   return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}`;
 }
 
+/**
+ * A partir de que dia o mês corrente deixa de ser o mês em que se trabalha.
+ *
+ * É o dia em que a fatura vence e o salário já entrou: dali em diante, quem abre o app está
+ * planejando o mês que vem, não conferindo o que acabou.
+ */
+export const DIA_DA_VIRADA = 5;
+
+/**
+ * O mês que a tela deve abrir: o corrente até o dia {@link DIA_DA_VIRADA}, o seguinte depois
+ * dele.
+ *
+ * Não é o mesmo que {@link mesAtual}, e a diferença é de propósito. Telas de consulta —
+ * a pagar, categorias, participantes — respondem sobre o mês do calendário e abrem no mês
+ * corrente. O dashboard e o mês da fatura na importação respondem "em que mês estou
+ * mexendo", e passado o dia 5 esse mês é o seguinte: a fatura de agosto já venceu, e quem
+ * baixa o CSV agora está importando a de setembro.
+ *
+ * Sem isto, todo dia 6 em diante começava com dois toques na seta de avançar antes de
+ * qualquer coisa — e quem esquecesse importaria a fatura para o mês errado.
+ */
+export function mesDeTrabalho(): string {
+  const agora = new Date();
+  const passo = agora.getDate() > DIA_DA_VIRADA ? 1 : 0;
+
+  return deslocarMes(mesAtual(), passo);
+}
+
 /** Hoje em AAAA-MM-DD, para preencher campo de data. */
 export function hoje(): string {
   const agora = new Date();

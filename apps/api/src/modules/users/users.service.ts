@@ -63,8 +63,10 @@ export async function criar(prisma: PrismaClient, dados: CriarUsuario) {
       select: CAMPOS_PUBLICOS,
     });
 
+    // Nome "Eu": é o apelido no rateio e na fatura do próprio usuário, e ele mesmo pode
+    // trocá-lo depois em Pessoas.
     await tx.person.create({
-      data: { name: dados.nome, email, ownerId: criado.id, userId: criado.id },
+      data: { name: 'Eu', email, ownerId: criado.id, userId: criado.id },
     });
 
     return criado;

@@ -55,6 +55,7 @@ export function ContasBancarias() {
   return (
     <div className="flex flex-col gap-4">
       <TituloDaSecao
+        voltar={{ para: '/app/mais', rotulo: 'Mais' }}
         titulo="Contas"
         descricao="Onde o dinheiro fica. O saldo sai do inicial mais as baixas registradas em cada conta."
         acao={

@@ -44,6 +44,8 @@ export const usuarioAutenticadoSchema = z.object({
   papel: z.enum(['ADMIN', 'USER']),
   precisaTrocarSenha: z.boolean(),
   precisaAceitarTermos: z.boolean(),
+  /** A cor da pessoa que é você, para reconhecê-lo na fatura e no rateio. */
+  cor: z.string().nullable(),
 });
 
 export type Credenciais = z.infer<typeof credenciaisSchema>;

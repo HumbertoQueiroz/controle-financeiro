@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ConfirmarImportacao, ParcelamentoConhecido } from '@controle/shared';
-import { deCentavos, paraCentavos } from '@controle/shared';
+import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import {
   atribuirOcorrencias,
   calcularDedupeHash,
@@ -14,10 +14,11 @@ import {
   carregarCartaoDoDono,
   obterOuCriarFatura,
   sincronizarFatura,
-  sincronizarRepasse,
+  sincronizarRateio,
   somarMeses,
 } from '../cards/faturas.service.js';
 import { registrarPagamento } from '../entries/pagamentos.service.js';
+import { sugestoesPorFornecedor } from '../fornecedores/fornecedores.service.js';
 
 export interface ArquivoImportado {
   nome: string;
@@ -103,26 +104,10 @@ export async function analisarArquivo(
     ]),
   );
 
-  // A categoria que descrições iguais já receberam neste cartão. Categoria arquivada fica
-  // de fora: sugerir de volta o que a pessoa tirou das listas seria desfazer a decisão dela.
-  const classificados = await prisma.invoiceEntry.findMany({
-    where: {
-      invoice: { cardId: cartaoId },
-      categoryId: { not: null },
-      category: { archived: false },
-    },
-    select: { description: true, categoryId: true },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  const categoriaPorDescricao = new Map<string, string>();
-
-  for (const lancamento of classificados) {
-    const chave = normalizarDescricao(lancamento.description);
-
-    // O `orderBy` desc põe o mais recente primeiro; o primeiro a chegar é o que vale.
-    if (!categoriaPorDescricao.has(chave)) categoriaPorDescricao.set(chave, lancamento.categoryId!);
-  }
+  // O apelido do fornecedor e o padrão já usado em compras de valor parecido. A sugestão
+  // depende do valor, e não só da descrição: no mesmo bar, R$ 10 é o refrigerante de sempre
+  // e R$ 180 é o jantar de aniversário.
+  const sugerir = await sugestoesPorFornecedor(prisma, donoId);
 
   const avulsos: ReturnType<typeof montarLinha>[] = [];
   const novosParcelamentos: (ReturnType<typeof montarLinha> & {
@@ -157,9 +142,9 @@ export async function analisarArquivo(
       // O seletor por linha continua ali para o caso raro de o arquivo misturar meses de
       // verdade. Aí a divergência é escolha de quem importa, não palpite do sistema.
       faturaSugerida: mesSelecionado,
-      // Quem já classificou "Uber" uma vez não deveria decidir de novo. Mesma ideia da
-      // classificação em lote, e a mesma normalização de descrição.
-      categoriaSugerida: categoriaPorDescricao.get(normalizarDescricao(linha.descricao)) ?? null,
+      // Quem já classificou "Uber" uma vez não deveria decidir de novo — e a compra de
+      // valor parecido manda mais que o padrão do fornecedor inteiro.
+      ...sugerir(linha.descricao, linha.valor),
       parcelaNumero: linha.parcelaNumero ?? null,
       parcelaTotal: linha.parcelaTotal ?? null,
       // Viaja até a gravação porque é o que distingue duas compras legitimamente iguais no
@@ -381,6 +366,22 @@ export async function confirmarImportacao(
     if (linha.categoriaId && !categoriasValidas.has(linha.categoriaId)) {
       throw new ErroDeRegra('Categoria não encontrada entre as suas categorias');
     }
+
+    if (linha.cotas.length > 0) {
+      for (const cota of linha.cotas) {
+        if (!pessoasValidas.has(cota.pessoaId)) {
+          throw new ErroDeRegra('Pessoa do rateio não encontrada entre as suas pessoas');
+        }
+      }
+
+      const somaDasCotas = somarCentavos(linha.cotas.map((cota) => paraCentavos(cota.valor)));
+
+      if (somaDasCotas > paraCentavos(linha.valor)) {
+        throw new ErroDeRegra(
+          `As cotas de "${linha.descricao}" somam mais que a compra de ${linha.valor}`,
+        );
+      }
+    }
   }
 
   return prisma.$transaction(
@@ -413,10 +414,75 @@ export async function confirmarImportacao(
 
       let inseridos = 0;
       let ignorados = 0;
+      let datasCorrigidas = 0;
+
+      /**
+       * O banco muda a data de uma compra quando ela sai de pendente. Antes do loop porque a
+       * decisão é do **conjunto**: só reconcilia o grupo em que a fatura ficaria com mais
+       * linhas do que o extrato tem, e isso não se sabe olhando uma linha por vez.
+       *
+       * Uma passada por fatura de destino, e não por linha: o extrato quase sempre cai numa
+       * fatura só, e reconsultar a cada linha seria uma ida ao banco por compra.
+       */
+      const alvosDaReconciliacao = new Map<string, string>();
+
+      for (const mes of new Set(dados.lancamentos.map((linha) => linha.fatura))) {
+        const doMes = dados.lancamentos.filter((linha) => linha.fatura === mes);
+
+        const encontrados = await reconciliarDatasCorrigidas(
+          tx,
+          await faturaDe(mes),
+          doMes.map((linha) => ({
+            chave: linha.chave,
+            data: linha.data,
+            descricao: linha.descricao,
+            valor: linha.valor,
+            parcelaNumero: linha.parcelaNumero,
+            parcelaTotal: linha.parcelaTotal,
+            dedupeHash: calcularDedupeHash({
+              cartaoId,
+              mesDeReferencia: mes,
+              data: linha.data,
+              descricao: linha.descricao,
+              valor: linha.valor,
+              parcelaNumero: linha.parcelaNumero ?? null,
+              parcelaTotal: linha.parcelaTotal ?? null,
+              ocorrencia: linha.ocorrencia ?? 0,
+            }),
+          })),
+        );
+
+        for (const [chave, id] of encontrados) alvosDaReconciliacao.set(chave, id);
+      }
 
       // ---- Lançamentos avulsos ----
       for (const linha of dados.lancamentos) {
         const faturaId = await faturaDe(linha.fatura);
+        const alvo = alvosDaReconciliacao.get(linha.chave);
+
+        if (alvo) {
+          // A mesma compra, com a data que o banco corrigiu. Atualizar em vez de inserir
+          // preserva a categoria e o rateio que a pessoa já tinha ajustado nesta linha.
+          await tx.invoiceEntry.update({
+            where: { id: alvo },
+            data: {
+              date: linha.data,
+              dedupeHash: calcularDedupeHash({
+                cartaoId,
+                mesDeReferencia: linha.fatura,
+                data: linha.data,
+                descricao: linha.descricao,
+                valor: linha.valor,
+                parcelaNumero: linha.parcelaNumero ?? null,
+                parcelaTotal: linha.parcelaTotal ?? null,
+                ocorrencia: linha.ocorrencia ?? 0,
+              }),
+            },
+          });
+
+          datasCorrigidas += 1;
+          continue;
+        }
 
         const criado = await inserirLancamento(tx, {
           faturaId,
@@ -633,6 +699,7 @@ export async function confirmarImportacao(
         layout: 'confirmado',
         lancamentosInseridos: inseridos,
         lancamentosIgnorados: ignorados,
+        datasCorrigidas,
         parcelasGeradas,
         parcelamentosCriados,
         pagamentosRegistrados,
@@ -651,6 +718,231 @@ export async function confirmarImportacao(
   );
 }
 
+/**
+ * Se a linha do extrato é a assinatura projetada.
+ *
+ * Igualdade exata não serve: a pessoa chama a assinatura de "Netflix" e o extrato traz
+ * "NETFLIX.COM". Por isso vale um conter o outro — e com no mínimo quatro caracteres do lado
+ * curto, porque um nome de duas letras casaria com meia fatura.
+ *
+ * O risco de casar errado é pequeno e barato: as candidatas são só as projeções **daquela**
+ * fatura, quase sempre uma ou duas, e a pessoa vê o resultado na tela antes de confirmar.
+ */
+function combinam(descricaoDoExtrato: string, descricaoDaAssinatura: string): boolean {
+  if (descricaoDoExtrato === descricaoDaAssinatura) return true;
+
+  const [curta, longa] =
+    descricaoDoExtrato.length <= descricaoDaAssinatura.length
+      ? [descricaoDoExtrato, descricaoDaAssinatura]
+      : [descricaoDaAssinatura, descricaoDoExtrato];
+
+  return curta.length >= 4 && longa.includes(curta);
+}
+
+/** Quantos dias de diferença ainda são a mesma compra com a data corrigida pelo banco. */
+const DIAS_DE_TOLERANCIA = 7;
+
+/** Agrupa o que o banco trata como "a mesma compra", exceto pela data. */
+function chaveDoGrupo(linha: {
+  descricao: string;
+  valor: string;
+  parcelaNumero?: number | null;
+  parcelaTotal?: number | null;
+}): string {
+  return [
+    normalizarDescricao(linha.descricao),
+    linha.valor,
+    linha.parcelaNumero ?? '',
+    linha.parcelaTotal ?? '',
+  ].join('|');
+}
+
+function diasEntre(a: Date, b: Date): number {
+  return Math.abs(a.getTime() - b.getTime()) / 86_400_000;
+}
+
+/**
+ * Casa a linha do extrato com o lançamento que **é ela**, quando o banco mudou a data.
+ *
+ * O problema é real e observado: o Nubank exporta a compra como pendente numa data e, quando
+ * ela liquida, reexporta com outra. `Atacado J L R$ 56,99` saiu como 21/08 num extrato e como
+ * 22/08 no seguinte. O `dedupeHash` inclui a data, então a segunda importação viu compra
+ * nova e lançou de novo — a fatura ficou com R$ 56,99 duas vezes.
+ *
+ * A dedupe não estava errada; ela só não previa que o banco corrigisse a data depois de já
+ * ter exportado a linha. Como o CSV não traz id de transação, não há identidade estável para
+ * casar as duas — o que sobra é heurística, e heurística em dinheiro precisa de trava.
+ *
+ * **A trava é a contagem do próprio extrato.** Só há reconciliação num grupo (mesma descrição,
+ * mesmo valor, mesma parcela) quando a fatura ficaria com **mais** linhas daquele grupo do que
+ * o extrato tem. O extrato é a verdade sobre quantas vezes aquela compra aconteceu: se a conta
+ * fecha, não há o que reconciliar e nada é tocado.
+ *
+ * É isso que protege os quatro `Lounge Bar R$ 11,00` de dias diferentes. O extrato traz quatro
+ * e a fatura ficaria com quatro — bate, ninguém encosta neles. Uma compra legitimamente
+ * repetida nunca é engolida como se fosse correção de data.
+ *
+ * Sobrando linhas, o pareamento é pela **menor distância de data primeiro**, dentro de
+ * {@link DIAS_DE_TOLERANCIA}. Um ajuste de liquidação move a compra por poucos dias; o que
+ * estiver a duas semanas é outra compra.
+ *
+ * Devolve, por chave de linha, o id do lançamento que ela deve **atualizar** em vez de criar.
+ */
+async function reconciliarDatasCorrigidas(
+  tx: Prisma.TransactionClient,
+  faturaId: string,
+  linhas: {
+    chave: string;
+    data: Date;
+    descricao: string;
+    valor: string;
+    parcelaNumero?: number | null;
+    parcelaTotal?: number | null;
+    dedupeHash: string;
+  }[],
+): Promise<Map<string, string>> {
+  const alvos = new Map<string, string>();
+
+  if (linhas.length === 0) return alvos;
+
+  const existentes = await tx.invoiceEntry.findMany({
+    where: { invoiceId: faturaId },
+    select: {
+      id: true,
+      date: true,
+      description: true,
+      amount: true,
+      installmentNumber: true,
+      installmentTotal: true,
+      dedupeHash: true,
+    },
+  });
+
+  if (existentes.length === 0) return alvos;
+
+  const hashesNaFatura = new Set(existentes.map((item) => item.dedupeHash));
+
+  // Por grupo: o que o extrato traz, e o que a fatura já tem.
+  const doExtrato = new Map<string, typeof linhas>();
+  const naFatura = new Map<string, typeof existentes>();
+
+  for (const linha of linhas) {
+    const chave = chaveDoGrupo(linha);
+    doExtrato.set(chave, [...(doExtrato.get(chave) ?? []), linha]);
+  }
+
+  for (const item of existentes) {
+    const chave = chaveDoGrupo({
+      descricao: item.description,
+      valor: item.amount.toString(),
+      parcelaNumero: item.installmentNumber,
+      parcelaTotal: item.installmentTotal,
+    });
+
+    naFatura.set(chave, [...(naFatura.get(chave) ?? []), item]);
+  }
+
+  for (const [chave, doGrupo] of doExtrato) {
+    const jaGravados = naFatura.get(chave) ?? [];
+
+    if (jaGravados.length === 0) continue;
+
+    // As que já casam por hash exato ficam de fora dos dois lados: elas se reconhecem
+    // sozinhas, e o `skipDuplicates` da inserção as descarta.
+    const semPar = doGrupo.filter((linha) => !hashesNaFatura.has(linha.dedupeHash));
+    const hashesDoExtrato = new Set(doGrupo.map((linha) => linha.dedupeHash));
+    const orfaos = jaGravados.filter((item) => !hashesDoExtrato.has(item.dedupeHash));
+
+    if (semPar.length === 0 || orfaos.length === 0) continue;
+
+    // A trava: sem excedente, a conta fecha e nada é reconciliado. O `+ semPar.length` é o
+    // que a fatura ficaria tendo se todas as linhas novas fossem inseridas.
+    const excedente = jaGravados.length + semPar.length - doGrupo.length;
+
+    if (excedente <= 0) continue;
+
+    const candidatos = orfaos.map((item) => ({ item, usado: false }));
+
+    // Menor distância primeiro, para o par mais provável não ser roubado por outro que só
+    // estava mais cedo na lista.
+    const pares = semPar
+      .flatMap((linha) =>
+        candidatos.map((candidato) => ({
+          linha,
+          candidato,
+          distancia: diasEntre(linha.data, candidato.item.date),
+        })),
+      )
+      .filter((par) => par.distancia <= DIAS_DE_TOLERANCIA)
+      .sort((a, b) => a.distancia - b.distancia);
+
+    let restam = excedente;
+
+    for (const par of pares) {
+      if (restam === 0) break;
+      if (par.candidato.usado || alvos.has(par.linha.chave)) continue;
+
+      alvos.set(par.linha.chave, par.candidato.item.id);
+      par.candidato.usado = true;
+      restam -= 1;
+    }
+  }
+
+  return alvos;
+}
+
+/**
+ * Confirma a projeção de uma assinatura com os dados reais do extrato.
+ *
+ * Casa pela **descrição normalizada** da recorrência, e não pelo `dedupeHash`: o hash
+ * depende da data e do centavo, e a projeção foi criada com o dia do vencimento e o valor
+ * combinado — o extrato traz a data e o valor de verdade, que quase nunca são os mesmos.
+ * Reajuste de preço de streaming é exatamente o caso comum.
+ *
+ * Confirmar é atualizar a linha existente, e não apagar e criar: apagar perderia a categoria
+ * que a pessoa já tinha ajustado ali e o rateio que ela já tinha lançado.
+ *
+ * Devolve verdadeiro quando confirmou uma projeção, para quem chamou não inserir de novo.
+ */
+async function reconciliarProjecao(
+  tx: Prisma.TransactionClient,
+  dados: {
+    faturaId: string;
+    linha: { data: Date; descricao: string; valor: string; observacao?: string | null };
+    importacaoId: string;
+  },
+  dedupeHash: string,
+): Promise<boolean> {
+  const projecoes = await tx.invoiceEntry.findMany({
+    where: { invoiceId: dados.faturaId, projected: true, recurrenceId: { not: null } },
+    select: { id: true, recurrence: { select: { description: true } } },
+  });
+
+  if (projecoes.length === 0) return false;
+
+  const alvo = normalizarDescricao(dados.linha.descricao);
+  const projecao = projecoes.find(
+    (item) => item.recurrence && combinam(alvo, normalizarDescricao(item.recurrence.description)),
+  );
+
+  if (!projecao) return false;
+
+  await tx.invoiceEntry.update({
+    where: { id: projecao.id },
+    data: {
+      date: dados.linha.data,
+      description: dados.linha.descricao,
+      amount: dados.linha.valor,
+      projected: false,
+      dedupeHash,
+      importBatchId: dados.importacaoId,
+      ...(dados.linha.observacao && { note: dados.linha.observacao }),
+    },
+  });
+
+  return true;
+}
+
 async function inserirLancamento(
   tx: Prisma.TransactionClient,
   dados: {
@@ -662,10 +954,12 @@ async function inserirLancamento(
       descricao: string;
       valor: string;
       responsavelPessoaId: string | null;
+      cotas?: { pessoaId: string; valor: string }[];
       parcelaNumero?: number | null;
       parcelaTotal?: number | null;
       ocorrencia?: number;
       categoriaId?: string | null;
+      observacao?: string | null;
     };
     importacaoId: string;
     projetada: boolean;
@@ -686,6 +980,11 @@ async function inserirLancamento(
     ocorrencia: dados.linha.ocorrencia ?? 0,
   });
 
+  // A assinatura projetada é esta mesma cobrança, vista antes de o extrato existir. Ela é
+  // **substituída** em vez de conviver com a linha real: as duas somariam a Netflix duas
+  // vezes no total da fatura, e a pessoa veria o dobro do que o cartão vai cobrar.
+  if (await reconciliarProjecao(tx, dados, dedupeHash)) return true;
+
   const { count } = await tx.invoiceEntry.createMany({
     data: [
       {
@@ -698,9 +997,8 @@ async function inserirLancamento(
         installmentId: dados.parcelamentoId,
         projected: dados.projetada,
         dedupeHash,
-        // "Meu" não gera repasse; o resto vira um a receber daquela pessoa.
-        forwardedToPersonId: dados.linha.responsavelPessoaId,
         categoryId: dados.linha.categoriaId ?? null,
+        note: dados.linha.observacao ?? null,
         importBatchId: dados.importacaoId,
       },
     ],
@@ -709,13 +1007,41 @@ async function inserirLancamento(
 
   if (count === 0) return false;
 
-  if (dados.linha.responsavelPessoaId) {
+  // Rateio já lançado na classificação: N cotas em vez de uma. Tem prioridade sobre o
+  // responsável único — se a pessoa já dividiu a compra na tela de importação, não há
+  // porque também mandar tudo para um só.
+  if (dados.linha.cotas && dados.linha.cotas.length > 0) {
     const criado = await tx.invoiceEntry.findFirstOrThrow({
       where: { invoiceId: dados.faturaId, dedupeHash },
       select: { id: true },
     });
 
-    await sincronizarRepasse(tx, criado.id);
+    await tx.entryShare.createMany({
+      data: dados.linha.cotas.map((cota) => ({
+        entryId: criado.id,
+        personId: cota.pessoaId,
+        amount: cota.valor,
+      })),
+    });
+
+    await sincronizarRateio(tx, criado.id);
+  } else if (dados.linha.responsavelPessoaId) {
+    // Um responsável na importação é o rateio mais simples: uma cota do valor cheio. A
+    // compra fica inteira para aquela pessoa, e ela pode ser redividida depois na fatura.
+    const criado = await tx.invoiceEntry.findFirstOrThrow({
+      where: { invoiceId: dados.faturaId, dedupeHash },
+      select: { id: true },
+    });
+
+    await tx.entryShare.create({
+      data: {
+        entryId: criado.id,
+        personId: dados.linha.responsavelPessoaId,
+        amount: dados.linha.valor,
+      },
+    });
+
+    await sincronizarRateio(tx, criado.id);
   }
 
   return true;
@@ -768,23 +1094,27 @@ export async function excluirImportacao(
 
   const lancamentos = await prisma.invoiceEntry.findMany({
     where: { importBatchId: importacaoId },
-    select: { id: true, invoiceId: true, installmentId: true },
+    select: { id: true, invoiceId: true, installmentId: true, cotas: { select: { id: true } } },
   });
 
-  // Dinheiro que trocou de mãos não se desfaz por aqui. Se alguém já pagou o repasse de um
+  // As obrigações de rateio apontam para a **cota**, não para o lançamento: com N cotas por
+  // compra, o id do lançamento não identifica qual obrigação é de qual pessoa.
+  const idsDasCotas = lancamentos.flatMap((lancamento) => lancamento.cotas.map((cota) => cota.id));
+
+  // Dinheiro que trocou de mãos não se desfaz por aqui. Se alguém já pagou a cota de um
   // gasto desta importação, apagar o título sumiria com o registro desse pagamento — e a
-  // pessoa que pagou ficaria sem prova nenhuma. Cancelar o repasse à mão é o caminho.
-  const repassesPagos = await prisma.obligation.count({
+  // pessoa que pagou ficaria sem prova nenhuma. Cancelar o rateio à mão é o caminho.
+  const cotasPagas = await prisma.obligation.count({
     where: {
       originType: 'CARD_ENTRY',
-      originId: { in: lancamentos.map((lancamento) => lancamento.id) },
+      originId: { in: idsDasCotas },
       payments: { some: {} },
     },
   });
 
-  if (repassesPagos > 0) {
+  if (cotasPagas > 0) {
     throw new ErroDeRegra(
-      'Esta importação tem repasse com pagamento registrado. Estorne o pagamento antes de excluí-la.',
+      'Esta importação tem rateio com pagamento registrado. Estorne o pagamento antes de excluí-la.',
     );
   }
 
@@ -792,13 +1122,11 @@ export async function excluirImportacao(
 
   return prisma.$transaction(
     async (tx) => {
-      // Os repasses primeiro: eles apontam para os lançamentos por `originId`, que não é
-      // chave estrangeira, então nada os apagaria em cascata.
+      // As cobranças de rateio primeiro: elas apontam para as cotas por `originId`, que não
+      // é chave estrangeira, então nada as apagaria em cascata — e as cotas somem junto com
+      // os lançamentos, por cascata de verdade.
       const { count: repasses } = await tx.obligation.deleteMany({
-        where: {
-          originType: 'CARD_ENTRY',
-          originId: { in: lancamentos.map((lancamento) => lancamento.id) },
-        },
+        where: { originType: 'CARD_ENTRY', originId: { in: idsDasCotas } },
       });
 
       const { count: pagamentos } = await tx.payment.deleteMany({

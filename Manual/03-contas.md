@@ -54,9 +54,12 @@ Abrir o mesmo mês duas vezes, ou em duas abas, não duplica nada.
 
 ## Filtrar a lista
 
-Abaixo dos botões de situação há uma segunda linha: **Tudo**, **Dinheiro e vale**,
-**Faturas**, **Rateio**, **Repasse de cartão** e **Recorrentes**. Ela separa a lista por
-**de onde o lançamento veio**.
+Abaixo dos botões de situação há uma segunda linha. Ela tem dois grupos:
+
+- **Por forma de pagamento** — Dinheiro, Vale alimentação, Cartão de crédito, Permuta. Um
+  para cada, sem agrupar: cada forma sai de um bolso diferente.
+- **Por origem** — Só faturas, Rateio, Repasse de cartão, Recorrentes. Responde de onde o
+  lançamento veio, não como ele se paga.
 
 São dois eixos independentes: "Em aberto" continua valendo quando você escolhe "Faturas".
 
@@ -144,10 +147,75 @@ valor e excluir o lançamento. Não é implicância — apagar um lançamento pa
 registro de um dinheiro que trocou de mãos, e mudar o valor para menos do que já foi pago
 deixaria a conta com um saldo impossível.
 
+## Editar um lançamento
+
+Toque no **lápis**. O painel abre **com os dados do título** — descrição, valor, vencimento,
+forma de pagamento, quem paga ou de quem se recebe, categoria e observação. É para corrigir o
+que está lá, não para preencher de novo.
+
+Trocar a pessoa funciona: escolher outra passa a conta para ela. Quando a contraparte é só um
+nome escrito — "Empresa X", que não está na sua agenda —, o seletor abre vazio e o texto
+abaixo dele diz quem é hoje.
+
+> **Colar valor funciona no formato que você tem em mãos.** `R$ 1.909,26`, `1.909,26`,
+> `1909,26` ou `1909.26` entram todos como mil novecentos e nove e vinte e seis centavos.
+
+Só aparece em lançamentos que você criou à mão (avulsos e recorrentes). O **valor** exige
+estornar a baixa primeiro: baixar R$ 100 e depois dizer que a conta era de R$ 50 deixaria a
+conta com um saldo impossível.
+
+## Atrasados de meses anteriores
+
+O que venceu em **outro mês** e ninguém pagou aparece numa seção própria, **acima** da lista do
+mês aberto: **Atrasados de meses anteriores**, com a quantidade e o total.
+
+Ela existe porque a conta esquecida em agosto não desaparecia — ela só ficava invisível. Ao
+virar para setembro, a lista mostrava setembro, e achar a dívida velha exigia voltar o mês à
+mão e lembrar que ela estava lá.
+
+Os botões são os mesmos das outras linhas: **dar baixa**, **editar**, **excluir** e — o que
+costuma resolver o caso — **Adiar** (ou **Pular**, no a receber), para quando você conversou
+com a outra ponta e o combinado passou para o mês que vem. Adiando, a conta sai dos atrasados
+e vira uma conta normal do mês de destino.
+
+> **O orçamento do mês não conta esses atrasados.** Lá o mês é delimitado pelo vencimento: a
+> conta de agosto pertence a agosto, e somá-la em setembro faria o mesmo valor aparecer duas
+> vezes no total do ano. A seção é da tela de contas, que responde outra pergunta — o que
+> falta resolver.
+
+Em **Baixadas** a seção não aparece: atrasado é, por definição, o que ainda não foi pago.
+
+## Adiar uma conta para o mês seguinte
+
+Não pagou este mês? Toque em **Adiar**. Do lado de a receber o botão se chama **Pular** — é o
+amigo que combinou de te pagar mês que vem, ou o dinheiro que você emprestou e ele vai
+devolver depois.
+
+**É o mesmo título que muda de data**, e não um novo. O combinado mudou a data, não criou uma
+dívida nova — dois títulos fariam o mesmo valor aparecer duas vezes num relatório de vários
+meses, e o saldo com aquela pessoa sairia dobrado.
+
+O dia é preservado: uma conta do dia 10 adiada segue vencendo dia 10. Em mês que não tem o
+dia (31 em fevereiro), cai no último dia.
+
+Você pode escrever o **motivo**, e ele é somado à observação do título — não substitui a que
+já estava lá.
+
+A linha passa a mostrar **de que mês a conta veio**. É essa marca que responde, três meses
+depois, "há quanto tempo estou empurrando isto".
+
+> **Não dá para adiar** o que já teve baixa (estorne primeiro: o dinheiro já se moveu, e mudar
+> o vencimento jogaria um pagamento de agosto no orçamento de setembro), nem a fatura do
+> cartão — ela vence no dia do cartão, e a data se muda [no cartão](04-cartao.md).
+
 ## Excluir
 
 Só aparece em lançamentos que você criou à mão (avulsos e recorrentes) e que ainda não têm
 baixa.
+
+**Toda exclusão do sistema pede confirmação**, e o aviso diz o que vai acontecer de verdade —
+o que some, o que fica e se dá para desfazer. Não é um "tem certeza?" genérico: excluir uma
+pessoa que já participa de dívidas, por exemplo, mantém os valores e apaga só quem ela era.
 
 Fatura, rateio e repasse **não se editam aqui**: eles vêm de outra tela, e alterar por aqui
 deixaria o valor diferente do que os originou. Corrija na origem — na fatura do cartão, na

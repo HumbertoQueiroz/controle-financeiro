@@ -670,23 +670,33 @@ describe('dashboard', () => {
     expect(corpo.saldoRealizado).toMatchObject({ entradas: '0.00', saidas: '1800.00' });
   });
 
-  it('parte o a pagar entre caixa e cartão, sem repetir lançamento', async () => {
+  it('dá um bloco a cada forma de pagamento, sem agrupar nem repetir', async () => {
     await lancar(ALUGUEL);
-    await lancar({
-      ...ALUGUEL,
-      descricao: 'Streaming',
-      valor: '40.00',
-      formaDePagamento: 'CREDIT_CARD',
-    });
+    for (const [descricao, valor, forma] of [
+      ['Almoço', '40.00', 'MEAL_VOUCHER'],
+      ['Streaming', '30.00', 'CREDIT_CARD'],
+      ['Troca', '20.00', 'BARTER'],
+    ]) {
+      await lancar({ ...ALUGUEL, descricao, valor, formaDePagamento: forma });
+    }
 
     const corpo = (await verDashboard()).json();
-    const [caixa, cartao] = corpo.aPagar.blocos;
+    const porChave = Object.fromEntries(
+      corpo.aPagar.blocos.map((b: { chave: string; total: string }) => [b.chave, b.total]),
+    );
 
-    // Os blocos particionam a lista: somados, dão o total da seção. Um terceiro bloco por
-    // origem cruzaria o eixo e mostraria o mesmo lançamento duas vezes.
-    expect(caixa.total).toBe('1800.00');
-    expect(cartao.total).toBe('40.00');
-    expect(corpo.aPagar.total).toBe('1840.00');
+    // Cada forma sai de um bolso diferente: o vale só paga o que ele aceita, a permuta não
+    // move dinheiro e o cartão só vira dinheiro no vencimento da fatura. Agrupá-las diria
+    // que saiu da conta um valor que nunca saiu.
+    expect(porChave).toEqual({
+      dinheiro: '1800.00',
+      vale: '40.00',
+      cartao: '30.00',
+      permuta: '20.00',
+    });
+
+    // E elas particionam a lista: somadas, dão exatamente o total da seção.
+    expect(corpo.aPagar.total).toBe('1890.00');
   });
 
   it('leva o filtro que abre a lista de cada bloco', async () => {
@@ -697,8 +707,10 @@ describe('dashboard', () => {
     // O filtro nasce ao lado do número que ele promete; numa tabela de rotas noutro
     // arquivo, ele deixaria de bater no dia em que o recorte mudasse.
     expect(corpo.aPagar.blocos.map((b: { filtro: string }) => b.filtro)).toEqual([
-      'caixa',
+      'dinheiro',
+      'vale',
       'cartao',
+      'permuta',
     ]);
   });
 
@@ -706,5 +718,463 @@ describe('dashboard', () => {
     await lancar(ALUGUEL);
 
     expect((await verDashboard()).json().atrasados).toBe(1);
+  });
+});
+
+describe('observação do lançamento', () => {
+  it('guarda e devolve a observação separada da descrição', async () => {
+    const criado = await lancar({
+      ...ALUGUEL,
+      observacao: 'Combinei de pagar em duas vezes com a imobiliária',
+    });
+
+    // Separada de propósito: a descrição aparece em lista, busca e relatório, e enfiar o
+    // contexto nela faria a busca casar com o texto errado.
+    expect(criado.json().descricao).toBe('Aluguel');
+    expect(criado.json().observacao).toBe('Combinei de pagar em duas vezes com a imobiliária');
+  });
+
+  it('nasce nula e pode ser escrita e apagada depois', async () => {
+    const criado = await lancar(ALUGUEL);
+    expect(criado.json().observacao).toBeNull();
+
+    const id = criado.json().id;
+
+    const escrita = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${id}`,
+      headers: { cookie },
+      payload: { observacao: 'É o do carro do Bruno' },
+    });
+    expect(escrita.json().observacao).toBe('É o do carro do Bruno');
+
+    const apagada = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${id}`,
+      headers: { cookie },
+      payload: { observacao: '' },
+    });
+    expect(apagada.json().observacao).toBeNull();
+  });
+});
+
+describe('adiar o título para o mês seguinte', () => {
+  function adiar(id: string, payload: Record<string, unknown> = {}) {
+    return app.inject({
+      method: 'POST',
+      url: `/lancamentos/${id}/adiar`,
+      headers: { cookie },
+      payload,
+    });
+  }
+
+  it('move o vencimento e registra de que mês veio', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    const adiado = await adiar(criado.json().id);
+
+    expect(adiado.statusCode).toBe(200);
+    // O dia é preservado: uma conta do dia 10 adiada segue vencendo dia 10.
+    expect(adiado.json().vencimento).toContain('2026-09-10');
+    expect(adiado.json().adiadoDe).toBe('2026-08');
+    expect(adiado.json().vezesAdiado).toBe(1);
+  });
+
+  it('mantém um título só, e não cria outro no mês seguinte', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    await adiar(criado.json().id);
+
+    // Dois títulos fariam o mesmo valor aparecer duas vezes num relatório de período longo.
+    expect(await app.prisma.obligation.count()).toBe(1);
+  });
+
+  it('guarda o mês de origem uma vez só ao adiar de novo', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    await adiar(criado.json().id);
+    const segundo = await adiar(criado.json().id);
+
+    // Continua dizendo de onde a conta veio originalmente, não do último adiamento — é essa
+    // informação que responde "há quanto tempo estou empurrando isto".
+    expect(segundo.json().adiadoDe).toBe('2026-08');
+    expect(segundo.json().vezesAdiado).toBe(2);
+    expect(segundo.json().vencimento).toContain('2026-10-10');
+  });
+
+  it('usa o último dia quando o mês de destino é mais curto', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2027-01-31' });
+
+    const adiado = await adiar(criado.json().id);
+
+    // Dia 31 em fevereiro transbordaria para março e a conta mudaria de mês sozinha.
+    expect(adiado.json().vencimento).toContain('2027-02-28');
+  });
+
+  it('serve ao a receber também: o amigo que vai pagar mês que vem', async () => {
+    const criado = await lancar({ ...SALARIO, vencimento: '2026-08-05' });
+
+    const adiado = await adiar(criado.json().id);
+
+    expect(adiado.json().vencimento).toContain('2026-09-05');
+    expect(adiado.json().direcao).toBe('RECEIVABLE');
+  });
+
+  it('soma o motivo à observação em vez de sobrescrevê-la', async () => {
+    const criado = await lancar({
+      ...ALUGUEL,
+      vencimento: '2026-08-10',
+      observacao: 'É o do carro do Bruno',
+    });
+
+    const adiado = await adiar(criado.json().id, { motivo: 'Ele pediu para pagar em setembro' });
+
+    expect(adiado.json().observacao).toBe(
+      'É o do carro do Bruno\nEle pediu para pagar em setembro',
+    );
+  });
+
+  it('aceita escolher um mês mais distante', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    const adiado = await adiar(criado.json().id, { para: '2026-12' });
+
+    expect(adiado.json().vencimento).toContain('2026-12-10');
+  });
+
+  it('recusa adiar para trás', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    const resposta = await adiar(criado.json().id, { para: '2026-07' });
+
+    expect(resposta.statusCode).toBe(422);
+    expect(await app.prisma.obligation.findFirstOrThrow()).toMatchObject({ postponedCount: 0 });
+  });
+
+  it('recusa adiar o que já teve baixa', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${criado.json().id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-08-10', valorPago: '500.00' },
+    });
+
+    // O dinheiro já se moveu: mudar o vencimento depois jogaria um pagamento de agosto no
+    // orçamento de setembro.
+    const resposta = await adiar(criado.json().id);
+
+    expect(resposta.statusCode).toBe(422);
+  });
+
+  it('não expõe título de outro usuário', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    await criarUsuario(app, { email: 'bruno@exemplo.com' });
+    const cookieDoBruno = await logar(app, 'bruno@exemplo.com');
+
+    const resposta = await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${criado.json().id}/adiar`,
+      headers: { cookie: cookieDoBruno },
+      payload: {},
+    });
+
+    expect(resposta.statusCode).toBe(404);
+  });
+});
+
+describe('atrasados de meses anteriores na lista do mês', () => {
+  function listarCom(direcao: string, mes: string, extra = '') {
+    return app.inject({
+      method: 'GET',
+      url: `/lancamentos?direcao=${direcao}&mes=${mes}${extra}`,
+      headers: { cookie },
+    });
+  }
+
+  it('não traz o mês anterior sem pedir', async () => {
+    await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    // O padrão segue estrito: é o recorte de que o orçamento depende, onde uma conta de
+    // agosto no previsto de setembro somaria o mesmo valor duas vezes no ano.
+    const setembro = await listarCom('PAYABLE', '2026-09');
+
+    expect(setembro.json()).toHaveLength(0);
+  });
+
+  it('traz o que venceu antes e segue sem baixa quando pedido', async () => {
+    await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+    await lancar({ ...ALUGUEL, descricao: 'Internet', vencimento: '2026-09-15' });
+
+    const setembro = await listarCom('PAYABLE', '2026-09', '&incluirAtrasados=true');
+
+    expect(setembro.json().map((item: { descricao: string }) => item.descricao)).toEqual([
+      'Aluguel',
+      'Internet',
+    ]);
+  });
+
+  it('deixa de trazer o atrasado depois da baixa', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${criado.json().id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-09-02' },
+    });
+
+    const setembro = await listarCom('PAYABLE', '2026-09', '&incluirAtrasados=true');
+
+    expect(setembro.json()).toHaveLength(0);
+  });
+
+  it('não arrasta o histórico pago dos meses anteriores com situacao=TODAS', async () => {
+    const pago = await lancar({
+      ...ALUGUEL,
+      descricao: 'Aluguel de julho',
+      vencimento: '2026-07-10',
+    });
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${pago.json().id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-07-10' },
+    });
+
+    await lancar({ ...ALUGUEL, descricao: 'Aluguel de agosto', vencimento: '2026-08-10' });
+
+    // O ramo dos anteriores é restrito a aberto dentro dele mesmo. Sem isso, `TODAS` abriria
+    // setembro com o histórico inteiro de contas já pagas.
+    const setembro = await listarCom('PAYABLE', '2026-09', '&incluirAtrasados=true&situacao=TODAS');
+
+    expect(setembro.json().map((item: { descricao: string }) => item.descricao)).toEqual([
+      'Aluguel de agosto',
+    ]);
+  });
+
+  it('não traz atrasado nenhum em situacao=BAIXADAS', async () => {
+    await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    // Atrasado é, por definição, o que não teve baixa: a seção não existe neste recorte.
+    const setembro = await listarCom(
+      'PAYABLE',
+      '2026-09',
+      '&incluirAtrasados=true&situacao=BAIXADAS',
+    );
+
+    expect(setembro.json()).toHaveLength(0);
+  });
+
+  it('vale para o a receber também', async () => {
+    await lancar({ ...SALARIO, descricao: 'Bruno me deve', vencimento: '2026-08-05' });
+
+    const setembro = await listarCom('RECEIVABLE', '2026-09', '&incluirAtrasados=true');
+
+    expect(setembro.json().map((item: { descricao: string }) => item.descricao)).toEqual([
+      'Bruno me deve',
+    ]);
+  });
+
+  it('respeita o filtro de forma de pagamento junto', async () => {
+    await lancar({ ...ALUGUEL, vencimento: '2026-08-10', formaDePagamento: 'CASH' });
+    await lancar({
+      ...ALUGUEL,
+      descricao: 'Vale',
+      vencimento: '2026-08-11',
+      formaDePagamento: 'MEAL_VOUCHER',
+    });
+
+    const setembro = await listarCom(
+      'PAYABLE',
+      '2026-09',
+      '&incluirAtrasados=true&formaDePagamento=MEAL_VOUCHER',
+    );
+
+    expect(setembro.json().map((item: { descricao: string }) => item.descricao)).toEqual(['Vale']);
+  });
+
+  it('o orçamento do mês segue sem os atrasados', async () => {
+    await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    const orcamento = await app.inject({
+      method: 'GET',
+      url: '/orcamento?mes=2026-09',
+      headers: { cookie },
+    });
+
+    // O mês é delimitado pelo vencimento, e é isso que faz o total do ano fechar.
+    expect(orcamento.json().saidas.previsto).toBe('0.00');
+  });
+
+  it('o adiado sai dos atrasados e entra no mês de destino', async () => {
+    const criado = await lancar({ ...ALUGUEL, vencimento: '2026-08-10' });
+
+    const antes = await listarCom('PAYABLE', '2026-09', '&incluirAtrasados=true');
+    expect(antes.json()).toHaveLength(1);
+    expect(antes.json()[0].vencimento).toContain('2026-08-10');
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${criado.json().id}/adiar`,
+      headers: { cookie },
+      payload: { para: '2026-09' },
+    });
+
+    // Adiar é o caminho que a seção de atrasados oferece: a conta deixa de ser dívida
+    // esquecida e passa a vencer no mês que a pessoa está olhando.
+    const depois = await listarCom('PAYABLE', '2026-09', '&incluirAtrasados=true');
+    expect(depois.json()).toHaveLength(1);
+    expect(depois.json()[0].vencimento).toContain('2026-09-10');
+  });
+});
+
+describe('editar a contraparte do título', () => {
+  async function pessoa(nome: string) {
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return criada.json().id as string;
+  }
+
+  it('devolve a ficha da contraparte, e não só o nome', async () => {
+    const bruno = await pessoa('Bruno');
+    const criado = await lancar({
+      ...SALARIO,
+      descricao: 'Empréstimo',
+      contraparte: undefined,
+      pessoaId: bruno,
+    });
+
+    // Sem o id, a tela de edição não tem como abrir o seletor já preenchido: o nome sozinho
+    // não diz qual ficha é, e salvar apagaria o vínculo de quem só quis mudar a descrição.
+    expect(criado.json().contraparteId).toBe(bruno);
+    expect(criado.json().contraparte).toBe('Bruno');
+  });
+
+  it('não inventa ficha para contraparte que é só texto', async () => {
+    const criado = await lancar({ ...SALARIO, contraparte: 'Empresa X' });
+
+    expect(criado.json().contraparteId).toBeNull();
+    expect(criado.json().contraparte).toBe('Empresa X');
+  });
+
+  it('troca a pessoa de um a receber', async () => {
+    const bruno = await pessoa('Bruno');
+    const carla = await pessoa('Carla');
+    const criado = await lancar({
+      ...SALARIO,
+      descricao: 'Empréstimo',
+      contraparte: undefined,
+      pessoaId: bruno,
+    });
+
+    const atualizado = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${criado.json().id}`,
+      headers: { cookie },
+      payload: { pessoaId: carla },
+    });
+
+    expect(atualizado.json().contraparteId).toBe(carla);
+    expect(atualizado.json().contraparte).toBe('Carla');
+  });
+
+  it('escolher alguém da agenda substitui o rótulo escrito à mão', async () => {
+    const carla = await pessoa('Carla');
+    // `SALARIO` nasce com a contraparte "Empresa X", que é texto solto e não ficha nenhuma.
+    const criado = await lancar(SALARIO);
+    expect(criado.json().contraparte).toBe('Empresa X');
+
+    const atualizado = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${criado.json().id}`,
+      headers: { cookie },
+      payload: { pessoaId: carla },
+    });
+
+    // Sem limpar o rótulo, a lista seguiria mostrando "Empresa X" depois de a conta passar
+    // para a Carla, e a troca pareceria não ter funcionado.
+    expect(atualizado.json().contraparte).toBe('Carla');
+    expect(atualizado.json().contraparteId).toBe(carla);
+  });
+
+  it('respeita o rótulo quando ele vem no mesmo PATCH', async () => {
+    const carla = await pessoa('Carla');
+    const criado = await lancar(SALARIO);
+
+    const atualizado = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${criado.json().id}`,
+      headers: { cookie },
+      payload: { pessoaId: carla, contraparte: 'Carla (setor financeiro)' },
+    });
+
+    expect(atualizado.json().contraparte).toBe('Carla (setor financeiro)');
+    expect(atualizado.json().contraparteId).toBe(carla);
+  });
+
+  it('troca a pessoa de um a pagar, mexendo no lado certo da obrigação', async () => {
+    const bruno = await pessoa('Bruno');
+    const criado = await lancar({ ...ALUGUEL, descricao: 'Devo ao Bruno' });
+
+    const atualizado = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${criado.json().id}`,
+      headers: { cookie },
+      payload: { pessoaId: bruno },
+    });
+
+    // Num a pagar eu sou o devedor, então a contraparte é o credor. Escrever no lado errado
+    // faria a conta virar dívida de outra pessoa comigo.
+    expect(atualizado.json().direcao).toBe('PAYABLE');
+    expect(atualizado.json().contraparteId).toBe(bruno);
+
+    const obrigacao = await app.prisma.obligation.findFirstOrThrow({
+      where: { id: criado.json().id },
+    });
+    expect(obrigacao.creditorId).toBe(bruno);
+  });
+
+  it('mantém a contraparte quando o PATCH não fala dela', async () => {
+    const bruno = await pessoa('Bruno');
+    const criado = await lancar({ ...SALARIO, descricao: 'Empréstimo', pessoaId: bruno });
+
+    const atualizado = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${criado.json().id}`,
+      headers: { cookie },
+      payload: { descricao: 'Empréstimo de junho' },
+    });
+
+    expect(atualizado.json().contraparteId).toBe(bruno);
+  });
+
+  it('recusa pessoa de outro usuário', async () => {
+    const criado = await lancar({ ...SALARIO, descricao: 'Empréstimo' });
+
+    await criarUsuario(app, { email: 'bruno@exemplo.com' });
+    const cookieDoBruno = await logar(app, 'bruno@exemplo.com');
+    const alheia = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie: cookieDoBruno },
+      payload: { nome: 'Pessoa do Bruno' },
+    });
+
+    const resposta = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${criado.json().id}`,
+      headers: { cookie },
+      payload: { pessoaId: alheia.json().id },
+    });
+
+    expect(resposta.statusCode).toBe(404);
   });
 });

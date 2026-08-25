@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import { Plus } from '@phosphor-icons/react';
+import { Plus, Warning } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { ROTULO_DA_DIRECAO, type Direcao, type Lancamento } from '@controle/shared';
+import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
 import { cn, deslocarMes, formatarMes, mesAtual } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
@@ -9,10 +10,16 @@ import { Button } from '@/components/ui/button';
 import { TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
+import { Valor } from '@/components/ui/valor';
 import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
 import { PainelDeLancamento } from '@/features/lancamentos/painel-de-lancamento';
 
 type Situacao = 'ABERTAS' | 'BAIXADAS' | 'TODAS';
+
+/** O `AAAA-MM` do vencimento, para comparar com o mês que a tela está mostrando. */
+function mesDoVencimento(lancamento: Lancamento): string {
+  return String(lancamento.vencimento).slice(0, 7);
+}
 
 const SITUACOES: { valor: Situacao; rotulo: string }[] = [
   { valor: 'ABERTAS', rotulo: 'Em aberto' },
@@ -24,22 +31,24 @@ const SITUACOES: { valor: Situacao; rotulo: string }[] = [
  * De onde o lançamento veio, com nome de produto em vez de nome de coluna.
  *
  * O filtro é nomeado na URL (`?filtro=faturas`) e traduzido aqui para os parâmetros da
- * API. Assim o link do dashboard fala a língua da tela — e mudar o recorte de "dinheiro e
- * vale" no futuro não quebra nenhum link já compartilhado.
+ * API. Assim o link do dashboard fala a língua da tela — e mudar o que um filtro abrange no
+ * futuro não quebra nenhum link já compartilhado.
  */
 const FILTROS: { valor: string; rotulo: string; consulta: string; direcao?: Direcao }[] = [
   { valor: 'todos', rotulo: 'Tudo', consulta: '' },
-  {
-    valor: 'caixa',
-    rotulo: 'Dinheiro, vale e permuta',
-    // As três formas que **não** são cartão. Faltando a permuta aqui, o total do bloco do
-    // dashboard deixaria de bater com o da lista que ele abre.
-    consulta: '&formaDePagamento=CASH&formaDePagamento=MEAL_VOUCHER&formaDePagamento=BARTER',
-  },
-  // `cartao` é por **forma de pagamento**, e não por origem: junto com `caixa` ele parte a
-  // lista em duas metades que não se cruzam, e é essa partição que o dashboard soma. Por
-  // origem, a mesma conta de rateio paga em dinheiro cairia nos dois lados.
+
+  // Uma forma de pagamento por filtro, sem agrupar. Cada uma sai de um bolso diferente: o
+  // vale só paga o que ele aceita, a permuta não move dinheiro e o cartão só vira dinheiro
+  // no vencimento da fatura. Juntas elas cobrem tudo sem se cruzar, e é essa partição que
+  // o dashboard soma — por origem, a mesma conta de rateio paga em dinheiro cairia em dois
+  // filtros e os totais deixariam de bater.
+  { valor: 'dinheiro', rotulo: 'Dinheiro', consulta: '&formaDePagamento=CASH' },
+  { valor: 'vale', rotulo: 'Vale alimentação', consulta: '&formaDePagamento=MEAL_VOUCHER' },
   { valor: 'cartao', rotulo: 'Cartão de crédito', consulta: '&formaDePagamento=CREDIT_CARD' },
+  { valor: 'permuta', rotulo: 'Permuta', consulta: '&formaDePagamento=BARTER' },
+
+  // A origem é o outro eixo, e por isso vem depois: responde "de onde veio", não "como se
+  // paga".
   { valor: 'faturas', rotulo: 'Só faturas', consulta: '&origem=INVOICE', direcao: 'PAYABLE' },
   { valor: 'rateio', rotulo: 'Rateio', consulta: '&origem=GROUP_EXPENSE' },
   { valor: 'repasse', rotulo: 'Repasse de cartão', consulta: '&origem=CARD_ENTRY' },
@@ -65,11 +74,25 @@ export function Contas({ direcao }: { direcao: Direcao }) {
     queryKey: ['lancamentos', direcao, mes, situacao, escolhido.valor],
     queryFn: () =>
       api.get<Lancamento[]>(
-        `/lancamentos?direcao=${direcao}&mes=${mes}&situacao=${situacao}${escolhido.consulta}`,
+        `/lancamentos?direcao=${direcao}&mes=${mes}&situacao=${situacao}&incluirAtrasados=true${escolhido.consulta}`,
       ),
   });
 
   const ehEntrada = direcao === 'RECEIVABLE';
+
+  /**
+   * O que veio de meses anteriores, separado do que vence no mês aberto.
+   *
+   * O critério é o **mês do vencimento**, e não o campo `atrasado`: uma conta que vence dia 25
+   * deste mês e já passou também está atrasada, mas pertence a este mês e some da seção quando
+   * a pessoa vira para o mês seguinte. O que precisa de seção própria é a dívida que ficou
+   * para trás — antes, ela só reaparecia se alguém voltasse o mês à mão.
+   */
+  const doMesAberto = lancamentos.data?.filter((item) => mesDoVencimento(item) === mes) ?? [];
+  const atrasados = lancamentos.data?.filter((item) => mesDoVencimento(item) < mes) ?? [];
+  const totalAtrasado = deCentavos(
+    somarCentavos(atrasados.map((item) => paraCentavos(item.restante))),
+  );
 
   return (
     <>
@@ -148,8 +171,40 @@ export function Contas({ direcao }: { direcao: Direcao }) {
         />
       )}
 
-      {lancamentos.data && lancamentos.data.length > 0 && (
-        <ListaDeLancamentos itens={lancamentos.data} />
+      {/* Os atrasados vêm **antes** do mês aberto, e não recolhidos: são o que exige ação
+          hoje, e enterrá-los abaixo da lista do mês faria a tela parecer em ordem enquanto
+          uma conta de dois meses atrás segue esquecida.
+
+          O total no título é o que dá a dimensão do problema — três linhas de R$ 30 e três de
+          R$ 900 ocupam o mesmo espaço na lista. */}
+      {atrasados.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-padrao border border-atencao/40 bg-superficie-2 px-4 py-2.5">
+            <span className="flex items-center gap-2 text-sm font-medium text-texto">
+              <Warning size={18} aria-hidden className="shrink-0 text-atencao" />
+              Atrasados de meses anteriores
+              <span className="text-xs font-normal text-texto-suave">({atrasados.length})</span>
+            </span>
+
+            {/* `negativo` nos dois lados: um a receber atrasado é dinheiro que devia ter
+                entrado e não entrou — o problema é o atraso, não o lado do caixa. */}
+            <Valor valor={totalAtrasado} tom="negativo" />
+          </div>
+
+          <ListaDeLancamentos itens={atrasados} />
+        </div>
+      )}
+
+      {doMesAberto.length > 0 && (
+        <div className="flex flex-col gap-2">
+          {/* O título do mês só aparece quando há atrasados acima: sozinho, ele repetiria o
+              mês que o seletor já mostra dois blocos acima. */}
+          {atrasados.length > 0 && (
+            <p className="text-sm font-medium capitalize text-texto-suave">{formatarMes(mes)}</p>
+          )}
+
+          <ListaDeLancamentos itens={doMesAberto} />
+        </div>
       )}
 
       <PainelDeLancamento aberto={lancando} aoFechar={() => setLancando(false)} direcao={direcao} />

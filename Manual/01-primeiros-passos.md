@@ -38,6 +38,19 @@ senha curta, porque é a única que dá para digitar sem errar.
 Essas exigências valem para **senha nova**: no cadastro, na troca de senha e na criação de
 usuário pelo administrador. Ao **entrar**, sua senha atual continua valendo como está.
 
+## Senha digitada duas vezes
+
+Toda tela que **cria** uma senha pede que você a repita: criar conta, entrar por convite,
+trocar a senha e o cadastro de usuário feito pelo administrador. Enquanto as duas não forem
+iguais, o formulário não envia.
+
+> **É o único momento em que o erro dá para corrigir.** Uma senha nova é digitada às cegas e
+> só usada no próximo acesso — um caractere trocado aparece lá, quando ninguém mais sabe o
+> que foi digitado. No cadastro por convite não há nem "esqueci minha senha" para consertar.
+
+A tela de **entrar** não pede repetição: ali você está usando uma senha que já existe, e
+errar só custa tentar de novo.
+
 ## Entrar
 
 Toque em **Entrar**, informe e-mail e senha.
@@ -107,3 +120,7 @@ aparelho.
 ## Sair
 
 Ícone de saída, ao lado do tema no celular, ou no fim da barra lateral no computador.
+
+Sair leva à **página inicial do site**, não ao formulário de entrar. Quem saiu terminou o
+que vinha fazer; cair no login parece que a sessão expirou e convida a entrar de novo, que é
+o contrário do que você acabou de pedir.

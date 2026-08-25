@@ -411,6 +411,7 @@ async function lancamentosDasFaturas(
   inicio: Date,
   fim: Date,
   direcao: Direcao,
+  apenasMinhas: boolean,
 ) {
   // Fatura é sempre dívida de quem tem o cartão; do lado de receber não existe.
   if (direcao === 'RECEIVABLE') return [];
@@ -438,25 +439,58 @@ async function lancamentosDasFaturas(
       amount: true,
       categoryId: true,
       category: { select: { name: true, color: true } },
+      // As cotas dizem quanto daquela compra é de terceiro. Sem elas, o mercado de R$ 100
+      // que foi metade do Bruno pesaria R$ 100 no "em que EU gastei" — e a resposta certa
+      // é R$ 50.
+      cotas: { select: { amount: true } },
     },
   });
 
-  return lancamentos.map((lancamento) => ({
-    amount: lancamento.amount,
-    // Ninguém paga uma linha da fatura: ou a fatura foi quitada, e aí tudo que está nela
-    // foi pago, ou não. Ratear um pagamento parcial entre as compras inventaria uma
-    // precisão que não existe no extrato.
-    settledAmount: quitadas.has(lancamento.invoiceId) ? lancamento.amount : new Prisma.Decimal(0),
-    categoryId: lancamento.categoryId,
-    category: lancamento.category,
-  }));
+  return (
+    lancamentos
+      .map((lancamento) => {
+        const cheio = paraCentavos(lancamento.amount.toString());
+        const deTerceiros = somarCentavos(
+          lancamento.cotas.map((cota) => paraCentavos(cota.amount.toString())),
+        );
+        const valor = apenasMinhas ? cheio - deTerceiros : cheio;
+
+        return {
+          amount: new Prisma.Decimal(deCentavos(valor)),
+          // Ninguém paga uma linha da fatura: ou a fatura foi quitada, e aí tudo que está nela
+          // foi pago, ou não. Ratear um pagamento parcial entre as compras inventaria uma
+          // precisão que não existe no extrato.
+          settledAmount: quitadas.has(lancamento.invoiceId)
+            ? new Prisma.Decimal(deCentavos(valor))
+            : new Prisma.Decimal(0),
+          categoryId: lancamento.categoryId,
+          category: lancamento.category,
+        };
+      })
+      // A compra inteiramente repassada sai da lista em vez de virar uma linha de R$ 0,00: ela
+      // não é gasto meu, e uma categoria zerada só ocupa espaço dizendo nada.
+      .filter((lancamento) => paraCentavos(lancamento.amount.toString()) !== 0)
+  );
 }
 
+/**
+ * Quanto o mês gastou (ou recebeu) em cada categoria.
+ *
+ * `apenasMinhas` é o padrão porque a pergunta que a tela faz é "em que **eu** gastei". Uma
+ * compra rateada é dinheiro que passou pelo meu cartão mas é gasto de outra pessoa: contá-la
+ * inteira inflaria minha categoria de mercado com a feira do amigo, e o limite estouraria
+ * por um gasto que não é meu.
+ *
+ * Com `apenasMinhas` falso a compra conta cheia, para quem quer ver o movimento do cartão em
+ * vez do próprio consumo. Nos dois modos, dado de **outro usuário** nunca entra: o recorte
+ * são as fichas de quem pediu.
+ */
 export async function relatorioPorCategoria(
   prisma: PrismaClient,
   userId: string,
   mes: string,
   direcao: Direcao,
+  apenasMinhas = true,
 ) {
   const idsDasFichas = await fichasDoUsuario(prisma, userId);
   const inicio = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)) - 1, 1));
@@ -517,6 +551,7 @@ export async function relatorioPorCategoria(
     inicio,
     fim,
     direcao,
+    apenasMinhas,
   );
 
   for (const obrigacao of [...obrigacoes, ...lancamentosDoCartao]) {

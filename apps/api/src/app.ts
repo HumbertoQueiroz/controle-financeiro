@@ -22,6 +22,7 @@ import { entriesRoutes } from './modules/entries/entries.routes.js';
 import { participantesRoutes } from './modules/entries/participantes.routes.js';
 import { categoriesRoutes } from './modules/categories/categories.routes.js';
 import { accountsRoutes } from './modules/accounts/accounts.routes.js';
+import { fornecedoresRoutes } from './modules/fornecedores/fornecedores.routes.js';
 
 /**
  * Monta a aplicação sem escutar porta.
@@ -62,6 +63,7 @@ export async function buildApp() {
   await app.register(participantesRoutes);
   await app.register(categoriesRoutes);
   await app.register(accountsRoutes);
+  await app.register(fornecedoresRoutes);
 
   return app;
 }

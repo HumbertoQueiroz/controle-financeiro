@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import type { Pessoa } from '@controle/shared';
 import { api } from '@/lib/api';
+import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/campo';
+import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 
 /**
  * Escolhe uma pessoa da agenda, com cadastro na hora.
@@ -12,26 +14,29 @@ import { Input, Select } from '@/components/ui/campo';
  * no meio da fatura que o gasto foi do Bruno e ter de sair da tela para cadastrá-lo faria
  * perder tudo que já havia sido classificado.
  *
- * O padrão é "Meu" — na maioria das linhas a compra é de quem é dono do cartão, e obrigar
- * a escolher em cada uma seria trabalho repetido.
+ * A opção vazia é o apelido do próprio dono (o padrão é "Eu", trocável em Pessoas) — na
+ * maioria das linhas a compra é dele, e obrigar a escolher em cada uma seria trabalho
+ * repetido. Ela também traz a cor do dono, para reconhecer de relance quem é quem.
  */
 export function SeletorDePessoa({
   valor,
   aoMudar,
   rotulo,
-  rotuloVazio = 'Meu',
+  rotuloVazio,
 }: {
   valor: string | null;
   aoMudar: (pessoaId: string | null) => void;
   rotulo: string;
-  /** O que a opção vazia diz. "Meu" na fatura, "Ninguém" num lançamento à mão. */
+  /** Substitui o apelido do dono na opção vazia — "Ninguém" num lançamento à mão. */
   rotuloVazio?: string;
 }) {
   const clienteDeQuery = useQueryClient();
+  const { usuario } = useAutenticacao();
   const [cadastrando, setCadastrando] = useState(false);
   const [nome, setNome] = useState('');
 
   const pessoas = useQuery({ queryKey: ['pessoas'], queryFn: () => api.get<Pessoa[]>('/pessoas') });
+  const propria = pessoas.data?.find((pessoa) => pessoa.usuarioId === usuario?.id);
 
   const criar = useMutation({
     mutationFn: (nomeNovo: string) => api.post<Pessoa>('/pessoas', { nome: nomeNovo }),
@@ -81,30 +86,40 @@ export function SeletorDePessoa({
     );
   }
 
+  const escolhida = pessoas.data?.find((pessoa) => pessoa.id === valor);
+  // Rótulo explícito ("Ninguém") não tem cor — não é ninguém, não tem ponto de quem é.
+  const corDoVazio = rotuloVazio ? null : (propria?.cor ?? null);
+
   return (
-    <Select
-      aria-label={rotulo}
-      value={valor ?? ''}
-      onChange={(evento) => {
-        if (evento.target.value === '__nova__') {
-          setCadastrando(true);
-          return;
-        }
+    // O ponto fica fora do select: `option` nativo só renderiza texto. Ao lado, ele mostra
+    // a cor de quem está escolhido — a mesma cor que a fatura e o rateio usam.
+    <span className="flex items-center gap-2">
+      <PontoDeCor cor={escolhida?.cor ?? corDoVazio} />
 
-        aoMudar(evento.target.value || null);
-      }}
-    >
-      <option value="">{rotuloVazio}</option>
+      <Select
+        aria-label={rotulo}
+        value={valor ?? ''}
+        onChange={(evento) => {
+          if (evento.target.value === '__nova__') {
+            setCadastrando(true);
+            return;
+          }
 
-      {pessoas.data
-        ?.filter((pessoa) => pessoa.editavel)
-        .map((pessoa) => (
-          <option key={pessoa.id} value={pessoa.id}>
-            {pessoa.nome}
-          </option>
-        ))}
+          aoMudar(evento.target.value || null);
+        }}
+      >
+        <option value="">{rotuloVazio ?? propria?.nome ?? 'Eu'}</option>
 
-      <option value="__nova__">+ Cadastrar pessoa…</option>
-    </Select>
+        {pessoas.data
+          ?.filter((pessoa) => pessoa.editavel)
+          .map((pessoa) => (
+            <option key={pessoa.id} value={pessoa.id}>
+              {pessoa.nome}
+            </option>
+          ))}
+
+        <option value="__nova__">+ Cadastrar pessoa…</option>
+      </Select>
+    </span>
   );
 }

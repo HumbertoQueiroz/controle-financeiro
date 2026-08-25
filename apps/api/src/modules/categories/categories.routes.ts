@@ -102,6 +102,16 @@ export async function categoriesRoutes(app: FastifyInstance) {
         querystring: z.object({
           mes: mesDeReferenciaSchema,
           direcao: direcaoSchema.default('PAYABLE'),
+          /**
+           * Só o que é gasto meu (padrão), ou o movimento inteiro do cartão.
+           *
+           * Vem como string na querystring: `z.boolean()` recusaria `?apenasMinhas=false`,
+           * que é exatamente o que o switch da tela manda.
+           */
+          apenasMinhas: z
+            .enum(['true', 'false'])
+            .default('true')
+            .transform((valor) => valor === 'true'),
         }),
         response: { 200: relatorioPorCategoriaSchema },
       },
@@ -112,6 +122,7 @@ export async function categoriesRoutes(app: FastifyInstance) {
         request.usuario!.id,
         request.query.mes,
         request.query.direcao,
+        request.query.apenasMinhas,
       ),
   );
 }

@@ -1,6 +1,8 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AtualizarRecorrencia, CriarRecorrencia } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import { calcularDedupeHash } from '../../lib/dedupe.js';
+import { obterOuCriarFatura, sincronizarFatura } from '../cards/faturas.service.js';
 import { fichaDoUsuario } from './entries.service.js';
 
 type Transacao = Prisma.TransactionClient;
@@ -19,6 +21,8 @@ interface RecorrenciaDoBanco {
   startsOn: string;
   endsOn: string | null;
   active: boolean;
+  cardId?: string | null;
+  card?: { name: string } | null;
 }
 
 function paraSaida(recorrencia: RecorrenciaDoBanco, hoje = new Date()) {
@@ -35,6 +39,8 @@ function paraSaida(recorrencia: RecorrenciaDoBanco, hoje = new Date()) {
     ativa: recorrencia.active,
     categoriaId: recorrencia.categoryId ?? null,
     categoria: recorrencia.category?.name ?? null,
+    cartaoId: recorrencia.cardId ?? null,
+    cartao: recorrencia.card?.name ?? null,
     parcelasGeradas: recorrencia._count?.obligations ?? 0,
     // O próximo vencimento é o que responde "quando isso cai de novo", e é a informação
     // que falta numa lista de recorrências sem ela: o dia do mês sozinho não diz se a
@@ -87,10 +93,31 @@ export function vencimentoNoMes(mes: string, diaDoVencimento: number): Date {
   return new Date(Date.UTC(ano, numeroDoMes - 1, Math.min(diaDoVencimento, ultimoDia)));
 }
 
+/**
+ * Confirma que o cartão é de quem pediu.
+ *
+ * Devolve 404 e não 403 quando é de outro dono: responder "existe, mas não é seu" permite
+ * varrer ids para descobrir os cartões que há no sistema.
+ */
+async function garantirCartaoDoDono(prisma: PrismaClient, cartaoId: string, userId: string) {
+  const cartao = await prisma.creditCard.findFirst({
+    where: { id: cartaoId, ownerUserId: userId },
+    select: { id: true },
+  });
+
+  if (!cartao) throw new ErroNaoEncontrado('Cartão não encontrado');
+
+  return cartao;
+}
+
 export async function listar(prisma: PrismaClient, userId: string) {
   const recorrencias = await prisma.recurrence.findMany({
     where: { ownerUserId: userId },
-    include: { category: { select: { name: true } }, _count: { select: { obligations: true } } },
+    include: {
+      category: { select: { name: true } },
+      card: { select: { name: true } },
+      _count: { select: { obligations: true } },
+    },
     orderBy: [{ active: 'desc' }, { description: 'asc' }],
   });
 
@@ -104,6 +131,8 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarRe
 
   const ficha = await fichaDoUsuario(prisma, userId);
 
+  if (dados.cartaoId) await garantirCartaoDoDono(prisma, dados.cartaoId, userId);
+
   const recorrencia = await prisma.recurrence.create({
     data: {
       ownerUserId: userId,
@@ -111,14 +140,22 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarRe
       direction: dados.direcao,
       description: dados.descricao,
       amount: dados.valor,
-      paymentMethod: dados.formaDePagamento,
+      // Assinatura no cartão é cobrada no cartão, e a forma de pagamento tem de dizer isso:
+      // ela é o eixo por que a home separa os blocos de a pagar, e uma assinatura marcada
+      // como dinheiro apareceria no bloco errado.
+      paymentMethod: dados.cartaoId ? 'CREDIT_CARD' : dados.formaDePagamento,
       counterpartyLabel: dados.contraparte ?? null,
       dayOfMonth: dados.diaDoVencimento,
       startsOn: dados.inicioEm,
       endsOn: dados.fimEm ?? null,
       categoryId: dados.categoriaId ?? null,
+      cardId: dados.cartaoId ?? null,
     },
-    include: { category: { select: { name: true } }, _count: { select: { obligations: true } } },
+    include: {
+      category: { select: { name: true } },
+      card: { select: { name: true } },
+      _count: { select: { obligations: true } },
+    },
   });
 
   return paraSaida(recorrencia);
@@ -143,6 +180,8 @@ export async function atualizar(
     throw new ErroDeRegra('O fim da vigência não pode ser antes do início');
   }
 
+  if (dados.cartaoId) await garantirCartaoDoDono(prisma, dados.cartaoId, userId);
+
   const recorrencia = await prisma.recurrence.update({
     where: { id },
     data: {
@@ -154,8 +193,18 @@ export async function atualizar(
       ...(dados.fimEm !== undefined && { endsOn: dados.fimEm || null }),
       ...(dados.ativa !== undefined && { active: dados.ativa }),
       ...(dados.categoriaId !== undefined && { categoryId: dados.categoriaId || null }),
+      ...(dados.cartaoId !== undefined && {
+        cardId: dados.cartaoId,
+        // Passar a ser cobrada no cartão muda a forma de pagamento junto, senão a assinatura
+        // ficaria no bloco de dinheiro da home cobrando numa fatura.
+        ...(dados.cartaoId && { paymentMethod: 'CREDIT_CARD' as const }),
+      }),
     },
-    include: { category: { select: { name: true } }, _count: { select: { obligations: true } } },
+    include: {
+      category: { select: { name: true } },
+      card: { select: { name: true } },
+      _count: { select: { obligations: true } },
+    },
   });
 
   return paraSaida(recorrencia);
@@ -182,6 +231,27 @@ export async function excluir(prisma: PrismaClient, id: string, userId: string) 
     await tx.obligation.deleteMany({
       where: { recurrenceId: id, settledAmount: 0, dueDate: { gt: new Date() } },
     });
+
+    // As projeções na fatura seguem a mesma regra, e por isso saem também: são previsão de
+    // uma cobrança que não vai mais acontecer, e deixá-las manteria a assinatura cancelada
+    // pesando no orçamento dos próximos meses.
+    //
+    // Só as **projetadas**: a linha que já veio de extrato é cobrança real e fica, senão
+    // cancelar a Netflix hoje mudaria o total de uma fatura que já foi conferida.
+    const projecoes = await tx.invoiceEntry.findMany({
+      where: { recurrenceId: id, projected: true, date: { gt: new Date() } },
+      select: { id: true, invoiceId: true },
+    });
+
+    if (projecoes.length > 0) {
+      await tx.invoiceEntry.deleteMany({
+        where: { id: { in: projecoes.map((projecao) => projecao.id) } },
+      });
+
+      for (const faturaId of new Set(projecoes.map((projecao) => projecao.invoiceId))) {
+        await sincronizarFatura(tx, faturaId);
+      }
+    }
 
     await tx.recurrence.update({ where: { id }, data: { active: false } });
   });
@@ -226,6 +296,7 @@ export async function gerarParcelasDoMes(
       startsOn: true,
       endsOn: true,
       categoryId: true,
+      cardId: true,
     },
   });
 
@@ -233,8 +304,17 @@ export async function gerarParcelasDoMes(
 
   if (vigentes.length === 0) return 0;
 
+  // A assinatura cobrada no cartão não é obrigação avulsa: ela é uma linha da fatura daquele
+  // cartão. Duas coisas seriam duas cobranças do mesmo streaming no mesmo mês.
+  const noCartao = vigentes.filter((recorrencia) => recorrencia.cardId !== null);
+  const avulsas = vigentes.filter((recorrencia) => recorrencia.cardId === null);
+
+  const projetadas = await projetarNaFatura(prisma, noCartao, mes);
+
+  if (avulsas.length === 0) return projetadas;
+
   const { count } = await prisma.obligation.createMany({
-    data: vigentes.map((recorrencia) => ({
+    data: avulsas.map((recorrencia) => ({
       ...(recorrencia.direction === 'RECEIVABLE'
         ? { creditorId: recorrencia.personId, debtorId: null }
         : { debtorId: recorrencia.personId, creditorId: null }),
@@ -252,5 +332,83 @@ export async function gerarParcelasDoMes(
     skipDuplicates: true,
   });
 
-  return count;
+  return count + projetadas;
+}
+
+/**
+ * Lança as assinaturas do mês como linhas **projetadas** da fatura do cartão.
+ *
+ * Projetada e não confirmada: a cobrança ainda não apareceu em extrato nenhum. O valor entra
+ * no total da fatura — e portanto no **previsto** do mês — enquanto o `settledAmount` da
+ * obrigação da fatura segue onde estava, que é o **realizado**. É esse par que responde
+ * "quanto do mês que vem já está comprometido" antes de o extrato existir.
+ *
+ * Idempotente pelo único (fatura, recorrência) no banco somado a `skipDuplicates`: abrir o
+ * orçamento duas vezes não cobra a Netflix duas vezes, nem sob concorrência entre duas abas.
+ *
+ * A data é o vencimento da assinatura no mês, e não a data de fechamento da fatura: é o dia
+ * em que a cobrança de fato cai, e é por ele que a linha se ordena junto das compras reais.
+ */
+async function projetarNaFatura(
+  prisma: PrismaClient | Transacao,
+  recorrencias: {
+    id: string;
+    cardId: string | null;
+    description: string;
+    amount: Prisma.Decimal;
+    dayOfMonth: number;
+    categoryId: string | null;
+  }[],
+  mes: string,
+): Promise<number> {
+  if (recorrencias.length === 0) return 0;
+
+  const cartoes = await prisma.creditCard.findMany({
+    where: { id: { in: recorrencias.map((recorrencia) => recorrencia.cardId!) } },
+    select: { id: true, closingDay: true, dueDay: true },
+  });
+
+  const porId = new Map(cartoes.map((cartao) => [cartao.id, cartao]));
+  let criadas = 0;
+
+  for (const recorrencia of recorrencias) {
+    const cartao = porId.get(recorrencia.cardId!);
+
+    // Cartão apagado deixa a assinatura sem destino. O `onDelete: SetNull` já a devolve para
+    // avulsa, então isto só cobre a corrida entre a leitura e a exclusão.
+    if (!cartao) continue;
+
+    const fatura = await obterOuCriarFatura(prisma as Transacao, cartao.id, mes, cartao);
+    const data = vencimentoNoMes(mes, recorrencia.dayOfMonth);
+
+    const { count } = await prisma.invoiceEntry.createMany({
+      data: [
+        {
+          invoiceId: fatura.id,
+          date: data,
+          description: recorrencia.description,
+          amount: recorrencia.amount,
+          projected: true,
+          recurrenceId: recorrencia.id,
+          categoryId: recorrencia.categoryId,
+          dedupeHash: calcularDedupeHash({
+            cartaoId: cartao.id,
+            mesDeReferencia: mes,
+            data,
+            descricao: recorrencia.description,
+            valor: recorrencia.amount.toString(),
+            ocorrencia: 0,
+          }),
+        },
+      ],
+      skipDuplicates: true,
+    });
+
+    if (count === 0) continue;
+
+    criadas += count;
+    await sincronizarFatura(prisma as Transacao, fatura.id);
+  }
+
+  return criadas;
 }

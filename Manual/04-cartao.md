@@ -11,7 +11,13 @@ Em **Cartões**, toque em **Novo cartão**.
 | **4 últimos dígitos**    | Opcional, para diferenciar dois cartões parecidos     |
 | **Dia de fechamento**    | O dia em que a fatura fecha                           |
 | **Dia de vencimento**    | O dia em que a fatura vence                           |
+| **Cor**                  | Opcional. Em branco, o sistema escolhe                |
 | **Cartão compartilhado** | Marque se outras pessoas usam este cartão             |
+
+A **cor** aparece como um ponto ao lado do cartão na lista e no dashboard. Serve ao mesmo que
+a cor das pessoas: reconhecer qual cartão é qual sem ler o nome inteiro. O sistema gira uma
+paleta de 24 pela ordem de cadastro, então dois cartões cadastrados em seguida nunca saem
+iguais.
 
 > **Segurança:** o sistema guarda **apenas os quatro últimos dígitos**. Número completo, CVV
 > e validade não existem em campo nenhum, nem em log. Não há como um vazamento daqui virar
@@ -56,6 +62,22 @@ Toque no cartão. Cada fatura mostra o mês, a situação (**em aberto**, **fech
 
 Tocar numa fatura abre os lançamentos dela.
 
+### A ordem da lista
+
+A **próxima fatura** vem sozinha no topo, em destaque. É a pergunta que traz alguém a esta
+tela: quanto vou pagar agora.
+
+Abaixo dela, duas seções que **nascem fechadas**, cada uma dizendo quantas faturas guarda:
+
+- **Próximas faturas** — os meses à frente, do mais próximo ao mais distante.
+- **Faturas antigas** — o histórico, da mais recente para trás.
+
+> **Uma fatura vencida e não paga é a próxima fatura**, e aparece no destaque mesmo que já
+> exista a do mês seguinte. Ela é o que você tem de pagar primeiro; esconder no histórico
+> para dar destaque à do mês que vem seria mostrar a conta errada.
+
+Com o cartão em dia — todas pagas —, o destaque fica com a última fatura fechada.
+
 ## Importar a fatura
 
 Toque em **Importar CSV**. A importação tem três etapas, e **nada é gravado antes de você
@@ -86,13 +108,23 @@ conferir com o extrato do banco antes de confirmar.
 
 As compras avulsas que ainda não estão nesta fatura. Para cada uma:
 
-- **Quem paga** — o padrão é **Meu**. Escolha a pessoa quando o gasto foi de outra pessoa,
+- **Quem paga** — o padrão é o seu apelido, **Eu** de fábrica e trocável em
+  [Pessoas](#seu-apelido-e-sua-cor). Escolha a pessoa quando o gasto foi de outra pessoa,
   ou use **+ Cadastrar pessoa…** para criar na hora, sem sair da tela.
+- **Ratear** — ao lado de "Quem paga", quando a compra foi dividida entre **várias** pessoas.
+  Abre o mesmo painel de rateio da fatura: dividir igual ou digitar valores. Com o rateio
+  lançado, o "Quem paga" único sai de cena — uma compra dividida entre três não tem um
+  responsável, tem três cotas. **Editar rateio** volta ao painel; desfazê-lo lá traz o
+  "Quem paga" de volta.
 - **Fatura** — vem preenchida com o mês que você escolheu na tela anterior, para todas as
   linhas. Se você trocar a de alguma, o rótulo avisa **"difere do mês escolhido"**.
 - **Categoria** — em que se gastou. Opcional, e é aqui que vale a pena: duas semanas depois,
   "PG \*IFD" não diz nada a ninguém. Falta uma categoria? **+ Cadastrar categoria…** cria na
   hora, sem sair da tela e sem perder o que você já classificou.
+
+Ao lado de **Quem paga** e de **Categoria** aparece um ponto com a cor de quem está
+escolhido — a mesma cor que você vê na fatura, no rateio e na lista de pessoas. É o que
+permite conferir trinta linhas de relance, sem ler cada nome.
 
 Se você já classificou uma compra com a mesma descrição, a categoria dela **já vem
 escolhida**. Quem classificou "Uber" uma vez não deveria decidir de novo todo mês.
@@ -194,7 +226,7 @@ e as que ficarem sem nenhum lançamento saem da lista.
 > **As outras importações continuam como estão.** Se você importou agosto e depois setembro,
 > desfazer agosto não leva setembro junto.
 
-Um caso é recusado: quando **alguém já pagou um repasse** daquela importação. Apagar o
+Um caso é recusado: quando **alguém já pagou uma cota do rateio** daquela importação. Apagar o
 título sumiria com o registro de um dinheiro que trocou de mãos. Estorne o pagamento antes.
 
 ## Importar a mesma fatura várias vezes
@@ -205,13 +237,71 @@ O sistema reconhece o que já entrou e acrescenta só o que é novo. Duas compra
 mesmo dia — dois cafés de R$ 12 — continuam sendo duas: elas não são confundidas uma com a
 outra.
 
-## Marcar um gasto como de outra pessoa depois
+## Dar um apelido ao fornecedor
 
-Abra a fatura e use a coluna **Repassado a** de cada lançamento.
+O extrato traz "PG \*LOUNGEBAR 04" e você quer ler "Lounge Bar". Na fatura, toque no nome do
+lançamento e escreva o apelido.
 
-Escolher uma pessoa cria a conta a receber; voltar para **Ninguém** cancela essa cobrança.
-O cancelamento não apaga o registro — se já houve pagamento parcial, apagar sumiria com o
-dinheiro que trocou de mãos.
+**Vale para todas as compras daquele lugar**, passadas e futuras — o apelido é do fornecedor,
+não da linha. A descrição do banco continua embaixo, em letra menor: é ela que aparece no
+extrato, e sem ela a conferência ficaria impossível.
 
-**Estorno não pode ser repassado.** Estorno é crédito, não gasto: repassá-lo criaria uma
-cobrança invertida, com a outra pessoa tendo a receber por uma compra que não fez.
+Apelido vazio volta a mostrar só a descrição original. Variação de espaço e maiúscula não
+cria fornecedor novo: "UBER TRIP" e "Uber Trip" são o mesmo.
+
+### A classificação aprende com o valor
+
+Quando você classifica uma compra, o sistema guarda o par **fornecedor + valor**. Na próxima
+importação, uma compra parecida já vem classificada — e a linha diz por quê.
+
+> **No mesmo bar, R$ 10 é o refrigerante de sempre e R$ 180 é o jantar de aniversário.** Por
+> isso a sugestão olha o valor, e não só o nome: se ela desse a mesma categoria às duas, você
+> desmarcaria uma — e sugestão que se desmarca é pior que nenhuma.
+
+Valores contam como "parecidos" quando diferem menos de 25% ou de R$ 3, o que for maior.
+Também vem sugerido **quem pagou** compras parecidas ali.
+
+Se preferir, defina uma **categoria padrão** para o fornecedor: ela vale quando nenhuma compra
+de valor parecido diz outra coisa.
+
+## Corrigir a categoria de um lançamento
+
+A fatura tem uma coluna **Categoria**, e ela é editável: toque nela e escolha outra. Serve
+para o que a importação classificou errado ou deixou sem categoria — sem isso, corrigir um
+"Outros" exigiria reimportar a fatura inteira.
+
+A coluna também é a resposta de "em que este mês foi gasto": categoria em branco não entra em
+gráfico nem em limite, e uma fatura cheia de "Sem categoria" faz o orçamento mentir.
+
+## Ratear um gasto entre pessoas
+
+Dá para ratear em dois momentos: **na importação**, pelo botão **Ratear** ao lado de "Quem
+paga", ou **depois**, na fatura. É o mesmo painel e a mesma conta nos dois lugares.
+
+Na fatura, toque na coluna **Rateio** do lançamento. Dois modos:
+
+| Modo                | Quando usar                                      |
+| ------------------- | ------------------------------------------------ |
+| **Dividir igual**   | A pizza entre quatro. O sistema faz a conta      |
+| **Digitar valores** | As partes são diferentes e só você sabe quanto é |
+
+Em **Quem divide**, toque nos nomes. O selecionado ganha borda e fundo destacados — é a linha
+inteira que responde ao toque, não uma caixinha ao lado dela.
+
+**Você aparece na lista junto dos outros**, com o seu apelido. Selecionado, R$ 30 entre você e
+dois amigos dá R$ 10 para cada e só os R$ 20 deles viram cobrança. Desmarcando o seu nome, a
+compra inteira é deles — o presente que você comprou pelos três.
+
+No modo de digitar valores o seu nome não é clicável: a sua parte é **o que sobra** depois das
+cotas, e não um valor que se digita. Se as cotas somam a compra inteira, sua parte é zero.
+
+> **A sua parte nunca é uma cobrança.** Ninguém deve a si mesmo. O painel mostra a soma das
+> cotas e a sua parte lado a lado, para você conferir antes de confirmar.
+
+O sistema recusa cotas que somem **mais** que a compra: o excedente não existe.
+
+**Desfazer** desmarca todos e cancela as cobranças. O cancelamento não apaga o registro — se
+já houve pagamento parcial, apagar sumiria com o dinheiro que trocou de mãos.
+
+**Estorno não pode ser rateado.** Estorno é crédito, não gasto: ratear um valor negativo
+criaria cobranças invertidas, com a outra pessoa tendo a receber por uma compra que não fez.
