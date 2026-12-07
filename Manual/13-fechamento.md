@@ -72,6 +72,19 @@ A diferença aparece no cartão. Uma compra de 3 de agosto entra na fatura que v
 setembro — só o vencimento não responde "que gasto foi esse?", que é a pergunta de quem está
 com a folha na mão.
 
+### O apelido do fornecedor
+
+Compra de cartão que você renomeou na fatura aparece pelo **apelido**, em destaque, com a
+**descrição do banco logo abaixo**, em letra menor. Se você deu o apelido "Mercadinho" a
+"PG \*MERCADO SAO JOAO 04", a linha mostra "Mercadinho" e, embaixo, o texto original.
+
+A descrição do banco não some porque é ela que está no extrato: quem confere o papel contra a
+fatura precisa achar a mesma linha. Lançamento sem apelido, ou que não veio de cartão, mostra
+só a descrição, como antes.
+
+O apelido é o do **dono do cartão**, e vale também no histórico de fechamentos: renomear hoje
+muda o nome de fechamentos antigos, a descrição gravada no dia continua embaixo.
+
 ### De qual cartão veio, e de qual fatura
 
 Lançamento que nasceu de fatura mostra **o cartão e o mês da fatura** — "Nubank · fatura de

@@ -23,6 +23,57 @@ iguais.
 > e validade não existem em campo nenhum, nem em log. Não há como um vazamento daqui virar
 > fraude no seu cartão.
 
+## Quanto ainda dá para gastar
+
+No cadastro do cartão há um campo **Limite**, opcional. Preenchido, a lista de cartões e a tela
+de cada um passam a mostrar:
+
+- **Fatura atual** — o valor da fatura do mês, em destaque, sempre. É a conta que você vai
+  pagar. Se houver assinatura projetada, ela aparece logo abaixo como "+ previsto". Se o
+  cartão ainda não tem fatura importada para o mês, a fatura atual aparece **zerada**, com o
+  aviso de que falta importar o CSV — a tela não mostra uma fatura de mês passado no lugar.
+- **Em aberto** — o que ficou sem pagar de faturas **anteriores** à atual, com o mês da fatura
+  quando é só uma. A linha só aparece quando há algo atrasado.
+- **Em parcelas a vencer** — o que já está contratado e vai ser cobrado nos próximos meses.
+- **Disponível** — o limite menos tudo o que o banco já cobrou e você não pagou, ou seja, a
+  fatura atual mais o que está em aberto. A barra mostra quanto do limite isso representa.
+
+Se a fatura do mês passado ficou sem baixa, ela aparece em "em aberto" e continua tomando
+limite. Dar a baixa nela devolve o limite.
+
+O limite total não é repetido nessas telas; ele está no cadastro do cartão.
+
+O **usado** conta o que o banco já cobrou e você ainda não pagou. Na fatura atual, as
+parcelas do mês já entram: elas são parte da conta que você vai pagar. Parcelas de meses
+seguintes e assinatura projetada ficam de fora: o banco não cobrou nenhuma das duas, e
+contá-las faria o disponível parecer menor do que o cartão de fato aceita hoje.
+
+As parcelas a vencer aparecem **ao lado** do disponível, e não descontadas dele. Elas não
+tomam limite agora, mas vão tomar — R$ 7.000 disponíveis com R$ 5.000 de parcelas contratadas
+é uma folga bem menor do que o primeiro número sugere, e essa é a conta que ninguém faz de
+cabeça.
+
+Pagar a fatura devolve o limite. Estourar mostra **quanto passou**, em vermelho, em vez de
+parar no zero.
+
+Sem limite cadastrado o app simplesmente não fala de limite — cadastrar um cartão não precisa
+de uma ida ao app do banco.
+
+### De quem é o que está tomado
+
+Num cartão compartilhado, abaixo do limite aparece **quanto é de cada pessoa — você inclusive**,
+do maior para o menor, com a cor de cada uma. A sua linha vem em destaque. Na lista de cartões,
+isso vira uma segunda linha compacta, com a bolinha colorida, o nome e o valor de cada um.
+
+São duas perguntas diferentes: o limite diz quanto ainda dá para gastar, e a divisão diz de
+quem é o que já foi. R$ 3.029,62 em faturas abertas das quais R$ 2.800 são de outra pessoa não
+aperta o seu mês, e o número sozinho não conta isso.
+
+Os valores são as **cotas** de cada um, os mesmos do fechamento dela. A fatura quitada sai da
+divisão junto com o limite: paga, ela deixa de tomar crédito de todo mundo.
+
+Cartão que ninguém dividiu não ganha lista — um item só para dizer que é todo seu é ruído.
+
 ## Editar um cartão
 
 Toque no **lápis** ao lado do cartão na lista. Todos os campos do cadastro podem ser
@@ -62,12 +113,17 @@ Toque no cartão. Cada fatura mostra o mês, a situação (**em aberto**, **fech
 
 Tocar numa fatura abre os lançamentos dela.
 
-Cada fatura mostra **dois valores**: o que já foi lançado, em destaque, e o previsto logo
+Cada fatura mostra **dois valores**: o **confirmado**, em destaque, e o **previsto** logo
 abaixo, menor.
 
-O total sozinho mentia por omissão nos meses à frente. A fatura de dezembro é quase toda
-parcela futura, e um número grande dava a entender que o cartão já cobrou aquilo — quem
-confere com o extrato do banco precisa saber qual das duas partes comparar.
+Confirmado é tudo com que você já pode contar: as compras que apareceram no extrato **e as
+parcelas futuras dos parcelamentos**. A parcela 4/10 do sofá ainda não veio em extrato
+nenhum, mas foi contratada — ela vai ser cobrada, naquele valor, e tratá-la como dúvida seria
+subestimar a fatura do mês que vem.
+
+Previsto é o que ainda é **aposta**: a assinatura recorrente projetada. O corte de cabelo do
+mês que vem pode não acontecer, ou não ser pago no cartão — e é essa diferença que decide se
+dá para contar com o dinheiro.
 
 O previsto some quando não há nenhum.
 
@@ -76,16 +132,19 @@ O previsto some quando não há nenhum.
 A **próxima fatura** vem sozinha no topo, em destaque. É a pergunta que traz alguém a esta
 tela: quanto vou pagar agora.
 
-Abaixo dela, duas seções que **nascem fechadas**, cada uma dizendo quantas faturas guarda:
+Qual é ela segue a **regra da virada do dia 5**, a mesma do dashboard e do mês da importação:
+até o dia 5 o destaque é a fatura do mês corrente; do dia 6 em diante, a do mês seguinte —
+a deste mês já venceu, e o que se paga agora é a próxima.
 
-- **Próximas faturas** — os meses à frente, do mais próximo ao mais distante.
-- **Faturas antigas** — o histórico, da mais recente para trás.
+Abaixo dela, duas seções, cada uma dizendo quantas faturas guarda:
 
-> **Uma fatura vencida e não paga é a próxima fatura**, e aparece no destaque mesmo que já
-> exista a do mês seguinte. Ela é o que você tem de pagar primeiro; esconder no histórico
-> para dar destaque à do mês que vem seria mostrar a conta errada.
+- **Próximas faturas** — os meses à frente, do mais próximo ao mais distante. Nasce fechada.
+- **Faturas anteriores** — o histórico, da mais recente para trás. **Nasce aberta**: uma
+  fatura que ainda aparece aqui em aberto é, quase sempre, a que ficou sem o pagamento
+  importado, e isso é o oposto de detalhe a esconder.
 
-Com o cartão em dia — todas pagas —, o destaque fica com a última fatura fechada.
+Não havendo fatura no mês do destaque, ele fica com a mais próxima à frente; não havendo
+nenhuma à frente, com a mais recente que existir.
 
 ## Importar a fatura
 
@@ -110,8 +169,73 @@ O sistema lê o arquivo e mostra o que encontrou, separado em seções que abrem
 **O que precisa da sua decisão já vem aberto**; o que é só informação vem fechado, com a
 quantidade e o total ao lado. Toque no título para abrir.
 
-Ao final, o **Resumo**: quanto soma cada seção e quanto a fatura vai ficar. É o número para
-conferir com o extrato do banco antes de confirmar.
+Ao final, o **Resumo**, com dois números lado a lado:
+
+- **Total do arquivo** — a soma das quatro seções. É o que se compara com o valor que o banco
+  imprime no topo da fatura.
+- **Como a fatura fica** — o que já está gravado nesta fatura mais o que vai entrar agora.
+
+Batendo, o sistema diz "a fatura vai bater com o arquivo". Divergindo, os dois números ficam
+**vermelhos** e aparece a diferença.
+### Como as faturas são nomeadas
+
+Uma fatura tem **dois** meses, e o app diz os dois: `Venc. novembro · ref. outubro de 2026`.
+
+- **Vencimento** é o mês em que você **paga**. É por ele que a fatura é nomeada, como o banco
+  faz: a que você paga em setembro é "a fatura de setembro".
+- **Referência** é o mês em que ela **fecha** — o das compras.
+
+Eles quase nunca são o mesmo. Um cartão que fecha dia 30 e vence dia 6 fecha a fatura de
+setembro em **30/08** e cobra em **06/09** — o fechamento vem no mês anterior. Só um cartão
+cujo dia de fechamento vem **antes** do de vencimento (fecha dia 9, vence dia 10) tem os dois
+no mesmo mês, e aí o app mostra um mês só.
+
+Na importação, o mês que você escolhe é o de **referência**, e embaixo do campo o app diz em
+que mês aquela fatura vence.
+
+### "Este arquivo parece ser a fatura de outro mês"
+
+O extrato não diz de que fatura ele é. A data da compra não serve — o de novembro traz compras
+de outubro — e o nome do arquivo é a data em que você o baixou. Quem sabe são as **parcelas**:
+se o sistema já projetou a parcela 6 de um parcelamento para novembro, um extrato que traz a
+parcela 6 é o de novembro.
+
+Quando as parcelas conhecidas do arquivo discordam do mês que você escolheu, aparece um aviso
+com um botão para **reler o mesmo arquivo no mês certo** — sem precisar escolher o arquivo de
+novo.
+
+Seguir mesmo assim é permitido: o aviso diz o que acontece se você seguir. As parcelas ficam
+onde já estão, e a fatura escolhida recebe só o resto — foi isso que gerou uma "diferença de
+R$ 1.054,34 a menos na fatura" que não era erro nenhum, só o mês trocado.
+
+O sistema só opina quando a **maioria** das parcelas concorda. Uma sozinha discordando é mais
+provavelmente um parcelamento cadastrado com o mês de início errado do que o extrato inteiro
+no lugar errado.
+
+> **Antes de investigar uma divergência, confira se está importando o extrato mais novo.** O
+> banco reexporta a fatura várias vezes ao longo do mês, e um arquivo de ontem soma diferente
+> do que o aplicativo mostra hoje — compras novas, estornos e correções de centavo entram
+> entre uma exportação e outra. Baixar de novo resolve a maioria dos casos.
+
+#### Quando a diferença é de verdade
+
+Duas coisas explicam quase toda divergência real, e o sistema mostra as duas:
+
+- **"N compras tiveram a data ou o valor corrigidos pelo banco"** — o banco lança a compra
+  como pendente numa data e a reexporta com outra quando ela liquida, às vezes acertando
+  centavos. O sistema reconhece que é a mesma compra e **atualiza** a que já está lá, em vez
+  de lançar duas vezes. Não há nada a fazer: é só o aviso de que a fatura não vai crescer o
+  tanto que a lista de novidades sugere.
+- **"N na fatura e fora deste arquivo"** — o que está gravado na fatura e não veio no arquivo.
+  Quase sempre é uma compra que o banco **cancelou** e removeu do extrato. Confira e apague
+  pela tela da fatura, se for o caso.
+
+**A importação nunca apaga nada por conta própria.** Um extrato parcial, ou o do cartão
+errado, destruiria a fatura inteira se pudesse — quem decide o que sai é você.
+
+Uma parcela que o extrato traz mas que o sistema colocou em outra fatura vira uma nota abaixo
+do resumo, dizendo quantas são e quanto somam. Ela conta no total do arquivo e não nesta
+fatura, e é isso que a nota explica.
 
 #### Novos lançamentos
 
@@ -175,8 +299,14 @@ compromisso inteiro aparecer no seu orçamento, em vez de surgir como surpresa a
 Parcelas de compras que o sistema já conhece. **Não serão lançadas de novo** — elas já
 foram criadas quando o parcelamento apareceu pela primeira vez.
 
-Esta seção existe só para você entender por que aquelas linhas do extrato não estão sendo
-importadas. Sem ela, pareceria que o sistema perdeu parte do arquivo.
+Mas elas não são ignoradas: ao confirmar, a parcela deixa de ser **previsto** e passa a
+**realizado**, com a data e o valor que o banco de fato cobrou. Quando o parcelamento entrou,
+o sistema escreveu nos meses seguintes o que esperava ser cobrado; o extrato é a cobrança de
+verdade, e é ele que vale. Se o banco cobrou R$ 66,15 onde a previsão dizia R$ 66,13, a
+parcela passa a valer R$ 66,15.
+
+Esta seção existe para você entender por que aquelas linhas do extrato não aparecem entre as
+novidades. Sem ela, pareceria que o sistema perdeu parte do arquivo.
 
 #### Pagamento da fatura anterior
 
@@ -221,40 +351,101 @@ problema só apareceria quando o total da fatura não batesse com o do banco.
 
 Mostra o que aconteceu:
 
-| Número                         | Significado                           |
-| ------------------------------ | ------------------------------------- |
-| **Lançamentos novos**          | Entraram agora                        |
-| **Já existiam**                | Reconhecidos e não duplicados         |
-| **Parcelamentos criados**      | Com a quantidade de parcelas geradas  |
-| **Pagamentos registrados**     | Baixas na fatura anterior             |
-| **Faturas anteriores criadas** | Pelo "registrar como saldo anterior"  |
-| **Pagamentos ignorados**       | Por escolha sua, ou fatura não aberta |
-| **Faturas afetadas**           | Cada mês tocado e o total dele        |
+| Número                                    | Significado                                        |
+| ----------------------------------------- | -------------------------------------------------- |
+| **Lançamentos novos**                     | Entraram agora                                     |
+| **Já existiam**                           | Reconhecidos e não duplicados                      |
+| **Corrigidos pelo banco**                 | Data ou valor que o banco mudou depois de exportar |
+| **Parcelas que deixaram de ser previsto** | Confirmadas por este extrato                       |
+| **Parcelamentos criados**                 | Com a quantidade de parcelas geradas               |
+| **Pagamentos registrados**                | Baixas na fatura anterior                          |
+| **Apagados por não constarem do extrato** | O que você marcou na conferência                   |
+| **Faturas anteriores criadas**            | Pelo "registrar como saldo anterior"               |
+| **Pagamentos ignorados**                  | Por escolha sua, ou fatura não aberta              |
+| **Faturas afetadas**                      | Cada mês tocado, com o mesmo valor da lista de faturas e, abaixo, o "+ previsto" (assinatura que o extrato ainda não trouxe) |
+
+## Quando a fatura fica paga
+
+A fatura vira **Paga** assim que você dá baixa no título dela em contas a pagar. Não precisa
+fazer mais nada na tela do cartão.
+
+Baixa **parcial** não muda o status: enquanto faltar valor, a fatura segue **Em aberto**.
+Estornar a baixa devolve a fatura para aberta.
+
+## O valor que aparece em contas a pagar
+
+A fatura vira um título em **Contas a pagar**, e ele mostra dois números — os mesmos da lista
+de faturas do cartão:
+
+- em cima, **o que o banco vai cobrar**;
+- abaixo, **"+ X previsto"**, quando ainda há assinatura projetada naquele mês.
+
+**Depois que o extrato daquela fatura é importado, o previsto sai do título.** Se você tem
+uma assinatura de R$ 40,00 projetada em setembro e o extrato do banco fechou sem ela, o
+título passa a cobrar só o que veio no extrato. A linha continua aparecendo na fatura como
+previsto — ela não some, só deixa de ser dívida daquele mês.
+
+Isso existe para o título **quitar**. Antes, a fatura pedia R$ 3.636,73, o banco cobrava
+R$ 3.596,73, e o pagamento deixava R$ 40,00 em aberto para sempre — a fatura nunca ficava
+paga.
+
+Enquanto o extrato não chega, o previsto continua no título: é o que faz o compromisso do mês
+que vem aparecer no seu orçamento em vez de surgir como surpresa. A **parcela** de um
+parcelamento nunca sai do título, com extrato ou sem: ela já foi contratada e vai ser cobrada.
 
 ## Realizados e previstos, em seções separadas
 
-Ao abrir uma fatura, o **resumo no topo** repete os mesmos números da lista de faturas: já
-lançado, previsto e o total que os dois formam.
+Ao abrir uma fatura, o **resumo no topo** repete os mesmos números da lista de faturas:
+confirmado, previsto e o total que os dois formam.
 
 Abaixo dele, a fatura mostra dois blocos, cada um com o próprio total:
 
-- **Já lançados no cartão** — as compras que apareceram no extrato.
-- **Previstos** — parcelas futuras e assinaturas recorrentes que ainda não chegaram no
-  extrato.
+- **Confirmados** — as compras do extrato e as parcelas já contratadas.
+- **Previstos** — as assinaturas projetadas para aquele mês.
 
-Os previstos entram no total da fatura de propósito, para o orçamento não ser surpreendido
-pela parcela do mês que vem. Mas eles **não foram cobrados ainda**: numa lista só, a fatura
-parecia cobrar hoje o que só vai cobrar depois, e conferir contra o extrato do banco dava uma
-diferença sem explicação na tela.
+A separação não é "veio no extrato ou não", é **"posso deixar de pagar isso?"**. A parcela do
+mês que vem não veio no extrato e mesmo assim é certa; a assinatura projetada é a aposta de
+que o mês repete o passado. Os previstos entram no total da fatura para o orçamento não ser
+surpreendido, mas são o único pedaço que ainda pode mudar.
 
 O total de cada bloco é o que faz a separação valer: sem ele, saber quanto da fatura é
 previsão exigiria somar as linhas à mão — que é justamente a conta que se quer fazer com o
 extrato ao lado.
 
-Quando o extrato chega, a linha prevista **vira** a linha real, com o valor de verdade. Ela
-não é lançada duas vezes.
+Quando o extrato chega, a linha projetada — parcela ou assinatura — **vira** a linha real,
+com o valor de verdade. Ela não é lançada duas vezes.
+
+## Filtrar a fatura
+
+Uma fatura de sessenta linhas responde mal a "quanto o Bruno me deve neste mês" e a "quanto
+foi de mercado". Acima do resumo há duas linhas de filtros:
+
+- **Quem paga** — uma opção por pessoa, com a cor de cada uma. **Você** é a primeira delas,
+  com o seu apelido: pega o que ninguém dividiu **e** a sua metade do que foi dividido. A
+  compra repassada por inteiro fica de fora — passou pelo seu cartão, mas não é gasto seu.
+- **Categoria** — uma opção por categoria usada nesta fatura, mais **Sem categoria** para o
+  que ainda falta classificar.
+
+Os dois se combinam: "Bruno" com "Mercado" mostra só as compras de mercado que ele divide
+com você.
+
+**Com filtro ligado, o resumo do topo passa a falar do recorte** e diz quantos lançamentos de
+quantos estão à mostra. O total da fatura inteira ficaria parado enquanto a lista encolhe, e
+é assim que se lê um número errado.
+
+**Com uma pessoa escolhida, o resumo soma a parte dela** — não o valor cheio das compras em
+que ela aparece. Uma compra de R$ 100 dividida meio a meio conta R$ 50 para ela. É esse o
+número que bate com o **fechamento** dessa pessoa; somar o cheio dava um total maior que o
+acerto, sem nada na tela explicando a diferença.
+
+As opções saem da **própria fatura**: uma pessoa que não aparece em nenhum lançamento dela
+não vira filtro, porque só teria como esvaziar a tela.
 
 ## Excluir um lançamento da fatura
+
+> **Apagar uma linha marcada como previsto** — a assinatura projetada — vale só para aquele
+> mês. A recorrência continua, e o mês seguinte volta a ser projetado. É o jeito de dizer
+> "esta assinatura não foi cobrada nesta fatura".
 
 Cada linha da fatura tem um ícone de lixeira. Ele apaga **aquela linha só** — serve para a
 cobrança indevida ou para a duplicidade que o extrato trouxe de um jeito que o sistema não

@@ -126,6 +126,8 @@ acabar em log de servidor e em analytics.
 
 ### Pendências antes de publicar
 
+O passo a passo do host está em [deploy.md](deploy.md); `SITE_URL` e `VITE_API_URL` são variáveis do projeto na Vercel.
+
 - [ ] Trocar `SITE_URL` (padrão `https://controle-financeiro.app`) pelo domínio real, no
       ambiente de build. Ele entra em canonical, Open Graph e sitemap.
 - [ ] Conferir a ordem do fallback no host, como descrito acima.

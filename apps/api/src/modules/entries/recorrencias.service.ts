@@ -300,7 +300,24 @@ export async function gerarParcelasDoMes(
     },
   });
 
-  const vigentes = recorrencias.filter((recorrencia) => estaVigente(recorrencia, mes));
+  const emVigencia = recorrencias.filter((recorrencia) => estaVigente(recorrencia, mes));
+
+  if (emVigencia.length === 0) return 0;
+
+  /**
+   * O mês que a pessoa mandou pular não nasce de novo.
+   *
+   * Excluir a conta do mês apagava a linha — e apagar a linha apaga justamente a marca que
+   * torna esta função idempotente, o único (recorrência, mês). A próxima abertura de tela
+   * recriava tudo, então excluir respondia sucesso e não mudava nada.
+   */
+  const pulados = await prisma.recurrenceSkip.findMany({
+    where: { recurrenceId: { in: emVigencia.map((item) => item.id) }, referenceMonth: mes },
+    select: { recurrenceId: true },
+  });
+
+  const pular = new Set(pulados.map((item) => item.recurrenceId));
+  const vigentes = emVigencia.filter((recorrencia) => !pular.has(recorrencia.id));
 
   if (vigentes.length === 0) return 0;
 

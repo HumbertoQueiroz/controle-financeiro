@@ -48,14 +48,32 @@ export const parcelamentoDaPreviaSchema = linhaDaPreviaSchema.extend({
 });
 
 export const parcelamentoConhecidoSchema = z.object({
+  /** Identifica a linha entre a prévia e a confirmação. */
+  chave: z.string(),
   parcelamentoId: z.string().uuid(),
+  data: z.coerce.date(),
   descricao: z.string(),
   valor: z.string(),
   parcelaNumero: z.number(),
   parcelaTotal: z.number(),
+  ocorrencia: z.number().int().min(0).default(0),
   /** A parcela que já existe no sistema, e por isso não será lançada de novo. */
   faturaDaParcela: mesDeReferenciaSchema,
   responsavel: z.string().nullable(),
+  /**
+   * O lançamento que esta parcela **confirma**.
+   *
+   * A parcela foi projetada quando o parcelamento entrou, com o valor e a data que se sabia
+   * na época. O extrato traz os de verdade, e é ele que manda: a confirmação atualiza a
+   * linha projetada em vez de ignorá-la. Sem isso, a parcela ficava previsto para sempre e
+   * a fatura nunca fechava com o extrato.
+   *
+   * Nulo quando o sistema não achou a linha — parcelamento importado antes de a projeção
+   * existir, ou parcela que alguém apagou à mão.
+   */
+  lancamentoId: z.string().uuid().nullable().default(null),
+  /** Se a linha que ela confirma ainda está como previsto. */
+  projetada: z.boolean().default(false),
 });
 
 /**
@@ -91,6 +109,64 @@ export const previaDaImportacaoSchema = z.object({
   /** Linhas de pagamento da fatura encontradas no arquivo. */
   pagamentos: z.array(pagamentoDaPreviaSchema),
   linhasNaoReconhecidas: z.number(),
+  /**
+   * A conferência com o extrato, feita **antes** de gravar.
+   *
+   * `totalDoExtrato` é o que o arquivo soma em compras; `totalDaFatura` é como a fatura de
+   * destino fica depois de confirmar — o que já está lá mais o que entra agora. Batendo, a
+   * importação está fiel ao extrato; divergindo, alguma coisa sobra de um lado.
+   *
+   * O previsto fica **fora** dos dois: parcela futura e assinatura projetada não estão em
+   * extrato nenhum por definição, e somá-las faria a divergência aparecer sempre.
+   */
+  totalDoExtrato: z.string().default('0.00'),
+  totalDaFatura: z.string().default('0.00'),
+  /**
+   * Quantas linhas do arquivo a confirmação vai **atualizar** em vez de inserir, porque o
+   * banco mudou a data ou o centavo depois de já ter exportado a compra.
+   *
+   * Vem na prévia, e não só no resultado, porque é o que explica a diferença entre o que a
+   * tela lista como novidade e o quanto a fatura de fato cresce.
+   */
+  datasCorrigidas: z.number().int().min(0).default(0),
+  /**
+   * O mês que as **parcelas conhecidas** deste arquivo dizem ser o dele.
+   *
+   * Nulo quando elas concordam com o mês escolhido, que é o caso normal, e também quando não
+   * há parcela conhecida nenhuma para opinar.
+   *
+   * Ele existe porque o arquivo, sozinho, não diz de que fatura é: a data da compra não
+   * serve — o extrato de novembro traz compras de outubro — e o nome do arquivo é a data do
+   * download. A parcela conhecida é a única linha que sabe: o sistema já projetou a parcela 6
+   * de um parcelamento para novembro, então um extrato que traz a parcela 6 é o de novembro.
+   *
+   * Sem isso, escolher o mês errado importava um extrato inteiro para a fatura errada, e o
+   * único sinal era um total que não fechava.
+   */
+  mesProvavel: mesDeReferenciaSchema.nullable().default(null),
+  /** Quantas parcelas conhecidas apontam para o {@link mesProvavel}, de quantas ao todo. */
+  parcelasNoMesProvavel: z.number().int().min(0).default(0),
+  parcelasConhecidas: z.number().int().min(0).default(0),
+  /**
+   * O que está gravado na fatura e **não veio neste extrato**.
+   *
+   * É a outra ponta da conferência, e o que explica a divergência quando ela existe. Dois
+   * casos reais: a compra que o banco cancelou e removeu do extrato, e a duplicata que uma
+   * importação antiga deixou para trás.
+   *
+   * Só informa — a importação nunca apaga o que já está gravado. Um extrato parcial, ou do
+   * cartão errado, destruiria a fatura inteira se pudesse.
+   */
+  naFaturaForaDoExtrato: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        data: z.date(),
+        descricao: z.string(),
+        valor: z.string(),
+      }),
+    )
+    .default([]),
 });
 
 /** `null` no responsável significa "meu": a compra é de quem é dono do cartão. */
@@ -140,6 +216,14 @@ export const confirmarImportacaoSchema = z.object({
   mesSelecionado: mesDeReferenciaSchema,
   lancamentos: z.array(classificacaoDeLancamentoSchema),
   novosParcelamentos: z.array(classificacaoDeLancamentoSchema),
+  /**
+   * As parcelas de parcelamentos já conhecidos, como vieram no extrato.
+   *
+   * Nada é inserido a partir delas — a parcela já existe. Elas viajam para a confirmação
+   * porque são a **notícia** sobre uma linha projetada: a data, o valor e o número de
+   * parcela que o banco de fato cobrou.
+   */
+  parcelamentosAnteriores: z.array(parcelamentoConhecidoSchema).default([]),
   pagamentos: z.array(
     z.object({
       chave: z.string(),
@@ -150,6 +234,18 @@ export const confirmarImportacaoSchema = z.object({
       acao: acaoDoPagamentoSchema.default('REGISTRAR'),
     }),
   ),
+  /**
+   * Lançamentos da fatura que a pessoa mandou apagar por **não estarem neste extrato**.
+   *
+   * É a resolução da divergência, decidida linha a linha na própria tela de conferência: a
+   * compra que o banco cancelou sai, a que ele só ainda não processou fica. A importação
+   * nunca decide isso sozinha — extrato parcial, ou do cartão errado, apagaria a fatura
+   * inteira se pudesse.
+   *
+   * O servidor recusa qualquer id que **esteja** no arquivo: a lista vem da prévia, e entre
+   * a prévia e a confirmação a pessoa pode ter trocado de arquivo.
+   */
+  lancamentosARemover: z.array(z.string().uuid()).default([]),
   /**
    * Confirma que a pessoa viu o alerta de divergência entre o mês escolhido e o que o
    * arquivo indica. Sem isso a gravação é recusada — o alerta é o ponto, não o aviso.
@@ -183,6 +279,10 @@ export const resultadoDaImportacaoSchema = z.object({
    * descobre tarde, conferindo o total.
    */
   datasCorrigidas: z.number().default(0),
+  /** Parcelas projetadas que este extrato confirmou, com a data e o valor reais do banco. */
+  parcelasConfirmadas: z.number().default(0),
+  /** Lançamentos apagados por não constarem do extrato, por escolha de quem importou. */
+  lancamentosRemovidos: z.number().default(0),
   parcelasGeradas: z.number(),
   parcelamentosCriados: z.number(),
   pagamentosRegistrados: z.number(),
@@ -190,7 +290,14 @@ export const resultadoDaImportacaoSchema = z.object({
   /** Faturas anteriores criadas a partir de um pagamento sem fatura no sistema. */
   saldosAnterioresCriados: z.number(),
   faturasAfetadas: z.array(
-    z.object({ mes: z.string(), faturaId: z.string().uuid(), total: z.string() }),
+    z.object({
+      mes: z.string(),
+      faturaId: z.string().uuid(),
+      /** O que é compromisso firme — o mesmo número da lista de faturas. */
+      total: z.string(),
+      /** Estimativa ainda não confirmada em extrato (assinatura projetada). */
+      previsto: z.string().default('0.00'),
+    }),
   ),
 });
 

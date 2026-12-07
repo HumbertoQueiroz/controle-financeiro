@@ -11,7 +11,7 @@ import { useState, type FormEvent } from 'react';
 import type { Lancamento, ResumoDeContas } from '@controle/shared';
 import { deCentavos, formatarValor, paraCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { deslocarMes, formatarData, formatarMes, hoje } from '@/lib/utils';
+import { cn, deslocarMes, formatarData, formatarMes, hoje } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao } from '@/components/ui/cartao';
@@ -158,6 +158,42 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <Valor valor={item.restante === '0.00' ? item.valor : item.restante} />
 
+                    {/* A divisão da fatura, embaixo do valor cheio — nunca no lugar dele.
+
+                        A linha da fatura é onde fica o botão de dar baixa, e o número do
+                        topo tem de continuar sendo o que o banco cobra. Trocá-lo pela sua
+                        parte faria a tela prometer R$ 1.211 ao lado de um botão que
+                        registra o pagamento de R$ 4.079.
+
+                        Todos os participantes aparecem, você inclusive: sem a sua linha,
+                        descobrir quanto sobra para você exigia subtrair de cabeça. */}
+                    {item.partesDaFatura.map((parte) => (
+                      <span
+                        key={parte.pessoaId ?? 'eu'}
+                        className="flex items-center gap-1.5 text-xs tabular-nums text-texto-suave"
+                      >
+                        {parte.cor && (
+                          <span
+                            aria-hidden
+                            className="size-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: parte.cor }}
+                          />
+                        )}
+                        <span className={cn(parte.sua && 'font-medium text-texto')}>
+                          {parte.nome}
+                        </span>
+                        <span className={cn(parte.sua && 'font-medium text-texto')}>
+                          {formatarValor(parte.valor)}
+                        </span>
+                      </span>
+                    ))}
+
+                    {item.valorPrevisto && !item.previstoNoValor && (
+                      <span className="text-xs tabular-nums text-texto-suave">
+                        + {formatarValor(item.valorPrevisto)} previsto
+                      </span>
+                    )}
+
                     {baixado && (
                       <span className="rounded-full bg-positivo-suave px-2 py-0.5 text-xs text-positivo">
                         Baixado
@@ -248,7 +284,10 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
                     </Button>
                   )}
 
-                  {item.editavel && !baixado && item.valorLiquidado === '0' && (
+                  {/* `removivel`, e não `editavel`: a fatura só de projeções não se edita
+                      aqui — o valor vem das linhas — mas pode ser apagada, porque é
+                      planejamento e não dívida. */}
+                  {item.removivel && !baixado && item.valorLiquidado === '0' && (
                     <Button
                       variante="fantasma"
                       tamanho="pequeno"
@@ -310,7 +349,15 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
         aberto={excluindo !== null}
         aoFechar={() => setExcluindo(null)}
         titulo="Excluir lançamento"
-        descricao="O lançamento sai da lista e do orçamento do mês. Não dá para desfazer: para tê-lo de volta é preciso lançar tudo de novo."
+        /* A conta de recorrência sai só deste mês. Dizer o contrário assustaria quem tem
+           medo de perder o molde inteiro — que é o que "não dá para desfazer" sugere. */
+        descricao={
+          excluindo?.origem === 'RECURRENCE'
+            ? 'A conta sai deste mês e não é gerada de novo nele. A recorrência continua: os próximos meses seguem nascendo normalmente.'
+            : excluindo?.origem === 'INVOICE'
+              ? 'Esta fatura não tem nada vindo do extrato: é só planejamento. Ela e as projeções deste mês são apagadas, e o cartão volta a projetar no mês seguinte.'
+              : 'O lançamento sai da lista e do orçamento do mês. Não dá para desfazer: para tê-lo de volta é preciso lançar tudo de novo.'
+        }
         rotuloDeConfirmar="Excluir lançamento"
         emAndamento={excluir.isPending}
         erro={erroDa(excluir, 'Não foi possível excluir')}

@@ -1,0 +1,19 @@
+# O volume do Postgres é commitado no projeto e tem centenas de MB: levá-lo para o contexto
+# de build seria enviar o banco de desenvolvimento junto com a imagem.
+docker-container
+node_modules
+**/node_modules
+**/dist
+**/dist-ssr
+.turbo
+.git
+.claude
+.env
+.env.*
+!.env.example
+Pencil
+Manual
+Docs
+apps/web
+apps/api/test
+**/*.log

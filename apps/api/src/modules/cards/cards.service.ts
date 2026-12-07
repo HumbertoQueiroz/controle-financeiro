@@ -29,9 +29,56 @@ interface CartaoDoBanco {
   active: boolean;
   shared: boolean;
   color: string | null;
+  creditLimit: Prisma.Decimal | null;
 }
 
-function paraSaida(cartao: CartaoDoBanco) {
+/** O que o cartão tem tomado hoje, de quem é, e o que ainda vai tomar. */
+interface UsoDoCartao {
+  usado: number;
+  parcelasAVencer: number;
+  /** Quanto do `usado` é de cada terceiro. A sua parte sai por subtração. */
+  deTerceiros: Map<
+    string,
+    { pessoaId: string; nome: string; cor: string | null; centavos: number }
+  >;
+}
+
+function paraSaida(
+  cartao: CartaoDoBanco,
+  uso: UsoDoCartao = { usado: 0, parcelasAVencer: 0, deTerceiros: new Map() },
+  dono: { nome: string; cor: string | null } | null = null,
+) {
+  const limite = cartao.creditLimit ? paraCentavos(cartao.creditLimit.toString()) : null;
+
+  const deTerceiros = [...uso.deTerceiros.values()];
+  const somaDosTerceiros = somarCentavos(deTerceiros.map((parte) => parte.centavos));
+
+  /**
+   * A divisão só existe quando há rateio, e traz a sua linha junto.
+   *
+   * A sua parte sai por subtração — o que sobra do tomado depois das cotas dos outros — e não
+   * de uma soma própria: as duas contas precisam fechar com o `usado`, e somar os dois lados
+   * separadamente deixaria centavo de arredondamento sobrando entre elas.
+   */
+  const partes = deTerceiros.length
+    ? [
+        {
+          pessoaId: null,
+          nome: dono?.nome ?? 'Eu',
+          cor: dono?.cor ?? null,
+          valor: deCentavos(uso.usado - somaDosTerceiros),
+          sua: true,
+        },
+        ...deTerceiros.map((parte) => ({
+          pessoaId: parte.pessoaId,
+          nome: parte.nome,
+          cor: parte.cor,
+          valor: deCentavos(parte.centavos),
+          sua: false,
+        })),
+      ].sort((a, b) => paraCentavos(b.valor) - paraCentavos(a.valor))
+    : [];
+
   return {
     id: cartao.id,
     nome: cartao.name,
@@ -42,7 +89,145 @@ function paraSaida(cartao: CartaoDoBanco) {
     ativo: cartao.active,
     compartilhado: cartao.shared,
     cor: cartao.color,
+    limite: limite === null ? null : deCentavos(limite),
+    usado: deCentavos(uso.usado),
+    // Pode passar do limite, e o número negativo é a informação: cartão estourado é coisa
+    // que se precisa ver, não arredondar para zero.
+    disponivel: limite === null ? null : deCentavos(limite - uso.usado),
+    parcelasAVencer: deCentavos(uso.parcelasAVencer),
+    partes,
   };
+}
+
+/**
+ * Quanto de cada cartão está tomado, e quanto ainda vai tomar.
+ *
+ * **Usado** é o que o banco já cobrou e ainda não recebeu: as linhas não projetadas das
+ * faturas que não estão pagas, menos o que já foi pago nelas. Na fatura atual (a próxima a
+ * pagar) entram também as parcelas do mês. Parcela de fatura futura e assinatura
+ * projetada ficam de fora — o banco não cobrou nenhuma das duas, e contá-las faria o
+ * disponível parecer menor do que o cartão de fato aceita hoje.
+ *
+ * **Parcelas a vencer** é o outro lado: o que já está contratado e vai ser cobrado nos meses
+ * seguintes. Fica separado porque não é limite tomado agora, e fica visível porque um
+ * disponível de R$ 7.000 com R$ 5.000 de parcelas a vencer é uma folga bem menor do que o
+ * número sozinho sugere.
+ *
+ * Uma consulta para todos os cartões, e não uma por cartão: a lista mostra todos de uma vez.
+ */
+async function usoDosCartoes(
+  prisma: PrismaClient,
+  cartaoIds: string[],
+): Promise<Map<string, UsoDoCartao>> {
+  const uso = new Map<string, UsoDoCartao>();
+
+  if (cartaoIds.length === 0) return uso;
+
+  const faturas = await prisma.invoice.findMany({
+    where: { cardId: { in: cartaoIds } },
+    select: {
+      id: true,
+      cardId: true,
+      status: true,
+      referenceMonth: true,
+      entries: {
+        select: {
+          amount: true,
+          projected: true,
+          installmentId: true,
+          // As cotas dizem de quem é o que está tomado. Sem elas, um cartão compartilhado
+          // mostra R$ 3.029,62 em faturas abertas sem contar que R$ 2.800 são de outra
+          // pessoa — e o número sozinho parece apertar um mês que não é seu.
+          cotas: {
+            select: { amount: true, person: { select: { id: true, name: true, color: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  // O pago não fica na fatura: quem recebe baixa é a **obrigação** dela. `settledAmount` é o
+  // cache que `recalcularSituacao` mantém a partir dos pagamentos confirmados, e é o mesmo
+  // número que a tela de contas mostra como baixado.
+  const titulos = await prisma.obligation.findMany({
+    where: { originType: 'INVOICE', originId: { in: faturas.map((fatura) => fatura.id) } },
+    select: { originId: true, settledAmount: true },
+  });
+
+  const pagoPorFatura = new Map(
+    titulos.map((titulo) => [titulo.originId!, paraCentavos(titulo.settledAmount.toString())]),
+  );
+
+  // A fatura que a pessoa vai pagar a seguir: a mais antiga ainda não paga de cada cartão.
+  // Ela é a conta de verdade — o que está nela vai ser cobrado, venha o extrato ou não.
+  const atualDoCartao = new Map<string, string>();
+
+  for (const fatura of [...faturas].sort((a, b) => a.referenceMonth.localeCompare(b.referenceMonth))) {
+    if (fatura.status !== 'PAID' && !atualDoCartao.has(fatura.cardId)) {
+      atualDoCartao.set(fatura.cardId, fatura.id);
+    }
+  }
+
+  for (const fatura of faturas) {
+    const atual = uso.get(fatura.cardId) ?? {
+      usado: 0,
+      parcelasAVencer: 0,
+      deTerceiros: new Map<
+        string,
+        { pessoaId: string; nome: string; cor: string | null; centavos: number }
+      >(),
+    };
+
+    // Na fatura que está para ser paga, a parcela do mês já é cobrança: é o mesmo número que
+    // a tela do cartão chama de "Fatura atual", e mostrar zero de gasto ao lado dele faria o
+    // cartão parecer vazio com a fatura na mão. Nas faturas seguintes ela continua sendo
+    // compromisso futuro, que aparece em `parcelasAVencer`.
+    const ehAtual = atualDoCartao.get(fatura.cardId) === fatura.id;
+
+    const jaCobrada = (linha: { projected: boolean; installmentId: string | null }) =>
+      !linha.projected || (ehAtual && linha.installmentId !== null);
+
+    const cobrado = somarCentavos(
+      fatura.entries.filter(jaCobrada).map((linha) => paraCentavos(linha.amount.toString())),
+    );
+
+    // Só o que é parcela contratada e ainda não virou cobrança. A assinatura projetada não
+    // entra: ela pode nem ser cobrada, e somá-la aqui transformaria um palpite em compromisso.
+    const contratado = somarCentavos(
+      fatura.entries
+        .filter((linha) => linha.projected && linha.installmentId !== null && !jaCobrada(linha))
+        .map((linha) => paraCentavos(linha.amount.toString())),
+    );
+
+    const pago = pagoPorFatura.get(fatura.id) ?? 0;
+
+    // Fatura paga não toma limite, mesmo que o pagamento registrado não bata exatamente com
+    // o total: quem marcou como paga disse que o banco recebeu.
+    if (fatura.status !== 'PAID') {
+      atual.usado += Math.max(cobrado - pago, 0);
+
+      // As cotas acompanham a fatura: quitada, ela deixa de tomar limite de todo mundo.
+      for (const linha of fatura.entries) {
+        if (!jaCobrada(linha)) continue;
+
+        for (const cota of linha.cotas) {
+          const anterior = atual.deTerceiros.get(cota.person.id);
+
+          atual.deTerceiros.set(cota.person.id, {
+            pessoaId: cota.person.id,
+            nome: cota.person.name,
+            cor: cota.person.color,
+            centavos: (anterior?.centavos ?? 0) + paraCentavos(cota.amount.toString()),
+          });
+        }
+      }
+    }
+
+    atual.parcelasAVencer += contratado;
+    uso.set(fatura.cardId, atual);
+  }
+
+  return uso;
 }
 
 export async function listar(prisma: PrismaClient, donoId: string) {
@@ -51,7 +236,23 @@ export async function listar(prisma: PrismaClient, donoId: string) {
     orderBy: [{ active: 'desc' }, { name: 'asc' }],
   });
 
-  return cartoes.map(paraSaida);
+  const [uso, dono] = await Promise.all([
+    usoDosCartoes(
+      prisma,
+      cartoes.map((cartao) => cartao.id),
+    ),
+    // A ficha espelho do dono: é dela que sai o nome da **sua** linha na divisão. Deixar a
+    // tela inventar o rótulo faria a mesma pessoa aparecer com nomes diferentes em duas
+    // telas do mesmo app.
+    prisma.person.findFirst({
+      where: { userId: donoId, ownerId: donoId },
+      select: { name: true, color: true },
+    }),
+  ]);
+
+  const ficha = dono ? { nome: dono.name, cor: dono.color } : null;
+
+  return cartoes.map((cartao) => paraSaida(cartao, uso.get(cartao.id), ficha));
 }
 
 export async function criar(prisma: PrismaClient, donoId: string, dados: CriarCartao) {
@@ -68,6 +269,7 @@ export async function criar(prisma: PrismaClient, donoId: string, dados: CriarCa
       closingDay: dados.diaDeFechamento,
       dueDay: dados.diaDeVencimento,
       shared: dados.compartilhado,
+      creditLimit: dados.limite ?? null,
       color: dados.cor ?? corDaPaleta(quantos),
     },
   });
@@ -94,6 +296,9 @@ export async function atualizar(
         ...(dados.diaDeVencimento !== undefined && { dueDay: dados.diaDeVencimento }),
         ...(dados.ativo !== undefined && { active: dados.ativo }),
         ...(dados.compartilhado !== undefined && { shared: dados.compartilhado }),
+        // `null` limpa o limite; ausente não mexe. Sem a distinção, apagar o campo na tela
+        // não teria como apagar o número no banco.
+        ...(dados.limite !== undefined && { creditLimit: dados.limite }),
         ...(dados.cor !== undefined && { color: dados.cor }),
       },
     });
@@ -136,7 +341,7 @@ async function recalcularDatasDasFaturasAbertas(
     await tx.invoice.update({
       where: { id: fatura.id },
       data: {
-        closingDate: calcularFechamento(fatura.referenceMonth, cartao.closingDay),
+        closingDate: calcularFechamento(fatura.referenceMonth, cartao.closingDay, cartao.dueDay),
         dueDate: calcularVencimento(fatura.referenceMonth, cartao.dueDay),
       },
     });
@@ -192,32 +397,60 @@ export async function listarFaturas(prisma: PrismaClient, cartaoId: string, dono
 }
 
 /**
- * Quanto de cada fatura já veio de extrato e quanto ainda é previsão.
+ * O filtro do que é **estimativa** numa fatura: projetado e sem parcelamento por trás.
  *
- * Um `groupBy` para a lista inteira, e não uma consulta por fatura: a tela do cartão mostra
- * doze meses de uma vez, e somar linha a linha ali seriam doze idas ao banco para desenhar
- * uma lista.
+ * Nem tudo que ainda não veio no extrato é incerto. A parcela 4/10 de um sofá já foi
+ * contratada — ela vai ser cobrada, no valor que está ali, e não depende de mais nenhuma
+ * decisão de ninguém. A assinatura recorrente projetada é outra coisa: é a aposta de que o
+ * mês que vem repete o passado, e um corte de cabelo que talvez não seja pago no cartão.
+ *
+ * Por isso a divisão da tela não é `projected` puro. `projected` responde "já apareceu em
+ * extrato?", que é o que a reconciliação da importação precisa saber; realizado × previsto
+ * responde "posso contar com este número?", e para essa pergunta a parcela futura conta.
  */
-async function somasPorNatureza(prisma: PrismaClient, faturaIds: string[]) {
+const ESTIMATIVA = { projected: true, installmentId: null } as const;
+
+/**
+ * Quanto de cada fatura é compromisso firme e quanto ainda é estimativa.
+ *
+ * Duas consultas para a lista inteira, e não uma por fatura: a tela do cartão mostra doze
+ * meses de uma vez, e somar linha a linha ali seriam doze idas ao banco para desenhar uma
+ * lista. São duas — e não um `groupBy` por `projected` — porque o corte é a combinação de
+ * dois campos ({@link ESTIMATIVA}), que `groupBy` não sabe expressar.
+ */
+export async function somasPorNatureza(
+  prisma: Pick<PrismaClient, 'invoiceEntry'>,
+  faturaIds: string[],
+) {
   const mapa = new Map<string, { totalRealizado: string; totalPrevisto: string }>();
 
   if (faturaIds.length === 0) return mapa;
 
-  const somas = await prisma.invoiceEntry.groupBy({
-    by: ['invoiceId', 'projected'],
-    where: { invoiceId: { in: faturaIds } },
-    _sum: { amount: true },
-  });
-
-  for (const soma of somas) {
-    const atual = mapa.get(soma.invoiceId) ?? { totalRealizado: '0.00', totalPrevisto: '0.00' };
-    const valor = deCentavos(paraCentavos((soma._sum.amount ?? 0).toString()));
-
-    mapa.set(soma.invoiceId, {
-      ...atual,
-      ...(soma.projected ? { totalPrevisto: valor } : { totalRealizado: valor }),
+  const somar = (where: Prisma.InvoiceEntryWhereInput) =>
+    prisma.invoiceEntry.groupBy({
+      by: ['invoiceId'],
+      where: { invoiceId: { in: faturaIds }, ...where },
+      _sum: { amount: true },
     });
-  }
+
+  const [firmes, estimadas] = await Promise.all([somar({ NOT: ESTIMATIVA }), somar(ESTIMATIVA)]);
+
+  const acumular = (
+    somas: Awaited<ReturnType<typeof somar>>,
+    campo: 'totalRealizado' | 'totalPrevisto',
+  ) => {
+    for (const soma of somas) {
+      const atual = mapa.get(soma.invoiceId) ?? { totalRealizado: '0.00', totalPrevisto: '0.00' };
+
+      mapa.set(soma.invoiceId, {
+        ...atual,
+        [campo]: deCentavos(paraCentavos((soma._sum.amount ?? 0).toString())),
+      });
+    }
+  };
+
+  acumular(firmes, 'totalRealizado');
+  acumular(estimadas, 'totalPrevisto');
 
   return mapa;
 }
@@ -293,6 +526,7 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
       amount: true,
       installmentNumber: true,
       installmentTotal: true,
+      installmentId: true,
       projected: true,
       note: true,
       categoryId: true,
@@ -318,6 +552,8 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
     parcelaNumero: lancamento.installmentNumber,
     parcelaTotal: lancamento.installmentTotal,
     projetado: lancamento.projected,
+    // Projetada com parcelamento por trás não é estimativa: ver ESTIMATIVA.
+    estimado: lancamento.projected && lancamento.installmentId === null,
     observacao: lancamento.note,
     categoriaId: lancamento.categoryId,
     categoriaNome: lancamento.category?.name ?? null,
@@ -549,10 +785,34 @@ export async function excluirLancamento(
   lancamentoId: string,
   donoId: string,
 ) {
-  await prisma.$transaction(async (tx) => {
+  await prisma.$transaction((tx) => apagarLancamento(tx, lancamentoId, donoId));
+
+  return { ok: true };
+}
+
+/**
+ * O corpo da exclusão, para quem já está numa transação.
+ *
+ * A importação apaga a compra que o banco cancelou dentro da própria transação dela: abrir
+ * outra ali dentro não é possível, e apagar por fora deixaria a janela em que a fatura já
+ * mudou e a exclusão ainda não — com o total errado no meio do caminho.
+ */
+export async function apagarLancamento(
+  tx: Prisma.TransactionClient,
+  lancamentoId: string,
+  donoId: string,
+) {
+  {
     const lancamento = await tx.invoiceEntry.findFirst({
       where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
-      select: { id: true, invoiceId: true, cotas: { select: { id: true } } },
+      select: {
+        id: true,
+        invoiceId: true,
+        projected: true,
+        recurrenceId: true,
+        invoice: { select: { referenceMonth: true } },
+        cotas: { select: { id: true } },
+      },
     });
 
     if (!lancamento) {
@@ -586,12 +846,38 @@ export async function excluirLancamento(
       await tx.entryShare.delete({ where: { id: cota.id } });
     }
 
+    /**
+     * A assinatura projetada sai com a **marca de pular aquele mês**.
+     *
+     * Só apagar não funcionava: `projetarNaFatura` é idempotente pelo único
+     * `(invoiceId, recurrenceId)` somado a `skipDuplicates`, e apagar a linha apaga
+     * justamente a marca que impede a recriação. A próxima abertura do orçamento projetava
+     * de novo, e a linha voltava — excluir devolvia sucesso e não mudava nada.
+     *
+     * É a mesma marca da conta avulsa de recorrência, e de propósito: "esta assinatura não
+     * é deste mês" é uma coisa só, tenha ela caído em fatura ou em título solto.
+     *
+     * A recorrência segue viva: o mês seguinte continua sendo projetado.
+     */
+    if (lancamento.projected && lancamento.recurrenceId) {
+      const mes = lancamento.invoice.referenceMonth.trim();
+
+      await tx.recurrenceSkip.upsert({
+        where: {
+          recurrenceId_referenceMonth: {
+            recurrenceId: lancamento.recurrenceId,
+            referenceMonth: mes,
+          },
+        },
+        create: { recurrenceId: lancamento.recurrenceId, referenceMonth: mes },
+        update: {},
+      });
+    }
+
     await tx.invoiceEntry.delete({ where: { id: lancamentoId } });
 
     await sincronizarFatura(tx, lancamento.invoiceId);
-  });
-
-  return { ok: true };
+  }
 }
 
 export async function fecharFatura(prisma: PrismaClient, faturaId: string, donoId: string) {

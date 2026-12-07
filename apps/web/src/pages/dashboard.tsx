@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -11,10 +12,12 @@ import { Link } from 'react-router-dom';
 import type {
   BlocoDoDashboard,
   Dashboard as TipoDeDashboard,
+  LeituraDoSaldo,
   LinhaDoDashboard,
 } from '@controle/shared';
 import { formatarValor } from '@controle/shared';
 import { api } from '@/lib/api';
+import { DetalheDoSaldoPainel } from '@/features/lancamentos/detalhe-do-saldo';
 import { cn, deslocarMes, mesDeTrabalho } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -32,6 +35,7 @@ import { Valor } from '@/components/ui/valor';
  * assim que se perde a confiança num sistema de dinheiro.
  */
 export function Dashboard() {
+  const [detalhando, setDetalhando] = useState<LeituraDoSaldo | null>(null);
   const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
 
   const dashboard = useQuery({
@@ -64,20 +68,43 @@ export function Dashboard() {
 
       {dados && (
         <>
-          {/* A região dominante. O realizado ganha a borda de destaque porque é fato; o
-              previsto é projeção, e empatá-los faria a tela responder duas perguntas ao
-              mesmo tempo sem dizer qual importa agora. */}
-          <div className="flex flex-col gap-3 sm:flex-row">
+          {/* Quatro leituras do mesmo mês, em ordem de firmeza.
+
+              O realizado ganha a borda de destaque porque é fato. "Só meu" desconta o que
+              vai voltar de terceiros. Os dois últimos diferem no que fazem com a assinatura
+              de cartão ainda não cobrada: o primeiro a ignora, o segundo a soma.
+
+              Cada cartão muda **um** eixo em relação ao anterior. Um cartão que mudasse dois
+              de uma vez deixaria de ser comparável com os vizinhos, e a fileira viraria
+              quatro números soltos em vez de uma progressão.
+
+              Duas colunas a partir de `sm:` e quatro só em `xl:`: com quatro lado a lado num
+              notebook, o valor grande quebra em duas linhas na casa dos milhares. */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <CartaoDeSaldo
               titulo="Saldo realizado"
               auxilio="O que de fato entrou e saiu até agora"
               dados={dados.saldoRealizado}
               destacado
+              aoAbrir={() => setDetalhando('REALIZADO')}
+            />
+            <CartaoDeSaldo
+              titulo="Só meu"
+              auxilio="Sem o que é de terceiros, dos dois lados"
+              dados={dados.saldoSoMeu}
+              aoAbrir={() => setDetalhando('SO_MEU')}
             />
             <CartaoDeSaldo
               titulo="Saldo previsto"
-              auxilio="Se tudo que vence neste mês acontecer"
+              auxilio="Contando só o que o cartão já confirmou"
               dados={dados.saldoPrevisto}
+              aoAbrir={() => setDetalhando('PREVISTO')}
+            />
+            <CartaoDeSaldo
+              titulo="Com estimativas"
+              auxilio="Somando as assinaturas ainda não cobradas"
+              dados={dados.saldoPrevistoComEstimativas}
+              aoAbrir={() => setDetalhando('COM_ESTIMATIVAS')}
             />
           </div>
 
@@ -175,47 +202,85 @@ export function Dashboard() {
           />
         </>
       )}
+
+      {/* O título do painel repete o do card tocado: sem ele, quatro painéis iguais abrindo
+          sobre quatro números diferentes não dizem qual deles está sendo explicado. */}
+      <DetalheDoSaldoPainel
+        leitura={detalhando}
+        titulo={detalhando ? ROTULO_DA_LEITURA[detalhando] : ''}
+        mes={mes}
+        aoFechar={() => setDetalhando(null)}
+      />
     </>
   );
 }
 
+const ROTULO_DA_LEITURA: Record<LeituraDoSaldo, string> = {
+  REALIZADO: 'Saldo realizado',
+  SO_MEU: 'Só meu',
+  PREVISTO: 'Saldo previsto',
+  COM_ESTIMATIVAS: 'Com estimativas',
+};
+
+/**
+ * Um card de saldo, que abre o detalhamento ao ser tocado.
+ *
+ * O card inteiro é o alvo, e não um link discreto num canto: o número é a coisa que a pessoa
+ * está olhando, e é nele que ela toca quando quer saber de onde ele veio.
+ */
 function CartaoDeSaldo({
   titulo,
   auxilio,
   dados,
   destacado,
+  aoAbrir,
 }: {
   titulo: string;
   auxilio: string;
   dados: { entradas: string; saidas: string; saldo: string };
   destacado?: boolean;
+  aoAbrir: () => void;
 }) {
   return (
-    <Cartao className={cn('flex flex-1 flex-col gap-4 p-5', destacado && 'border-destaque')}>
-      <div className="flex flex-col gap-0.5">
-        <p className="text-sm font-medium text-texto-suave">{titulo}</p>
-        <p className="text-xs text-texto-suave">{auxilio}</p>
-      </div>
+    // O botão embrulha o cartão, como a lista de faturas faz com o `Link`: mantém o `Cartao`
+    // sendo só aparência e deixa o alvo de toque cobrir o número inteiro.
+    <button
+      type="button"
+      onClick={aoAbrir}
+      aria-label={`Ver de onde vem o ${titulo.toLowerCase()}`}
+      className="text-left"
+    >
+      <Cartao
+        className={cn(
+          'flex h-full flex-col gap-4 p-5 transition-colors hover:bg-superficie-2',
+          destacado && 'border-destaque',
+        )}
+      >
+        <div className="flex flex-col gap-0.5">
+          <p className="text-sm font-medium text-texto-suave">{titulo}</p>
+          <p className="text-xs text-texto-suave">{auxilio}</p>
+        </div>
 
-      <Valor valor={dados.saldo} tom="automatico" tamanho="grande" />
+        <Valor valor={dados.saldo} tom="automatico" tamanho="grande" />
 
-      <div className="flex gap-6">
-        {[
-          { rotulo: 'Entradas', valor: dados.entradas, cor: 'text-entrada', Icone: ArrowDown },
-          { rotulo: 'Saídas', valor: dados.saidas, cor: 'text-saida', Icone: ArrowUp },
-        ].map(({ rotulo, valor, cor, Icone }) => (
-          <div key={rotulo} className="flex flex-col gap-0.5">
-            <span className="flex items-center gap-1.5 text-xs text-texto-suave">
-              <Icone size={12} aria-hidden className={cor} />
-              {rotulo}
-            </span>
-            <span className={cn('text-sm font-medium tabular-nums', cor)}>
-              {formatarValor(valor)}
-            </span>
-          </div>
-        ))}
-      </div>
-    </Cartao>
+        <div className="flex gap-6">
+          {[
+            { rotulo: 'Entradas', valor: dados.entradas, cor: 'text-entrada', Icone: ArrowDown },
+            { rotulo: 'Saídas', valor: dados.saidas, cor: 'text-saida', Icone: ArrowUp },
+          ].map(({ rotulo, valor, cor, Icone }) => (
+            <div key={rotulo} className="flex flex-col gap-0.5">
+              <span className="flex items-center gap-1.5 text-xs text-texto-suave">
+                <Icone size={12} aria-hidden className={cor} />
+                {rotulo}
+              </span>
+              <span className={cn('text-sm font-medium tabular-nums', cor)}>
+                {formatarValor(valor)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </Cartao>
+    </button>
   );
 }
 
@@ -297,17 +362,18 @@ function Bloco({ bloco }: { bloco: BlocoDaTela }) {
         </span>
       </div>
 
-      {/* Realizado e previsto lado a lado, abaixo do total em aberto.
+      {/* Quanto do bloco já teve baixa, e quanto o mês inteiro soma.
 
-          As duas colunas existem por causa da assinatura projetada no cartão: ela entra no
-          previsto do mês antes de o extrato chegar. Um número só faria ler como cobrança
-          confirmada o que ainda é estimativa — e é essa diferença que decide se dá para
-          contar com o dinheiro. */}
+          Os rótulos são "baixado" e "total do mês", e não "realizado" e "previsto", porque
+          essas duas palavras já significam outra coisa na fatura: lá, realizado é o que veio
+          no extrato e previsto é a assinatura projetada. O mesmo par de palavras respondendo
+          duas perguntas diferentes na mesma tela fazia ler R$ 0,00 de realizado no cartão e
+          concluir que a fatura estava zerada, quando o que estava zerado era o pagamento. */}
       {bloco.realizado !== undefined && bloco.previsto !== undefined && (
         <div className="flex gap-4 border-b border-borda pb-2">
           {[
-            { rotulo: 'Realizado', valor: bloco.realizado },
-            { rotulo: 'Previsto', valor: bloco.previsto },
+            { rotulo: 'Baixado', valor: bloco.realizado },
+            { rotulo: 'Total do mês', valor: bloco.previsto },
           ].map(({ rotulo, valor }) => (
             <div key={rotulo} className="flex flex-col gap-0.5">
               <span className="text-[11px] text-texto-suave">{rotulo}</span>
