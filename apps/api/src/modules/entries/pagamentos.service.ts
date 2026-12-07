@@ -22,7 +22,7 @@ export async function recalcularSituacao(tx: Cliente, obligationId: string) {
   const [obrigacao, pagamentos] = await Promise.all([
     tx.obligation.findUniqueOrThrow({
       where: { id: obligationId },
-      select: { amount: true, status: true },
+      select: { amount: true, status: true, originType: true, originId: true },
     }),
     tx.payment.findMany({
       where: { obligationId, confirmed: true },
@@ -58,6 +58,38 @@ export async function recalcularSituacao(tx: Cliente, obligationId: string) {
       status,
     },
   });
+
+  /**
+   * A fatura acompanha a situação do título dela.
+   *
+   * `sincronizarFatura` marcava a fatura como paga, mas ela roda quando a **fatura** muda —
+   * importação, edição de linha, exclusão — e nunca quando alguém dá baixa no título. Dar
+   * baixa quitava a obrigação e deixava a fatura "Em aberto" na tela, até a próxima
+   * importação encostar nela por acaso.
+   *
+   * O caminho de volta também é daqui: estornar a baixa devolve a fatura para aberta. Sem
+   * isso, um estorno deixaria uma fatura marcada como paga sem pagamento nenhum — pior que
+   * o problema original, porque some da lista de quem tem contas a pagar.
+   *
+   * Fica em `recalcularSituacao`, e não em `darBaixa`, porque este é o funil por onde passam
+   * **todos** os caminhos que mudam a situação: baixa, estorno, confirmação de pagamento
+   * declarado e remoção de um pagamento. Em qualquer outro lugar, um deles ficaria de fora.
+   */
+  if (obrigacao.originType === 'INVOICE' && obrigacao.originId) {
+    const fatura = await tx.invoice.findUnique({
+      where: { id: obrigacao.originId },
+      select: { id: true, status: true },
+    });
+
+    if (fatura) {
+      const novoStatus =
+        status === 'SETTLED' ? 'PAID' : fatura.status === 'PAID' ? 'OPEN' : fatura.status;
+
+      if (novoStatus !== fatura.status) {
+        await tx.invoice.update({ where: { id: fatura.id }, data: { status: novoStatus } });
+      }
+    }
+  }
 }
 
 export interface DadosDoPagamento {

@@ -95,7 +95,19 @@ export function HistoricoDeFechamentos() {
                             <span className="text-xs text-texto-suave">
                               {item.aReceber ? 'recebi' : 'paguei'}
                             </span>
-                            <span className="truncate text-sm text-texto">{item.descricao}</span>
+                            {/* O apelido em destaque e a descrição do banco embaixo: é a
+                                que está no extrato, e o papel guardado continua conferível. */}
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate text-sm text-texto">
+                                {item.apelido ?? item.descricao}
+                              </span>
+
+                              {item.apelido && (
+                                <span className="truncate text-xs text-texto-suave">
+                                  {item.descricao}
+                                </span>
+                              )}
+                            </span>
                           </span>
 
                           <Valor valor={item.valor} />

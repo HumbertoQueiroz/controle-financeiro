@@ -8,7 +8,9 @@ import {
   criarRecorrenciaSchema,
   darBaixaSchema,
   dashboardSchema,
+  detalheDoSaldoSchema,
   filtroDeLancamentosSchema,
+  leituraDoSaldoSchema,
   lancamentoSchema,
   mesDeReferenciaSchema,
   orcamentoSchema,
@@ -40,6 +42,31 @@ export async function entriesRoutes(app: FastifyInstance) {
       },
     },
     async (request) => dashboard.gerarDashboard(app.prisma, request.usuario!.id, request.query.mes),
+  );
+
+  /**
+   * De onde sai o número de um dos cards de saldo da home.
+   *
+   * Rota própria em vez de mandar tudo junto no dashboard: são quatro leituras da mesma lista
+   * do mês, e devolver as quatro compostas em toda abertura da primeira tela do app seria
+   * pagar quatro vezes por um detalhe que quase sempre ninguém abre.
+   */
+  rotas.get(
+    '/dashboard/saldos/:leitura',
+    {
+      schema: {
+        params: z.object({ leitura: leituraDoSaldoSchema }),
+        querystring: z.object({ mes: mesDeReferenciaSchema }),
+        response: { 200: detalheDoSaldoSchema },
+      },
+    },
+    async (request) =>
+      orcamento.detalharSaldo(
+        app.prisma,
+        request.usuario!.id,
+        request.query.mes,
+        request.params.leitura,
+      ),
   );
 
   rotas.get(

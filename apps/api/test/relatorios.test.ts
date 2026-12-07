@@ -257,7 +257,14 @@ describe('resumo do painel', () => {
     await montarCenario(app);
     const cookie = await logar(app, 'ana@exemplo.com');
 
-    const resumo = await app.inject({ method: 'GET', url: '/resumo', headers: { cookie } });
+    // O mês vai explícito: o cenário monta obrigações de agosto de 2026, e `/resumo` sem
+    // `mes` usa o mês corrente do relógio. Sem isto o teste passa em agosto e quebra em
+    // setembro — falha que não diz nada sobre o código e custa meia hora para entender.
+    const resumo = await app.inject({
+      method: 'GET',
+      url: '/resumo?mes=2026-08',
+      headers: { cookie },
+    });
 
     expect(resumo.json()).toMatchObject({
       aPagar: '300.00',

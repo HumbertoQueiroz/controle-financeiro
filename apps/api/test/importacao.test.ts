@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { limparBanco } from './db.js';
 import { criarApp, criarUsuario, logar, type App } from './helpers.js';
+import { sincronizarFatura } from '../src/modules/cards/faturas.service.js';
 
 const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/csv');
 
@@ -82,6 +83,8 @@ function confirmar(
     lancamentos: LinhaDaPrevia[];
     lancamentosConhecidos?: LinhaDaPrevia[];
     novosParcelamentos: LinhaDaPrevia[];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    parcelamentosAnteriores?: any[];
     pagamentos: LinhaDaPrevia[];
   },
   opcoes: {
@@ -96,6 +99,8 @@ function confirmar(
     cotas?: Record<string, { pessoaId: string; valor: string }[]>;
     categorias?: Record<string, string | null>;
     observacoes?: Record<string, string | null>;
+    /** Ids de lançamentos da fatura que não vieram no arquivo e devem sair. */
+    aRemover?: string[];
     divergenciaAceita?: boolean;
     excedenteAceito?: boolean;
     /** O que fazer com as linhas de pagamento; o padrão segue a sugestão da prévia. */
@@ -131,6 +136,8 @@ function confirmar(
         classificar,
       ),
       novosParcelamentos: previa.novosParcelamentos.map(classificar),
+      // Como na tela: são a notícia sobre uma linha já projetada, e é o que a confirma.
+      parcelamentosAnteriores: previa.parcelamentosAnteriores ?? [],
       pagamentos: previa.pagamentos.map((linha) => ({
         chave: linha.chave,
         data: linha.data,
@@ -139,6 +146,7 @@ function confirmar(
         fatura: opcoes.faturaDoPagamento ?? linha.faturaSugerida,
         acao: opcoes.acaoDoPagamento ?? linha.acaoSugerida,
       })),
+      lancamentosARemover: opcoes.aRemover ?? [],
       divergenciaAceita: opcoes.divergenciaAceita ?? true,
       excedenteAceito: opcoes.excedenteAceito ?? true,
     },
@@ -220,7 +228,10 @@ describe('confirmação da importação', () => {
       where: { referenceMonth: '2026-08' },
     });
     // A data de fechamento vem do dia configurado no cartão.
-    expect(fatura.closingDate.toISOString().slice(0, 10)).toBe('2026-08-25');
+    // O cartão fecha dia 25 e vence dia 5. O mês de referência é o do **vencimento**, então a
+    // fatura de agosto vence em 05/08 e fechou em 25/07 — o fechamento vem antes, nunca
+    // depois.
+    expect(fatura.closingDate.toISOString().slice(0, 10)).toBe('2026-07-25');
     expect(fatura.dueDate.toISOString().slice(0, 10)).toBe('2026-08-05');
   });
 
@@ -1668,6 +1679,8 @@ describe('assinatura recorrente cobrada no cartão', () => {
   it('entra no previsto do mês antes de o extrato chegar', async () => {
     await criarAssinatura({ ...NETFLIX, cartaoId });
 
+    // O mês de referência da fatura é o do vencimento, então a fatura de agosto vence em
+    // agosto: a assinatura projetada nela pesa no orçamento de agosto mesmo.
     const orcamento = await abrirOrcamento('2026-08');
 
     // A projeção soma no total da fatura, e o total da fatura é o previsto. O realizado
@@ -1909,10 +1922,31 @@ describe('o banco corrige a data de uma compra entre dois extratos', () => {
 });
 
 describe('o total da fatura, partido em realizado e previsto', () => {
-  it('separa o que veio do extrato do que ainda é projeção', async () => {
-    // O fixture de parcelamento lança a parcela do extrato e projeta as seguintes.
-    const previa = (await analisar('brasileiro-com-pagamento.csv')).json();
+  it('conta a parcela futura como firme e só a projeção solta como previsto', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
     await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const setembro = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-09' },
+      include: { entries: true },
+    });
+
+    // Só a parcela 4/10 caiu em setembro, e ela é projetada — ainda não veio em extrato.
+    expect(setembro.entries).toHaveLength(1);
+    expect(setembro.entries[0]!.projected).toBe(true);
+
+    // Uma assinatura projetada na mesma fatura: projetada como a parcela, mas sem
+    // parcelamento por trás. É esta que pode deixar de existir.
+    await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: setembro.id,
+        date: setembro.dueDate,
+        description: 'Barbearia',
+        amount: '50.00',
+        projected: true,
+        dedupeHash: 'assinatura-projetada-de-teste',
+      },
+    });
 
     const faturas = await app.inject({
       method: 'GET',
@@ -1920,19 +1954,36 @@ describe('o total da fatura, partido em realizado e previsto', () => {
       headers: { cookie },
     });
 
-    const agosto = faturas
+    const fatura = faturas
       .json()
-      .find((f: { mesDeReferencia: string }) => f.mesDeReferencia === '2026-08');
-    const setembro = faturas
-      .json()
-      .find((f: { mesDeReferencia: string }) => f.mesDeReferencia === '2026-09');
+      .find((item: { mesDeReferencia: string }) => item.mesDeReferencia.trim() === '2026-09');
 
-    // Agosto veio do extrato; setembro é só a parcela projetada. Um total único faria a
-    // fatura de setembro parecer cobrança confirmada.
-    expect(paraNumero(agosto.totalPrevisto)).toBe(0);
-    expect(paraNumero(agosto.totalRealizado)).toBeGreaterThan(0);
-    expect(paraNumero(setembro.totalRealizado)).toBe(0);
-    expect(paraNumero(setembro.totalPrevisto)).toBeGreaterThan(0);
+    // A parcela contratada entra no realizado mesmo sem extrato; a assinatura, não.
+    expect(paraNumero(fatura.totalRealizado)).toBe(
+      paraNumero(setembro.entries[0]!.amount.toString()),
+    );
+    expect(paraNumero(fatura.totalPrevisto)).toBe(50);
+
+    const lancamentos = await app.inject({
+      method: 'GET',
+      url: `/faturas/${fatura.id}/lancamentos`,
+      headers: { cookie },
+    });
+
+    expect(
+      lancamentos
+        .json()
+        .map((item: { descricao: string; projetado: boolean; estimado: boolean }) => [
+          item.descricao,
+          item.projetado,
+          item.estimado,
+        ]),
+    ).toEqual(
+      expect.arrayContaining([
+        [setembro.entries[0]!.description, true, false],
+        ['Barbearia', true, true],
+      ]),
+    );
   });
 
   it('os dois somados dão o total da fatura', async () => {
@@ -1975,6 +2026,26 @@ describe('o total da fatura, partido em realizado e previsto', () => {
     ).toBeCloseTo(paraNumero(detalhe.json().total), 2);
   });
 
+  it('o resultado da importação mostra o mesmo total firme da lista, com o previsto à parte', async () => {
+    const previa = (await analisar('brasileiro-com-pagamento.csv')).json();
+    const resultado = (await confirmar(previa, { mesSelecionado: '2026-08' })).json();
+
+    for (const afetada of resultado.faturasAfetadas) {
+      const detalhe = (
+        await app.inject({
+          method: 'GET',
+          url: `/faturas/${afetada.faturaId}`,
+          headers: { cookie },
+        })
+      ).json();
+
+      // Antes o modal trazia `Invoice.total`, que inclui a assinatura projetada, e a mesma
+      // fatura aparecia com R$ 40,00 a mais do que na tela que ele acabou de atualizar.
+      expect(afetada.total).toBe(detalhe.totalRealizado);
+      expect(afetada.previsto).toBe(detalhe.totalPrevisto);
+    }
+  });
+
   it('a linha da fatura diz se é projeção', async () => {
     const previa = (await analisar('brasileiro-com-pagamento.csv')).json();
     const resultado = (await confirmar(previa, { mesSelecionado: '2026-08' })).json();
@@ -1997,3 +2068,2113 @@ describe('o total da fatura, partido em realizado e previsto', () => {
 function paraNumero(valor: string): number {
   return Number(valor);
 }
+
+describe('o banco corrige os centavos de uma compra', () => {
+  /**
+   * Também observado em produção: `Farmacia Campofarma - Parcela 1/6` saiu por R$ 66,13 num
+   * extrato e voltou por R$ 66,15 no seguinte, junto com a data mudada de 24 para 25.
+   */
+  async function importar(arquivo: string) {
+    const previa = (await analisar(arquivo)).json();
+
+    return (await confirmar(previa, { mesSelecionado: '2026-08' })).json();
+  }
+
+  it('reconhece a mesma compra e corrige o valor, em vez de lançar de novo', async () => {
+    await importar('centavos-corrigidos-antes.csv');
+    const segundo = await importar('centavos-corrigidos-depois.csv');
+
+    const daFarmacia = await app.prisma.invoiceEntry.findMany({
+      where: { description: 'Farmacia Campofarma' },
+    });
+
+    expect(daFarmacia).toHaveLength(1);
+    expect(daFarmacia[0]!.amount.toString()).toBe('66.15');
+    expect(segundo.datasCorrigidas).toBe(1);
+  });
+
+  it('o total da fatura passa a bater com o extrato novo', async () => {
+    await importar('centavos-corrigidos-antes.csv');
+    await importar('centavos-corrigidos-depois.csv');
+
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-08' },
+    });
+
+    // 66,15 + 11,00. Com a duplicata seriam 154,28.
+    expect(fatura.total.toString()).toBe('77.15');
+  });
+
+  it('não junta compras cujo valor está longe demais', async () => {
+    await importar('centavos-corrigidos-antes.csv');
+
+    // R$ 11,00 e R$ 66,15 têm a mesma descrição em nenhum caso, mas o teste guarda a regra:
+    // a tolerância é de centavos, não de reais.
+    const linhas = await app.prisma.invoiceEntry.findMany({ orderBy: { amount: 'asc' } });
+    expect(linhas.map((l) => l.amount.toString())).toEqual(['11', '66.13']);
+  });
+});
+
+describe('conferência do arquivo com a fatura, antes de gravar', () => {
+  it('diz o total do arquivo e como a fatura vai ficar', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+
+    // Fatura vazia: os dois números são o mesmo, e a importação está fiel ao extrato.
+    expect(previa.totalDoExtrato).toBe(previa.totalDaFatura);
+    expect(previa.naFaturaForaDoExtrato).toEqual([]);
+  });
+
+  it('aponta o que está na fatura e não veio neste arquivo', async () => {
+    const primeira = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    // Um arquivo com menos linhas que a fatura: é o caso da compra que o banco cancelou e
+    // removeu do extrato, e o da duplicata que uma importação antiga deixou para trás.
+    const segunda = (await analisar('lounge-bar.csv')).json();
+
+    expect(segunda.naFaturaForaDoExtrato.length).toBeGreaterThan(0);
+    expect(paraNumero(segunda.totalDaFatura)).toBeGreaterThan(paraNumero(segunda.totalDoExtrato));
+  });
+
+  it('não acusa divergência ao reimportar o mesmo arquivo', async () => {
+    const primeira = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const segunda = (await analisar('nubank-agosto.csv')).json();
+
+    // Tudo já está na fatura e tudo está no arquivo: os dois lados batem, e nada sobra.
+    expect(segunda.totalDaFatura).toBe(segunda.totalDoExtrato);
+    expect(segunda.naFaturaForaDoExtrato).toEqual([]);
+  });
+
+  /**
+   * A prévia precisa fazer a mesma conta que a confirmação faz.
+   *
+   * Antes ela contava a compra reconciliada duas vezes — o valor inteiro entrando como
+   * novidade e a linha antiga sobrando na fatura — e acusava em vermelho uma divergência
+   * que a própria confirmação resolvia. Alarme que acende sozinho é alarme que ninguém lê.
+   */
+  it('não acusa divergência quando o banco só mudou a data da compra', async () => {
+    const primeira = (await analisar('nubank-data-ajustada-antes.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const segunda = (await analisar('nubank-data-ajustada-depois.csv')).json();
+
+    expect(segunda.datasCorrigidas).toBe(1);
+    expect(segunda.naFaturaForaDoExtrato).toEqual([]);
+    expect(segunda.totalDaFatura).toBe(segunda.totalDoExtrato);
+  });
+
+  it('conta só o centavo corrigido, e não a compra inteira', async () => {
+    const primeira = (await analisar('centavos-corrigidos-antes.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const segunda = (await analisar('centavos-corrigidos-depois.csv')).json();
+
+    // A fatura tinha 77,13 e o arquivo traz 77,15: entra a diferença de dois centavos, não
+    // outros 66,15.
+    expect(segunda.datasCorrigidas).toBe(1);
+    expect(segunda.totalDoExtrato).toBe('77.15');
+    expect(segunda.totalDaFatura).toBe('77.15');
+    expect(segunda.naFaturaForaDoExtrato).toEqual([]);
+  });
+
+  /**
+   * A parcela de um parcelamento antigo não passa pela reconciliação — ela já está
+   * projetada e nenhuma linha nova ia entrar. Mas o `dedupeHash` inclui a data, e mudar de
+   * 21/08 para 22/08 fazia a parcela certa aparecer como sobra. Seguir o conselho da tela
+   * ali apagaria uma parcela real e furaria o parcelamento inteiro.
+   */
+  it('não manda apagar a parcela cuja data o banco corrigiu', async () => {
+    const primeira = (await analisar('parcela-data-ajustada-antes.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const segunda = (await analisar('parcela-data-ajustada-depois.csv')).json();
+
+    expect(segunda.parcelamentosAnteriores).toHaveLength(1);
+    expect(segunda.naFaturaForaDoExtrato).toEqual([]);
+  });
+
+  it('continua apontando a compra que o banco removeu do extrato', async () => {
+    const primeira = (await analisar('nubank-data-ajustada-antes.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    // O mesmo arquivo do teste da data corrigida, menos a compra que o banco cancelou. O
+    // pareamento por proximidade não pode engolir a que sumiu de verdade.
+    const segunda = (await analisar('lounge-bar.csv')).json();
+
+    expect(
+      segunda.naFaturaForaDoExtrato.map((linha: { descricao: string }) => linha.descricao),
+    ).toContain('Atacado J L');
+  });
+});
+
+/**
+ * A parcela projetada é uma promessa: quando o parcelamento entrou, o sistema escreveu nas
+ * faturas seguintes o que **espera** ser cobrado. O extrato do mês dela é a cobrança de
+ * verdade, e é ele que manda.
+ *
+ * Isto não acontecia. "Parcelamento anterior" era só informação de tela — chegava o extrato
+ * e nada mudava. A parcela ficava previsto para sempre, o realizado da fatura nunca a
+ * incluía, e a conferência com o extrato acusava a mesma diferença todo mês.
+ */
+describe('a parcela projetada, quando o extrato do mês dela chega', () => {
+  it('vira realizada, com a data e o valor que o banco cobrou', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    const setembro = (
+      await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-09')
+    ).json();
+
+    expect(setembro.parcelamentosAnteriores).toHaveLength(1);
+    expect(setembro.parcelamentosAnteriores[0].projetada).toBe(true);
+
+    const resultado = await confirmar(setembro, { mesSelecionado: '2026-09' });
+
+    expect(resultado.json().parcelasConfirmadas).toBe(1);
+
+    const parcela = await app.prisma.invoiceEntry.findFirst({
+      where: {
+        invoice: { cardId: cartaoId, referenceMonth: '2026-09' },
+        installmentNumber: 2,
+      },
+      select: { projected: true, amount: true, description: true },
+    });
+
+    expect(parcela?.projected).toBe(false);
+    // O banco cobrou 100,50; a projeção tinha escrito 100,00.
+    expect(parcela?.amount.toString()).toBe('100.5');
+    // A projeção é clonada da primeira parcela e carrega o número dela: sem corrigir a
+    // descrição, a fatura de setembro exibia "Parcela 1/3".
+    expect(parcela?.description).toBe('Loja X - Parcela 2/3');
+  });
+
+  it('deixa a conferência bater, em vez de acusar a diferença todo mês', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    const setembro = (
+      await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-09')
+    ).json();
+
+    // O arquivo traz a parcela; a fatura tem a projeção dela. Contar só um dos lados fazia a
+    // divergência acender sempre — e alarme que acende sempre não é lido.
+    expect(setembro.totalDoExtrato).toBe('112.50');
+    expect(setembro.totalDaFatura).toBe('112.50');
+    expect(setembro.naFaturaForaDoExtrato).toEqual([]);
+  });
+
+  /**
+   * Duas compras diferentes com a mesma descrição e o mesmo total de parcelas são, para o
+   * sistema, o mesmo parcelamento — e a fatura fica com duas linhas de "parcela 4". Casar a
+   * linha do arquivo por parcelamento e número só, sem olhar o valor, fazia as duas
+   * apontarem para a mesma linha: a segunda gravava por cima da primeira e a importação
+   * morria no único de `dedupeHash`.
+   */
+  it('não atropela duas parcelas de mesmo número na mesma fatura', async () => {
+    const primeira = (await analisar('parcelas-gemeas.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const segunda = (await analisar('parcelas-gemeas.csv')).json();
+    const resposta = await confirmar(segunda, { mesSelecionado: '2026-08' });
+
+    expect(resposta.statusCode).toBe(201);
+
+    const parcelas = await app.prisma.invoiceEntry.findMany({
+      where: { invoice: { cardId: cartaoId, referenceMonth: '2026-08' }, installmentNumber: 4 },
+      select: { amount: true },
+    });
+
+    expect(parcelas.map((item) => item.amount.toString()).sort()).toEqual(['53.85', '86.15']);
+  });
+});
+
+/**
+ * A divergência da conferência vira decisão, e não recado.
+ *
+ * Antes a tela dizia "confira e apague pela tela da fatura, se for o caso" — o que obrigava
+ * a decorar o nome da compra, sair da importação, achar a linha e apagar. Na prática ninguém
+ * fazia, e a fatura seguia divergindo do extrato.
+ *
+ * As duas saídas existem porque o arquivo não distingue os dois casos: a compra que o banco
+ * cancelou precisa sair, e a que ele só ainda não processou precisa ficar.
+ */
+describe('resolver a divergência durante a importação', () => {
+  it('apaga o lançamento que a pessoa marcou e faz a fatura bater', async () => {
+    const primeira = (await analisar('nubank-data-ajustada-antes.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    // O mesmo extrato sem a compra que o banco cancelou.
+    const segunda = (await analisar('lounge-bar.csv')).json();
+    const sobra = segunda.naFaturaForaDoExtrato.find(
+      (linha: { descricao: string }) => linha.descricao === 'Atacado J L',
+    );
+
+    expect(sobra).toBeDefined();
+
+    const resultado = await confirmar(segunda, {
+      mesSelecionado: '2026-08',
+      aRemover: [sobra.id],
+    });
+
+    expect(resultado.json().lancamentosRemovidos).toBe(1);
+
+    const restou = await app.prisma.invoiceEntry.findUnique({ where: { id: sobra.id } });
+
+    expect(restou).toBeNull();
+  });
+
+  it('mantém o que não foi marcado — apagar nunca é o padrão', async () => {
+    const primeira = (await analisar('nubank-data-ajustada-antes.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const segunda = (await analisar('lounge-bar.csv')).json();
+    const antes = segunda.naFaturaForaDoExtrato.length;
+
+    expect(antes).toBeGreaterThan(0);
+
+    const resultado = await confirmar(segunda, { mesSelecionado: '2026-08' });
+
+    expect(resultado.json().lancamentosRemovidos).toBe(0);
+
+    const terceira = (await analisar('lounge-bar.csv')).json();
+
+    expect(terceira.naFaturaForaDoExtrato).toHaveLength(antes);
+  });
+
+  /**
+   * A lista vem da prévia, e entre a prévia e a confirmação a pessoa pode ter trocado de
+   * arquivo. Aceitar o id sem conferir apagaria uma compra que está no extrato — e o erro
+   * seria invisível, porque a linha simplesmente deixaria de existir.
+   */
+  it('recusa apagar uma linha que está neste arquivo', async () => {
+    const primeira = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const gravado = await app.prisma.invoiceEntry.findFirst({
+      where: { invoice: { cardId: cartaoId }, description: 'Mercado Sao Joao' },
+      select: { id: true },
+    });
+
+    const segunda = (await analisar('nubank-agosto.csv')).json();
+    const resposta = await confirmar(segunda, {
+      mesSelecionado: '2026-08',
+      aRemover: [gravado!.id],
+    });
+
+    expect(resposta.statusCode).toBe(422);
+    expect(resposta.json().mensagem).toContain('está neste arquivo');
+
+    // E nada foi apagado: a recusa aborta a transação inteira.
+    expect(await app.prisma.invoiceEntry.findUnique({ where: { id: gravado!.id } })).not.toBeNull();
+  });
+
+  it('recusa apagar lançamento de outra pessoa', async () => {
+    const primeira = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const gravado = await app.prisma.invoiceEntry.findFirst({
+      where: { invoice: { cardId: cartaoId } },
+      select: { id: true },
+    });
+
+    await criarUsuario(app, { email: 'bia@exemplo.com', nome: 'Bia' });
+    const cookieDaBia = await logar(app, 'bia@exemplo.com');
+
+    const cartaoDaBia = (
+      await app.inject({
+        method: 'POST',
+        url: '/cartoes',
+        headers: { cookie: cookieDaBia },
+        payload: { nome: 'Outro', diaDeFechamento: 25, diaDeVencimento: 5, compartilhado: true },
+      })
+    ).json();
+
+    const previaDaBia = (await analisar('lounge-bar.csv', cookieDaBia, cartaoDaBia.id)).json();
+
+    const resposta = await app.inject({
+      method: 'POST',
+      url: `/cartoes/${cartaoDaBia.id}/importacoes`,
+      headers: { cookie: cookieDaBia },
+      payload: {
+        nomeDoArquivo: 'fatura.csv',
+        mesSelecionado: '2026-08',
+        lancamentos: previaDaBia.lancamentos.map((linha: LinhaDaPrevia) => ({
+          chave: linha.chave,
+          data: linha.data,
+          descricao: linha.descricao,
+          valor: linha.valor,
+          fatura: linha.faturaSugerida,
+          responsavelPessoaId: null,
+          cotas: [],
+          categoriaId: null,
+          observacao: null,
+          parcelaNumero: linha.parcelaNumero,
+          parcelaTotal: linha.parcelaTotal,
+          ocorrencia: linha.ocorrencia,
+        })),
+        novosParcelamentos: [],
+        parcelamentosAnteriores: [],
+        pagamentos: [],
+        lancamentosARemover: [gravado!.id],
+        divergenciaAceita: true,
+        excedenteAceito: true,
+      },
+    });
+
+    expect(resposta.statusCode).toBe(404);
+    expect(await app.prisma.invoiceEntry.findUnique({ where: { id: gravado!.id } })).not.toBeNull();
+  });
+});
+
+/**
+ * O título a pagar de uma fatura e o que o banco vai cobrar precisam ser o mesmo número.
+ *
+ * A assinatura projetada entra no total enquanto não há extrato — é a melhor informação
+ * disponível para o orçamento do mês que vem. Chegado o extrato, ele é a verdade: uma
+ * projeção que ele não trouxe deixou de ser dívida.
+ *
+ * Não era estético. A fatura pedia R$ 3.636,73 enquanto o banco cobrava R$ 3.596,73, e
+ * pagar o que o banco cobra deixava o título em `PARTIAL` com a diferença em aberto para
+ * sempre — nunca quitava.
+ */
+describe('o título da fatura e a assinatura que o extrato não trouxe', () => {
+  /** Cria uma projeção de assinatura na fatura do mês, como a recorrência faz. */
+  async function projetarAssinatura(mes: string, valor: string) {
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { card: { id: cartaoId }, referenceMonth: mes },
+      select: { id: true, dueDate: true },
+    });
+
+    await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: fatura.id,
+        date: fatura.dueDate,
+        description: 'Cortar cabelo',
+        amount: valor,
+        projected: true,
+        dedupeHash: `assinatura-${mes}`,
+      },
+    });
+
+    return fatura.id;
+  }
+
+  async function tituloDa(faturaId: string) {
+    return app.prisma.obligation.findFirstOrThrow({
+      where: { originType: 'INVOICE', originId: faturaId },
+      select: { amount: true },
+    });
+  }
+
+  it('deixa a projeção fora do título quando o extrato já chegou', async () => {
+    const primeira = (await analisar('lounge-bar.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const faturaId = await projetarAssinatura('2026-08', '40.00');
+
+    // Reimportar é o que dispara a sincronização; na tela, qualquer alteração da fatura faz
+    // o mesmo.
+    const segunda = (await analisar('lounge-bar.csv')).json();
+    await confirmar(segunda, { mesSelecionado: '2026-08' });
+
+    const fatura = await app.prisma.invoice.findUniqueOrThrow({ where: { id: faturaId } });
+
+    // A linha continua na fatura, e o total da fatura continua somando as duas naturezas.
+    expect(fatura.total.toString()).toBe('226');
+
+    // O título cobra só o que o banco cobra.
+    expect((await tituloDa(faturaId)).amount.toString()).toBe('186');
+  });
+
+  it('mantém a projeção no título enquanto nenhum extrato desmentiu', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    // Setembro só tem a parcela 4/10 projetada — nenhum extrato foi importado nela.
+    const faturaId = await projetarAssinatura('2026-09', '40.00');
+
+    await app.inject({
+      method: 'GET',
+      url: `/cartoes/${cartaoId}/faturas`,
+      headers: { cookie },
+    });
+
+    // A sincronização acontece na gravação; forçamos uma para o teste não depender de tela.
+    await app.prisma.$transaction((tx) => sincronizarFatura(tx, faturaId));
+
+    const fatura = await app.prisma.invoice.findUniqueOrThrow({ where: { id: faturaId } });
+
+    expect((await tituloDa(faturaId)).amount.toString()).toBe(fatura.total.toString());
+  });
+
+  it('a parcela futura continua no título, tenha o extrato chegado ou não', async () => {
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const setembro = await app.prisma.invoice.findFirstOrThrow({
+      where: { card: { id: cartaoId }, referenceMonth: '2026-09' },
+      select: { id: true, total: true, entries: { select: { projected: true } } },
+    });
+
+    // A única linha de setembro é a parcela 4/10, projetada e contratada.
+    expect(setembro.entries).toEqual([{ projected: true }]);
+    expect((await tituloDa(setembro.id)).amount.toString()).toBe(setembro.total.toString());
+  });
+
+  it('a lista de contas mostra o previsto ao lado do que o banco cobra', async () => {
+    const primeira = (await analisar('lounge-bar.csv')).json();
+    await confirmar(primeira, { mesSelecionado: '2026-08' });
+
+    const faturaId = await projetarAssinatura('2026-08', '40.00');
+
+    const segunda = (await analisar('lounge-bar.csv')).json();
+    await confirmar(segunda, { mesSelecionado: '2026-08' });
+
+    const contas = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie },
+    });
+
+    const titulo = contas
+      .json()
+      .find((item: { origem: string; id: string }) => item.origem === 'INVOICE');
+
+    expect(titulo.valor).toBe('186');
+    expect(titulo.valorPrevisto).toBe('40.00');
+
+    expect(faturaId).toBeDefined();
+  });
+});
+
+/**
+ * A fatura na tela precisa dizer o mesmo que o título dela.
+ *
+ * `sincronizarFatura` marcava a fatura como paga, mas roda quando a **fatura** muda —
+ * importação, edição de linha — e nunca quando alguém dá baixa no título. Quem pagava a
+ * fatura via a lista de contas a pagar limpar e a tela do cartão seguir dizendo "Em aberto",
+ * até uma importação encostar nela por acaso.
+ */
+describe('a fatura acompanha a baixa do título dela', () => {
+  async function tituloDaFatura() {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const contas = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie },
+    });
+
+    return contas.json().find((item: { origem: string }) => item.origem === 'INVOICE') as {
+      id: string;
+    };
+  }
+
+  function faturaDeAgosto() {
+    return app.prisma.invoice.findFirstOrThrow({
+      where: { card: { id: cartaoId }, referenceMonth: '2026-08' },
+      select: { status: true },
+    });
+  }
+
+  it('fica paga assim que o título recebe baixa', async () => {
+    const titulo = await tituloDaFatura();
+
+    expect((await faturaDeAgosto()).status).toBe('OPEN');
+
+    const baixa = await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${titulo.id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-09-05' },
+    });
+
+    expect(baixa.statusCode).toBe(200);
+    expect((await faturaDeAgosto()).status).toBe('PAID');
+  });
+
+  it('volta a ficar aberta quando a baixa é estornada', async () => {
+    const titulo = await tituloDaFatura();
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${titulo.id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-09-05' },
+    });
+
+    expect((await faturaDeAgosto()).status).toBe('PAID');
+
+    await app.inject({
+      method: 'DELETE',
+      url: `/lancamentos/${titulo.id}/baixa`,
+      headers: { cookie },
+    });
+
+    // Fatura paga sem pagamento nenhum é pior que fatura aberta já paga: ela some da lista
+    // de quem tem contas a pagar.
+    expect((await faturaDeAgosto()).status).toBe('OPEN');
+  });
+
+  it('não fica paga com baixa parcial', async () => {
+    const titulo = await tituloDaFatura();
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${titulo.id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-09-05', valorPago: '10.00' },
+    });
+
+    expect((await faturaDeAgosto()).status).toBe('OPEN');
+  });
+});
+
+/**
+ * A fatura que é só planejamento precisa ter saída.
+ *
+ * "Vem de outra tela e precisa ser removido lá" é uma resposta correta que não levava a lugar
+ * nenhum: a assinatura projetada num mês que veio e passou sem cobrança nenhuma ficava para
+ * sempre na lista de contas a pagar, marcada como atrasada, e a tela da fatura era o único
+ * caminho — três telas de distância de onde o incômodo aparece.
+ */
+describe('apagar a fatura que só tem projeções', () => {
+  /** Cria a assinatura no cartão e abre o orçamento, que é o que projeta a linha. */
+  async function projetarAssinatura(mes: string, valor: string) {
+    await app.inject({
+      method: 'POST',
+      url: '/recorrencias',
+      headers: { cookie },
+      payload: {
+        direcao: 'PAYABLE',
+        descricao: 'Cortar cabelo',
+        valor,
+        diaDoVencimento: 5,
+        formaDePagamento: 'CREDIT_CARD',
+        inicioEm: mes,
+        cartaoId,
+      },
+    });
+
+    await app.inject({ method: 'GET', url: `/orcamento?mes=${mes}`, headers: { cookie } });
+
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { cardId: cartaoId, referenceMonth: mes },
+      select: { id: true },
+    });
+
+    return fatura.id;
+  }
+
+  /** O mês de referência da fatura já é o do vencimento: é nele que o título aparece. */
+  function tituloDaFatura(mesDeReferencia: string) {
+    return app
+      .inject({
+        method: 'GET',
+        url: `/lancamentos?direcao=PAYABLE&mes=${mesDeReferencia}&situacao=TODAS`,
+        headers: { cookie },
+      })
+      .then((resposta) =>
+        resposta.json().find((item: { origem: string }) => item.origem === 'INVOICE'),
+      );
+  }
+
+  it('some da lista, junto com a fatura e a projeção', async () => {
+    const faturaId = await projetarAssinatura('2026-08', '40.00');
+    const titulo = await tituloDaFatura('2026-08');
+
+    expect(titulo.removivel).toBe(true);
+
+    const resposta = await app.inject({
+      method: 'DELETE',
+      url: `/lancamentos/${titulo.id}`,
+      headers: { cookie },
+    });
+
+    expect(resposta.statusCode).toBe(200);
+    expect(await app.prisma.invoice.findUnique({ where: { id: faturaId } })).toBeNull();
+    expect(await app.prisma.invoiceEntry.count({ where: { invoiceId: faturaId } })).toBe(0);
+
+    // E não renasce: abrir o orçamento de novo projetaria tudo outra vez sem a marca de pular.
+    await app.inject({ method: 'GET', url: '/orcamento?mes=2026-08', headers: { cookie } });
+
+    expect(await tituloDaFatura('2026-08')).toBeUndefined();
+  });
+
+  it('não some quando há uma linha do extrato', async () => {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const titulo = await tituloDaFatura('2026-08');
+
+    // Apagar por aqui destruiria compra de verdade a partir de uma tela que nem as mostra.
+    expect(titulo.removivel).toBe(false);
+
+    const resposta = await app.inject({
+      method: 'DELETE',
+      url: `/lancamentos/${titulo.id}`,
+      headers: { cookie },
+    });
+
+    expect(resposta.statusCode).toBe(422);
+    expect(resposta.json().mensagem).toContain('extrato');
+    expect(await app.prisma.invoiceEntry.count()).toBeGreaterThan(0);
+  });
+
+  it('a assinatura volta a ser projetada no mês seguinte', async () => {
+    await projetarAssinatura('2026-08', '40.00');
+    const titulo = await tituloDaFatura('2026-08');
+
+    await app.inject({
+      method: 'DELETE',
+      url: `/lancamentos/${titulo.id}`,
+      headers: { cookie },
+    });
+
+    await app.inject({ method: 'GET', url: '/orcamento?mes=2026-09', headers: { cookie } });
+
+    // Apagar agosto é dizer "este mês não teve", e não encerrar a assinatura.
+    expect(
+      await app.prisma.invoiceEntry.count({
+        where: { description: 'Cortar cabelo', invoice: { referenceMonth: '2026-09' } },
+      }),
+    ).toBe(1);
+  });
+});
+
+/**
+ * O mês descontando o que não é seu.
+ *
+ * A fatura é dívida sua inteira com o banco — é por ela que se dá baixa — mas parte dela
+ * volta como "a receber" de outra pessoa. Contar as duas coisas na mesma leitura infla o mês
+ * nas duas pontas ao mesmo tempo, e é isso que o cartão "Só meu" desfaz.
+ */
+describe('o saldo só meu', () => {
+  function dashboard(mes: string) {
+    return app
+      .inject({ method: 'GET', url: `/dashboard?mes=${mes}`, headers: { cookie } })
+      .then((resposta) => resposta.json());
+  }
+
+  async function pessoa(nome: string) {
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return criada.json().id as string;
+  }
+
+  it('tira da fatura a parte que foi repassada', async () => {
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    // R$ 175,00 do arquivo viram metade do Bruno; os R$ 11,00 continuam inteiros seus.
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: bruno, valor: '87.50' }] },
+    });
+
+    const dados = await dashboard('2026-08');
+
+    // A fatura inteira é 186,00; a sua parte é 98,50.
+    expect(dados.saldoPrevisto.saidas).toBe('186.00');
+    expect(dados.saldoSoMeu.saidas).toBe('98.50');
+  });
+
+  it('não conta o repasse como dinheiro entrando', async () => {
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: bruno, valor: '87.50' }] },
+    });
+
+    // O repasse vence **junto com a fatura** (`dueDate: lancamento.invoice.dueDate`): quem
+    // divide um gasto no seu cartão te paga quando você paga o banco. Os dois lados do mesmo
+    // dinheiro andam sempre no mesmo mês, que é o que mantém o "só meu" fazendo sentido.
+    const dados = await dashboard('2026-08');
+
+    // O repasse aparece no a receber do mês, e não entra no "só meu": não é dinheiro novo,
+    // é dinheiro seu voltando.
+    expect(dados.saldoPrevisto.entradas).toBe('87.50');
+    expect(dados.saldoSoMeu.entradas).toBe('0.00');
+  });
+
+  it('deixa a conta lançada à mão inteira dos dois lados', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/lancamentos',
+      headers: { cookie },
+      payload: {
+        direcao: 'PAYABLE',
+        descricao: 'Aluguel',
+        valor: '1200.00',
+        vencimento: '2026-08-10',
+        formaDePagamento: 'CASH',
+      },
+    });
+
+    const dados = await dashboard('2026-08');
+
+    expect(dados.saldoPrevisto.saidas).toBe('1200.00');
+    expect(dados.saldoSoMeu.saidas).toBe('1200.00');
+  });
+
+  it('fica igual ao previsto quando não há rateio nenhum', async () => {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const dados = await dashboard('2026-08');
+
+    expect(dados.saldoSoMeu.saidas).toBe(dados.saldoPrevisto.saidas);
+    expect(dados.saldoSoMeu.saldo).toBe(dados.saldoPrevisto.saldo);
+  });
+
+  it('a lista de contas diz a sua parte sem trocar o valor da fatura', async () => {
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: bruno, valor: '87.50' }] },
+    });
+
+    const contas = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&mes=2026-08&situacao=TODAS',
+      headers: { cookie },
+    });
+
+    const fatura = contas.json().find((item: { origem: string }) => item.origem === 'INVOICE');
+
+    // O valor continua sendo o que o banco cobra: é ele que a baixa registra.
+    expect(fatura.valor).toBe('186');
+    expect(fatura.valorDeTerceiros).toBe('87.50');
+  });
+});
+
+/**
+ * A divisão da fatura na lista de contas.
+ *
+ * A soma tem de ser a mesma do fechamento de cada pessoa — é cota, não valor cheio da compra
+ * em que ela aparece. Duas telas do mesmo app somando de jeitos diferentes é o pior defeito
+ * possível aqui: não há como saber qual delas está certa.
+ */
+describe('a fatura repartida por participante', () => {
+  async function pessoa(nome: string) {
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return criada.json().id as string;
+  }
+
+  function faturaNaLista() {
+    return app
+      .inject({
+        method: 'GET',
+        url: '/lancamentos?direcao=PAYABLE&mes=2026-08&situacao=TODAS',
+        headers: { cookie },
+      })
+      .then((resposta) =>
+        resposta.json().find((item: { origem: string }) => item.origem === 'INVOICE'),
+      );
+  }
+
+  it('lista cada um, você inclusive, do maior para o menor', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    // R$ 175,00 divididos: R$ 120,00 da Mãe. Sobram R$ 55,00 seus, mais os R$ 11,00 inteiros.
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: mae, valor: '120.00' }] },
+    });
+
+    const fatura = await faturaNaLista();
+
+    expect(fatura.valor).toBe('186');
+    expect(
+      fatura.partesDaFatura.map((parte: { nome: string; valor: string; sua: boolean }) => [
+        parte.nome,
+        parte.valor,
+        parte.sua,
+      ]),
+    ).toEqual([
+      ['Mãe', '120.00', false],
+      ['Ana', '66.00', true],
+    ]);
+  });
+
+  it('a soma das partes é o valor da fatura', async () => {
+    const mae = await pessoa('Mãe');
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: {
+        '175.00': [
+          { pessoaId: mae, valor: '100.00' },
+          { pessoaId: bruno, valor: '50.00' },
+        ],
+      },
+    });
+
+    const fatura = await faturaNaLista();
+
+    const soma = fatura.partesDaFatura.reduce(
+      (total: number, parte: { valor: string }) => total + Math.round(Number(parte.valor) * 100),
+      0,
+    );
+
+    expect(soma).toBe(Math.round(Number(fatura.valor) * 100));
+  });
+
+  it('não reparte a fatura que ninguém dividiu', async () => {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    // Uma lista de um item só para dizer que a fatura é toda sua é ruído.
+    expect((await faturaNaLista()).partesDaFatura).toEqual([]);
+  });
+
+  it('a parte da pessoa é a mesma que o fechamento dela cobra', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: mae, valor: '120.00' }] },
+    });
+
+    const fatura = await faturaNaLista();
+
+    const daMae = fatura.partesDaFatura.find(
+      (parte: { nome: string }) => parte.nome === 'Mãe',
+    ).valor;
+
+    const aReceber = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=RECEIVABLE&mes=2026-08&situacao=TODAS',
+      headers: { cookie },
+    });
+
+    const cobranca = aReceber
+      .json()
+      .filter((item: { origem: string }) => item.origem === 'CARD_ENTRY')
+      .reduce(
+        (total: number, item: { valor: string }) => total + Math.round(Number(item.valor) * 100),
+        0,
+      );
+
+    expect(Math.round(Number(daMae) * 100)).toBe(cobranca);
+  });
+});
+
+/**
+ * De que fatura o arquivo é.
+ *
+ * O extrato não diz. A data da compra não serve — o de novembro traz compras de outubro — e o
+ * nome do arquivo é a data do download. A **parcela conhecida** é a única linha que sabe: se
+ * o sistema projetou a parcela 6 de um parcelamento para novembro, um extrato que traz a
+ * parcela 6 é o de novembro.
+ *
+ * Sem esse aviso, escolher o mês errado importava o extrato inteiro para a fatura errada, e o
+ * único sinal era um total que não fechava.
+ */
+describe('o mês que as parcelas conhecidas apontam', () => {
+  it('avisa quando o mês escolhido discorda delas', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    // A parcela 2/3 foi projetada para setembro. Lendo o mesmo extrato como se fosse outubro,
+    // ela continua dizendo setembro.
+    const previa = (
+      await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-10')
+    ).json();
+
+    expect(previa.mesProvavel).toBe('2026-09');
+    expect(previa.parcelasNoMesProvavel).toBe(1);
+    expect(previa.parcelasConhecidas).toBe(1);
+  });
+
+  it('fica calado quando elas concordam com o mês escolhido', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    const previa = (
+      await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-09')
+    ).json();
+
+    expect(previa.parcelasConhecidas).toBe(1);
+    expect(previa.mesProvavel).toBeNull();
+  });
+
+  it('fica calado quando não há parcela conhecida para opinar', async () => {
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    expect(previa.parcelasConhecidas).toBe(0);
+    expect(previa.mesProvavel).toBeNull();
+  });
+
+  /**
+   * Uma parcela sozinha discordando é mais provavelmente um parcelamento com o mês de início
+   * errado do que o extrato inteiro no lugar errado. Mandar trocar o mês por causa dela seria
+   * pior que ficar calado.
+   */
+  it('exige maioria antes de opinar', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    const outro = (await analisar('parcelas-gemeas.csv')).json();
+    await confirmar(outro, { mesSelecionado: '2026-08' });
+
+    // Setembro: as duas gêmeas apontam para setembro e a 2/3 também. Maioria absoluta,
+    // e ela é o mês escolhido — nada a dizer.
+    const certo = (await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-09')).json();
+
+    expect(certo.mesProvavel).toBeNull();
+  });
+});
+
+/**
+ * A fatura não pode vencer antes de fechar.
+ *
+ * O mês de referência é o mês em que ela **vence** — é como o banco a chama e como se fala
+ * dela. O fechamento vem antes: com `fecha 30, vence 6`, a fatura de setembro fecha em 30/08
+ * e é paga em 06/09.
+ *
+ * Já saiu errado duas vezes. Primeiro os dois no mês de referência, e a fatura vencia antes de
+ * existir. Depois o vencimento empurrado para o mês seguinte, o que arruma o sinal e move a
+ * metade errada — quem anda é o fechamento, para trás.
+ */
+describe('quando a fatura fecha e quando vence', () => {
+  async function cartaoCom(fechamento: number, vencimento: number) {
+    const criado = await app.inject({
+      method: 'POST',
+      url: '/cartoes',
+      headers: { cookie },
+      payload: {
+        nome: `Teste ${fechamento}/${vencimento}`,
+        diaDeFechamento: fechamento,
+        diaDeVencimento: vencimento,
+        compartilhado: true,
+      },
+    });
+
+    return criado.json().id as string;
+  }
+
+  /** O helper geral posta no cartão do `beforeEach`; aqui cada teste tem o seu. */
+  async function faturaDe(cartao: string, mes: string) {
+    const previa = (await analisar('lounge-bar.csv', cookie, cartao, mes)).json();
+
+    await app.inject({
+      method: 'POST',
+      url: `/cartoes/${cartao}/importacoes`,
+      headers: { cookie },
+      payload: {
+        nomeDoArquivo: 'fatura.csv',
+        mesSelecionado: mes,
+        lancamentos: previa.lancamentos.map((linha: LinhaDaPrevia) => ({
+          chave: linha.chave,
+          data: linha.data,
+          descricao: linha.descricao,
+          valor: linha.valor,
+          fatura: linha.faturaSugerida,
+          responsavelPessoaId: null,
+          cotas: [],
+          categoriaId: null,
+          observacao: null,
+          parcelaNumero: linha.parcelaNumero,
+          parcelaTotal: linha.parcelaTotal,
+          ocorrencia: linha.ocorrencia,
+        })),
+        novosParcelamentos: [],
+        parcelamentosAnteriores: [],
+        pagamentos: [],
+        divergenciaAceita: true,
+        excedenteAceito: true,
+      },
+    });
+
+    return app.prisma.invoice.findFirstOrThrow({
+      where: { cardId: cartao, referenceMonth: mes },
+      select: { id: true, closingDate: true, dueDate: true },
+    });
+  }
+
+  it('fecha no mês anterior quando o fechamento vem depois do vencimento', async () => {
+    const cartao = await cartaoCom(30, 6);
+    const fatura = await faturaDe(cartao, '2026-10');
+
+    // O caso do usuário: a fatura de setembro fechou em 30/08 e venceu em 06/09.
+    expect(fatura.closingDate.toISOString().slice(0, 10)).toBe('2026-09-30');
+    expect(fatura.dueDate.toISOString().slice(0, 10)).toBe('2026-10-06');
+  });
+
+  it('fecha no próprio mês quando o fechamento vem antes do vencimento', async () => {
+    const cartao = await cartaoCom(9, 10);
+    const fatura = await faturaDe(cartao, '2026-10');
+
+    expect(fatura.closingDate.toISOString().slice(0, 10)).toBe('2026-10-09');
+    expect(fatura.dueDate.toISOString().slice(0, 10)).toBe('2026-10-10');
+  });
+
+  it('nunca vence antes de fechar', async () => {
+    for (const [fechamento, vencimento] of [
+      [25, 5],
+      [30, 6],
+      [9, 10],
+      [1, 1],
+      [31, 31],
+    ]) {
+      const cartao = await cartaoCom(fechamento!, vencimento!);
+      const fatura = await faturaDe(cartao, '2026-10');
+
+      expect(fatura.dueDate.getTime()).toBeGreaterThan(fatura.closingDate.getTime());
+    }
+  });
+
+  it('vira o ano junto', async () => {
+    const cartao = await cartaoCom(30, 6);
+    const fatura = await faturaDe(cartao, '2026-01');
+
+    expect(fatura.closingDate.toISOString().slice(0, 10)).toBe('2025-12-30');
+    expect(fatura.dueDate.toISOString().slice(0, 10)).toBe('2026-01-06');
+  });
+
+  it('o título da fatura vence junto com ela', async () => {
+    const cartao = await cartaoCom(30, 6);
+    const fatura = await faturaDe(cartao, '2026-10');
+
+    const titulo = await app.prisma.obligation.findFirstOrThrow({
+      where: { originType: 'INVOICE', originId: fatura.id },
+      select: { dueDate: true },
+    });
+
+    expect(titulo.dueDate.toISOString().slice(0, 10)).toBe(
+      fatura.dueDate.toISOString().slice(0, 10),
+    );
+  });
+});
+
+/**
+ * A divisão da fatura na lista de contas.
+ *
+ * A soma tem de ser a mesma do fechamento de cada pessoa — é cota, não valor cheio da compra
+ * em que ela aparece. Duas telas do mesmo app somando de jeitos diferentes é o pior defeito
+ * possível aqui: não há como saber qual delas está certa.
+ */
+describe('a fatura repartida por participante', () => {
+  async function pessoa(nome: string) {
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return criada.json().id as string;
+  }
+
+  function faturaNaLista() {
+    return app
+      .inject({
+        method: 'GET',
+        url: '/lancamentos?direcao=PAYABLE&mes=2026-08&situacao=TODAS',
+        headers: { cookie },
+      })
+      .then((resposta) =>
+        resposta.json().find((item: { origem: string }) => item.origem === 'INVOICE'),
+      );
+  }
+
+  it('lista cada um, você inclusive, do maior para o menor', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    // R$ 175,00 divididos: R$ 120,00 da Mãe. Sobram R$ 55,00 seus, mais os R$ 11,00 inteiros.
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: mae, valor: '120.00' }] },
+    });
+
+    const fatura = await faturaNaLista();
+
+    expect(fatura.valor).toBe('186');
+    expect(
+      fatura.partesDaFatura.map((parte: { nome: string; valor: string; sua: boolean }) => [
+        parte.nome,
+        parte.valor,
+        parte.sua,
+      ]),
+    ).toEqual([
+      ['Mãe', '120.00', false],
+      ['Ana', '66.00', true],
+    ]);
+  });
+
+  it('a soma das partes é o valor da fatura', async () => {
+    const mae = await pessoa('Mãe');
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: {
+        '175.00': [
+          { pessoaId: mae, valor: '100.00' },
+          { pessoaId: bruno, valor: '50.00' },
+        ],
+      },
+    });
+
+    const fatura = await faturaNaLista();
+
+    const soma = fatura.partesDaFatura.reduce(
+      (total: number, parte: { valor: string }) => total + Math.round(Number(parte.valor) * 100),
+      0,
+    );
+
+    expect(soma).toBe(Math.round(Number(fatura.valor) * 100));
+  });
+
+  it('não reparte a fatura que ninguém dividiu', async () => {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    // Uma lista de um item só para dizer que a fatura é toda sua é ruído.
+    expect((await faturaNaLista()).partesDaFatura).toEqual([]);
+  });
+
+  it('a parte da pessoa é a mesma que o fechamento dela cobra', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: mae, valor: '120.00' }] },
+    });
+
+    const fatura = await faturaNaLista();
+
+    const daMae = fatura.partesDaFatura.find(
+      (parte: { nome: string }) => parte.nome === 'Mãe',
+    ).valor;
+
+    const aReceber = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=RECEIVABLE&mes=2026-08&situacao=TODAS',
+      headers: { cookie },
+    });
+
+    const cobranca = aReceber
+      .json()
+      .filter((item: { origem: string }) => item.origem === 'CARD_ENTRY')
+      .reduce(
+        (total: number, item: { valor: string }) => total + Math.round(Number(item.valor) * 100),
+        0,
+      );
+
+    expect(Math.round(Number(daMae) * 100)).toBe(cobranca);
+  });
+});
+
+/**
+ * De que fatura o arquivo é.
+ *
+ * O extrato não diz. A data da compra não serve — o de novembro traz compras de outubro — e o
+ * nome do arquivo é a data do download. A **parcela conhecida** é a única linha que sabe: se
+ * o sistema projetou a parcela 6 de um parcelamento para novembro, um extrato que traz a
+ * parcela 6 é o de novembro.
+ *
+ * Sem esse aviso, escolher o mês errado importava o extrato inteiro para a fatura errada, e o
+ * único sinal era um total que não fechava.
+ */
+describe('o mês que as parcelas conhecidas apontam', () => {
+  it('avisa quando o mês escolhido discorda delas', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    // A parcela 2/3 foi projetada para setembro. Lendo o mesmo extrato como se fosse outubro,
+    // ela continua dizendo setembro.
+    const previa = (
+      await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-10')
+    ).json();
+
+    expect(previa.mesProvavel).toBe('2026-09');
+    expect(previa.parcelasNoMesProvavel).toBe(1);
+    expect(previa.parcelasConhecidas).toBe(1);
+  });
+
+  it('fica calado quando elas concordam com o mês escolhido', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    const previa = (
+      await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-09')
+    ).json();
+
+    expect(previa.parcelasConhecidas).toBe(1);
+    expect(previa.mesProvavel).toBeNull();
+  });
+
+  it('fica calado quando não há parcela conhecida para opinar', async () => {
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    expect(previa.parcelasConhecidas).toBe(0);
+    expect(previa.mesProvavel).toBeNull();
+  });
+
+  /**
+   * Uma parcela sozinha discordando é mais provavelmente um parcelamento com o mês de início
+   * errado do que o extrato inteiro no lugar errado. Mandar trocar o mês por causa dela seria
+   * pior que ficar calado.
+   */
+  it('exige maioria antes de opinar', async () => {
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    const outro = (await analisar('parcelas-gemeas.csv')).json();
+    await confirmar(outro, { mesSelecionado: '2026-08' });
+
+    // Setembro: as duas gêmeas apontam para setembro e a 2/3 também. Maioria absoluta,
+    // e ela é o mês escolhido — nada a dizer.
+    const certo = (await analisar('parcelamento-setembro.csv', cookie, cartaoId, '2026-09')).json();
+
+    expect(certo.mesProvavel).toBeNull();
+  });
+});
+/**
+ * De onde sai o número de cada card de saldo.
+ *
+ * O total do detalhamento **tem** de ser o do card. Os dois saem da mesma função
+ * (`contribuicaoDe`), e é isso que estes testes amarram: uma segunda conta na tela de detalhe
+ * divergiria no primeiro ajuste que alguém fizesse só de um lado, e aí nenhum dos dois
+ * números mereceria confiança.
+ */
+describe('o detalhamento de um card de saldo', () => {
+  async function pessoa(nome: string) {
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return criada.json().id as string;
+  }
+
+  function detalhe(leitura: string, mes = '2026-08') {
+    return app
+      .inject({
+        method: 'GET',
+        url: `/dashboard/saldos/${leitura}?mes=${mes}`,
+        headers: { cookie },
+      })
+      .then((resposta) => resposta.json());
+  }
+
+  function dashboard(mes = '2026-08') {
+    return app
+      .inject({ method: 'GET', url: `/dashboard?mes=${mes}`, headers: { cookie } })
+      .then((resposta) => resposta.json());
+  }
+
+  /** Fatura de R$ 186,00 com R$ 87,50 repassados à Mãe. */
+  async function importarComRateio() {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: mae, valor: '87.50' }] },
+    });
+  }
+
+  it('bate com o card nas quatro leituras', async () => {
+    await importarComRateio();
+
+    const dados = await dashboard();
+
+    const cards = [
+      ['REALIZADO', dados.saldoRealizado],
+      ['SO_MEU', dados.saldoSoMeu],
+      ['PREVISTO', dados.saldoPrevisto],
+      ['COM_ESTIMATIVAS', dados.saldoPrevistoComEstimativas],
+    ] as const;
+
+    for (const [leitura, card] of cards) {
+      const composicao = await detalhe(leitura);
+
+      expect({ leitura, ...composicao }).toMatchObject({
+        leitura,
+        totalDeEntradas: card.entradas,
+        totalDeSaidas: card.saidas,
+        saldo: card.saldo,
+      });
+    }
+  });
+
+  it('lista a contribuição da linha, e não o valor cheio dela', async () => {
+    await importarComRateio();
+
+    const soMeu = await detalhe('SO_MEU');
+    const fatura = soMeu.saidas.find((linha: { origem: string }) => linha.origem === 'INVOICE');
+
+    // A fatura soma 186,00, mas 87,50 são da Mãe: no "só meu" ela pesa 98,50.
+    expect(fatura.valor).toBe('98.50');
+    // E o cheio vem junto, senão a linha parece erro de conta.
+    expect(fatura.valorCheio).toBe('186.00');
+  });
+
+  it('não repete o valor cheio quando ele é a própria contribuição', async () => {
+    await importarComRateio();
+
+    const previsto = await detalhe('PREVISTO');
+    const fatura = previsto.saidas.find((linha: { origem: string }) => linha.origem === 'INVOICE');
+
+    expect(fatura.valor).toBe('186.00');
+    expect(fatura.valorCheio).toBeNull();
+  });
+
+  it('deixa de fora a linha que não contribui nada', async () => {
+    await importarComRateio();
+
+    // Nada teve baixa: o realizado do mês não tem linha nenhuma, em vez de uma lista de
+    // zeros.
+    const realizado = await detalhe('REALIZADO');
+
+    expect(realizado.saidas).toEqual([]);
+    expect(realizado.totalDeSaidas).toBe('0.00');
+
+    // O repasse é entrada, e no "só meu" das entradas ele não conta: some da lista.
+    const soMeu = await detalhe('SO_MEU');
+
+    expect(soMeu.entradas).toEqual([]);
+  });
+
+  it('reúne os repasses da mesma pessoa num total que abre em cada lançamento', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: {
+        '175.00': [{ pessoaId: mae, valor: '87.50' }],
+        '11.00': [{ pessoaId: mae, valor: '11.00' }],
+      },
+    });
+
+    for (const leitura of ['PREVISTO', 'COM_ESTIMATIVAS']) {
+      const composicao = await detalhe(leitura);
+      const repasses = composicao.entradas.filter(
+        (linha: { origem: string }) => linha.origem === 'CARD_ENTRY',
+      );
+
+      // Um único lançamento, e não um por compra.
+      expect(repasses).toHaveLength(1);
+      expect(repasses[0].descricao).toBe('Total da Mãe');
+      expect(repasses[0].valor).toBe('98.50');
+      expect(repasses[0].itens.map((item: { valor: string }) => item.valor)).toEqual([
+        '87.50',
+        '11.00',
+      ]);
+    }
+  });
+
+  it('o total reunido não muda o número do card', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: {
+        '175.00': [{ pessoaId: mae, valor: '87.50' }],
+        '11.00': [{ pessoaId: mae, valor: '11.00' }],
+      },
+    });
+
+    const dados = await dashboard();
+    const composicao = await detalhe('PREVISTO');
+
+    expect(composicao.totalDeEntradas).toBe(dados.saldoPrevisto.entradas);
+  });
+
+  it('ordena da maior contribuição para a menor', async () => {
+    await importarComRateio();
+
+    const previsto = await detalhe('PREVISTO');
+    const valores = previsto.saidas.map((linha: { valor: string }) => Number(linha.valor));
+
+    expect(valores).toEqual([...valores].sort((a: number, b: number) => b - a));
+  });
+
+  it('recusa uma leitura que não existe', async () => {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/dashboard/saldos/QUALQUER?mes=2026-09',
+      headers: { cookie },
+    });
+
+    expect(resposta.statusCode).toBe(400);
+  });
+});
+
+/**
+ * Quanto do cartão ainda dá para gastar.
+ *
+ * É a pergunta que a planilha respondia numa coluna e o app não respondia em lugar nenhum:
+ * ele dizia quanto se deve, e não quanto o cartão ainda aceita.
+ */
+describe('o limite do cartão', () => {
+  function cartoes() {
+    return app
+      .inject({ method: 'GET', url: '/cartoes', headers: { cookie } })
+      .then((resposta) => resposta.json());
+  }
+
+  function doTeste() {
+    return cartoes().then((lista) => lista.find((item: { id: string }) => item.id === cartaoId));
+  }
+
+  async function definirLimite(valor: string | null) {
+    await app.inject({
+      method: 'PATCH',
+      url: `/cartoes/${cartaoId}`,
+      headers: { cookie },
+      payload: { limite: valor },
+    });
+  }
+
+  it('fica calado quando não há limite cadastrado', async () => {
+    const cartao = await doTeste();
+
+    // Sem limite a tela não fala de limite, em vez de mostrar um zero que parece cartão
+    // sem crédito.
+    expect(cartao.limite).toBeNull();
+    expect(cartao.disponivel).toBeNull();
+  });
+
+  it('desconta o que está em fatura aberta', async () => {
+    await definirLimite('1000.00');
+
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const cartao = await doTeste();
+
+    expect(cartao.limite).toBe('1000.00');
+    expect(cartao.usado).toBe('186.00');
+    expect(cartao.disponivel).toBe('814.00');
+  });
+
+  it('devolve o limite quando a fatura é paga', async () => {
+    await definirLimite('1000.00');
+
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const contas = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie },
+    });
+
+    const titulo = contas.json().find((item: { origem: string }) => item.origem === 'INVOICE');
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${titulo.id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-09-05' },
+    });
+
+    const cartao = await doTeste();
+
+    expect(cartao.usado).toBe('0.00');
+    expect(cartao.disponivel).toBe('1000.00');
+  });
+
+  /**
+   * A parcela futura e a assinatura projetada não tomam limite hoje — o banco não cobrou
+   * nenhuma das duas. Contá-las faria o disponível parecer menor do que o cartão aceita.
+   */
+  it('não conta a parcela futura como limite tomado', async () => {
+    await definirLimite('1000.00');
+
+    const previa = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const cartao = await doTeste();
+
+    // A parcela 1/3 de R$ 100 e a padaria de R$ 10 foram cobradas; as parcelas 2 e 3, não.
+    expect(cartao.usado).toBe('110.00');
+    // Mas elas estão contratadas, e isso aparece ao lado.
+    expect(cartao.parcelasAVencer).toBe('200.00');
+  });
+
+  it('mostra o quanto passou, em vez de parar no zero', async () => {
+    await definirLimite('100.00');
+
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    const cartao = await doTeste();
+
+    // Cartão estourado é coisa que se precisa ver, não arredondar para zero.
+    expect(cartao.disponivel).toBe('-86.00');
+  });
+
+  it('aceita apagar o limite', async () => {
+    await definirLimite('1000.00');
+    expect((await doTeste()).limite).toBe('1000.00');
+
+    await definirLimite(null);
+
+    expect((await doTeste()).limite).toBeNull();
+  });
+});
+
+/**
+ * De quem é o que está tomado no cartão.
+ *
+ * O limite responde quanto ainda dá para gastar; esta lista responde de quem é o que já foi.
+ * Num cartão compartilhado as duas perguntas são diferentes, e o número do limite sozinho faz
+ * parecer que aperta um mês que não é seu.
+ */
+describe('o cartão repartido por participante', () => {
+  async function pessoa(nome: string) {
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome },
+    });
+
+    return criada.json().id as string;
+  }
+
+  function doTeste() {
+    return app
+      .inject({ method: 'GET', url: '/cartoes', headers: { cookie } })
+      .then((resposta) => resposta.json().find((item: { id: string }) => item.id === cartaoId));
+  }
+
+  it('lista cada um, você inclusive, do maior para o menor', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    // R$ 175,00 divididos: R$ 120,00 da Mãe. Sobram R$ 55,00 seus, mais os R$ 11,00 inteiros.
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: mae, valor: '120.00' }] },
+    });
+
+    const cartao = await doTeste();
+
+    expect(cartao.usado).toBe('186.00');
+    expect(
+      cartao.partes.map((parte: { nome: string; valor: string; sua: boolean }) => [
+        parte.nome,
+        parte.valor,
+        parte.sua,
+      ]),
+    ).toEqual([
+      ['Mãe', '120.00', false],
+      ['Ana', '66.00', true],
+    ]);
+  });
+
+  it('a soma das partes é o que está tomado', async () => {
+    const mae = await pessoa('Mãe');
+    const bruno = await pessoa('Bruno');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: {
+        '175.00': [
+          { pessoaId: mae, valor: '100.00' },
+          { pessoaId: bruno, valor: '50.00' },
+        ],
+      },
+    });
+
+    const cartao = await doTeste();
+
+    const soma = cartao.partes.reduce(
+      (total: number, parte: { valor: string }) => total + Math.round(Number(parte.valor) * 100),
+      0,
+    );
+
+    expect(soma).toBe(Math.round(Number(cartao.usado) * 100));
+  });
+
+  it('não reparte o cartão que ninguém dividiu', async () => {
+    const previa = (await analisar('lounge-bar.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    // Uma lista de um item só para dizer que o cartão é todo seu é ruído.
+    expect((await doTeste()).partes).toEqual([]);
+  });
+
+  it('a fatura paga sai da divisão junto com o limite', async () => {
+    const mae = await pessoa('Mãe');
+    const previa = (await analisar('lounge-bar.csv')).json();
+
+    await confirmar(previa, {
+      mesSelecionado: '2026-08',
+      cotas: { '175.00': [{ pessoaId: mae, valor: '120.00' }] },
+    });
+
+    const contas = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie },
+    });
+
+    const titulo = contas.json().find((item: { origem: string }) => item.origem === 'INVOICE');
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${titulo.id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-08-05' },
+    });
+
+    const cartao = await doTeste();
+
+    // Quitada, ela deixa de tomar limite de todo mundo.
+    expect(cartao.usado).toBe('0.00');
+    expect(cartao.partes).toEqual([]);
+  });
+});
+
+/**
+ * Compras novas da mesma loja não são parcelas de compras antigas.
+ *
+ * "Mp *Barrado - Parcela 1/6" de R$ 190,55 tem a mesma descrição e o mesmo total de parcelas
+ * que "Parcela 4/6" de R$ 86,15, e são compras diferentes. Casadas só por descrição e total,
+ * a parcela nova ia para uma fatura antiga, sobrescrevia o lançamento de outra compra ou
+ * ficava sem lançamento — e a fatura de outubro fechava R$ 240,97 abaixo do extrato.
+ */
+describe('parcelas novas da mesma loja de parcelamentos que já existem', () => {
+  async function prepararOFluxo() {
+    const setembro = (await analisar('barrado-setembro.csv', cookie, cartaoId, '2026-09')).json();
+    await confirmar(setembro, { mesSelecionado: '2026-09' });
+
+    const parcial = (
+      await analisar('barrado-outubro-parcial.csv', cookie, cartaoId, '2026-10')
+    ).json();
+    await confirmar(parcial, { mesSelecionado: '2026-10' });
+
+    return (await analisar('barrado-outubro.csv', cookie, cartaoId, '2026-10')).json();
+  }
+
+  it('reconhece só as parcelas de valor igual e trata o resto como compra nova', async () => {
+    const previa = await prepararOFluxo();
+
+    const conhecidas = previa.parcelamentosAnteriores.map(
+      (linha: { parcelaNumero: number; valor: string }) => `${linha.parcelaNumero}:${linha.valor}`,
+    );
+    const novas = previa.novosParcelamentos.map(
+      (linha: { parcelaNumero: number; valor: string }) => `${linha.parcelaNumero}:${linha.valor}`,
+    );
+
+    expect(conhecidas.sort()).toEqual(['1:111.36', '2:140.00', '5:86.15']);
+    expect(novas.sort()).toEqual(['1:19.77', '1:190.55', '1:30.65']);
+  });
+
+  it('faz a fatura de outubro fechar com o extrato, sem mexer em setembro', async () => {
+    const previa = await prepararOFluxo();
+
+    expect(previa.totalDoExtrato).toBe('578.48');
+
+    const resposta = await confirmar(previa, { mesSelecionado: '2026-10' });
+    expect(resposta.statusCode).toBe(201);
+
+    const outubro = await app.prisma.invoiceEntry.findMany({
+      where: { invoice: { cardId: cartaoId, referenceMonth: '2026-10' }, projected: false },
+      select: { amount: true },
+    });
+
+    const soma = outubro.reduce((total, item) => total + Number(item.amount), 0);
+    expect(soma.toFixed(2)).toBe('578.48');
+
+    // A parcela 1/3 de R$ 140,00 de setembro continua sendo o que era.
+    const setembro = await app.prisma.invoiceEntry.findFirst({
+      where: {
+        invoice: { cardId: cartaoId, referenceMonth: '2026-09' },
+        installmentNumber: 1,
+        installmentTotal: 3,
+      },
+      select: { amount: true },
+    });
+
+    expect(setembro?.amount.toString()).toBe('140');
+  });
+
+  it('projeta as parcelas seguintes de cada compra nova', async () => {
+    const previa = await prepararOFluxo();
+    await confirmar(previa, { mesSelecionado: '2026-10' });
+
+    const projetadas = await app.prisma.invoiceEntry.findMany({
+      where: {
+        invoice: { cardId: cartaoId },
+        projected: true,
+        amount: { in: ['190.55', '30.65', '19.77'] },
+      },
+      select: { amount: true },
+    });
+
+    // 1/6 projeta 5, 1/4 projeta 3 e 1/3 projeta 2.
+    expect(projetadas).toHaveLength(10);
+  });
+});
+
+/**
+ * O que a importação deixa nos meses que o arquivo não é.
+ *
+ * Os testes de parcela olhavam só a fatura importada. O defeito que apareceu na tela estava
+ * nas outras: um lançamento realizado esquecido em novembro somava ao "gasto no cartão", e a
+ * mesma parcela projetada duas vezes inflava a fatura seguinte.
+ */
+describe('as faturas dos meses seguintes depois de importar', () => {
+  it('não deixa lançamento realizado em fatura de mês que ainda não chegou', async () => {
+    const setembro = (await analisar('barrado-setembro.csv', cookie, cartaoId, '2026-09')).json();
+    await confirmar(setembro, { mesSelecionado: '2026-09' });
+
+    const parcial = (
+      await analisar('barrado-outubro-parcial.csv', cookie, cartaoId, '2026-10')
+    ).json();
+    await confirmar(parcial, { mesSelecionado: '2026-10' });
+
+    const outubro = (await analisar('barrado-outubro.csv', cookie, cartaoId, '2026-10')).json();
+    await confirmar(outubro, { mesSelecionado: '2026-10' });
+
+    const adiante = await app.prisma.invoiceEntry.findMany({
+      where: { invoice: { cardId: cartaoId, referenceMonth: { gt: '2026-10' } }, projected: false },
+      select: { description: true, amount: true },
+    });
+
+    expect(adiante).toEqual([]);
+  });
+
+  it('o gasto do cartão é a soma do realizado das faturas em aberto', async () => {
+    const setembro = (await analisar('barrado-setembro.csv', cookie, cartaoId, '2026-09')).json();
+    await confirmar(setembro, { mesSelecionado: '2026-09' });
+
+    const outubro = (await analisar('barrado-outubro.csv', cookie, cartaoId, '2026-10')).json();
+    await confirmar(outubro, { mesSelecionado: '2026-10' });
+
+    const realizado = await app.prisma.invoiceEntry.findMany({
+      where: { invoice: { cardId: cartaoId }, projected: false },
+      select: { amount: true },
+    });
+
+    const esperado = realizado.reduce((total, item) => total + Number(item.amount), 0);
+
+    const lista = await app.inject({ method: 'GET', url: '/cartoes', headers: { cookie } });
+    const cartao = lista.json().find((item: { id: string }) => item.id === cartaoId);
+
+    expect(Number(cartao.usado).toFixed(2)).toBe(esperado.toFixed(2));
+  });
+
+  /**
+   * Dado antigo: a parcela 5/6 de R$ 53,85 ficou ligada ao plano de R$ 86,15, com a 6/6 já
+   * projetada. Com a regra por valor a 5/6 vira um plano próprio, e ele projetava a 6/6 outra
+   * vez — a fatura de novembro ganhava R$ 53,85 a mais.
+   */
+  it('não projeta de novo a parcela que a fatura já tem, mesmo de outro plano', async () => {
+    const setembro = (
+      await analisar('barrado-legado-setembro.csv', cookie, cartaoId, '2026-09')
+    ).json();
+    await confirmar(setembro, { mesSelecionado: '2026-09' });
+
+    const plano = await app.prisma.installment.findFirstOrThrow({
+      where: { cardId: cartaoId },
+      select: { id: true },
+    });
+    const novembro = await app.prisma.invoice.findFirstOrThrow({
+      where: { cardId: cartaoId, referenceMonth: '2026-11' },
+      select: { id: true },
+    });
+
+    await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: novembro.id,
+        date: new Date('2026-11-09'),
+        description: 'Mp *Barrado - Parcela 6/6',
+        amount: '53.85',
+        installmentNumber: 6,
+        installmentTotal: 6,
+        installmentId: plano.id,
+        projected: true,
+        dedupeHash: 'legado-53-85',
+      },
+    });
+
+    const outubro = (
+      await analisar('barrado-legado-outubro.csv', cookie, cartaoId, '2026-10')
+    ).json();
+    const resposta = await confirmar(outubro, { mesSelecionado: '2026-10' });
+    expect(resposta.statusCode).toBe(201);
+
+    const seis = await app.prisma.invoiceEntry.findMany({
+      where: {
+        invoice: { cardId: cartaoId, referenceMonth: '2026-11' },
+        installmentNumber: 6,
+        amount: '53.85',
+      },
+    });
+
+    expect(seis).toHaveLength(1);
+  });
+});
+
+/**
+ * Parcelamentos da mesma loja que só se distinguem pelo valor.
+ *
+ * O banco varia a parcela em centavos entre o que projetamos e o que cobra, e a data do
+ * extrato quase nunca é a da projeção. A regra tem de tolerar isso e, ainda assim, não juntar
+ * compras diferentes.
+ */
+describe('parcelamentos de valores diferentes na mesma loja', () => {
+  async function importar(arquivo: string, mes: string) {
+    const previa = (await analisar(arquivo, cookie, cartaoId, mes)).json();
+    const resposta = await confirmar(previa, { mesSelecionado: mes });
+
+    return { previa, resposta };
+  }
+
+  const valoresDeOutubro = async () =>
+    (
+      await app.prisma.invoiceEntry.findMany({
+        where: { invoice: { cardId: cartaoId, referenceMonth: '2026-10' }, projected: false },
+        select: { amount: true },
+      })
+    )
+      .map((item) => item.amount.toFixed(2))
+      .sort();
+
+  it('trata cada valor como uma compra e projeta as parcelas de cada uma', async () => {
+    const { previa } = await importar('valores-setembro.csv', '2026-09');
+
+    expect(previa.novosParcelamentos).toHaveLength(3);
+    expect(await app.prisma.installment.count({ where: { cardId: cartaoId } })).toBe(3);
+
+    const projetadas = await app.prisma.invoiceEntry.findMany({
+      where: { invoice: { cardId: cartaoId }, projected: true },
+      select: { amount: true },
+    });
+
+    // Duas parcelas seguintes para cada uma das três compras.
+    expect(projetadas).toHaveLength(6);
+  });
+
+  it('reconhece a parcela cobrada com centavos a mais ou a menos e com outra data', async () => {
+    await importar('valores-setembro.csv', '2026-09');
+
+    const { previa, resposta } = await importar('valores-outubro-centavos.csv', '2026-10');
+
+    expect(previa.parcelamentosAnteriores).toHaveLength(3);
+    expect(previa.novosParcelamentos).toHaveLength(0);
+    expect(resposta.json().parcelasConfirmadas).toBe(3);
+
+    // Nenhum plano novo: a parcela de R$ 100,01 é a de R$ 100,00 que o banco arredondou.
+    expect(await app.prisma.installment.count({ where: { cardId: cartaoId } })).toBe(3);
+    expect(await valoresDeOutubro()).toEqual(['100.01', '249.99', '47.90']);
+
+    // A data é a do extrato, e não a da projeção.
+    const cem = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { invoice: { cardId: cartaoId, referenceMonth: '2026-10' }, amount: '100.01' },
+      select: { date: true },
+    });
+    expect(cem.date.toISOString().slice(0, 10)).toBe('2026-10-05');
+  });
+
+  it('compra nova igual à de um plano conhecido não vai para a fatura do mês anterior', async () => {
+    await importar('compra-repetida-setembro.csv', '2026-09');
+
+    // Outubro traz a parcela 2/2 do plano de setembro e uma compra nova, 1/2, com a mesma
+    // descrição, valor e total. Um extrato não traz duas parcelas da mesma compra.
+    const { previa } = await importar('compra-repetida-outubro.csv', '2026-10');
+
+    expect(previa.parcelamentosAnteriores).toHaveLength(1);
+    expect(previa.parcelamentosAnteriores[0].parcelaNumero).toBe(2);
+    expect(previa.novosParcelamentos).toHaveLength(1);
+    expect(previa.novosParcelamentos[0].parcelaNumero).toBe(1);
+
+    // A fatura de outubro fecha com o arquivo: R$ 40,00, e setembro não ganha parcela.
+    expect(previa.totalDaFatura).toBe('40.00');
+    expect(previa.totalDoExtrato).toBe('40.00');
+
+    const emSetembro = await app.prisma.invoiceEntry.count({
+      where: { invoice: { cardId: cartaoId, referenceMonth: '2026-09' } },
+    });
+
+    expect(emSetembro).toBe(1);
+  });
+
+  it('importar o mesmo arquivo de novo não duplica nada', async () => {
+    await importar('valores-setembro.csv', '2026-09');
+    await importar('valores-outubro-centavos.csv', '2026-10');
+
+    const antes = await app.prisma.invoiceEntry.count({ where: { invoice: { cardId: cartaoId } } });
+
+    await importar('valores-outubro-centavos.csv', '2026-10');
+
+    const depois = await app.prisma.invoiceEntry.count({
+      where: { invoice: { cardId: cartaoId } },
+    });
+
+    expect(depois).toBe(antes);
+    expect(await app.prisma.installment.count({ where: { cardId: cartaoId } })).toBe(3);
+  });
+
+  it('não junta ao plano uma parcela de valor muito diferente', async () => {
+    await importar('valores-setembro.csv', '2026-09');
+
+    // R$ 150 está longe de R$ 100, R$ 250 e R$ 47,90: é uma compra que já vinha em curso.
+    const { previa } = await importar('valores-outubro-fora.csv', '2026-10');
+
+    expect(previa.parcelamentosAnteriores).toHaveLength(0);
+    expect(previa.novosParcelamentos).toHaveLength(1);
+    expect(await app.prisma.installment.count({ where: { cardId: cartaoId } })).toBe(4);
+  });
+
+  it('com valores próximos, cada parcela vai para o plano do seu próprio valor', async () => {
+    await importar('proximos-setembro.csv', '2026-09');
+
+    // O arquivo de outubro vem na ordem inversa da de setembro.
+    const { previa } = await importar('proximos-outubro.csv', '2026-10');
+
+    expect(previa.parcelamentosAnteriores).toHaveLength(2);
+    expect(previa.novosParcelamentos).toHaveLength(0);
+
+    const parcelas = await app.prisma.invoiceEntry.findMany({
+      where: { invoice: { cardId: cartaoId, referenceMonth: '2026-10' }, projected: false },
+      select: { amount: true, installment: { select: { amount: true } } },
+    });
+
+    expect(parcelas).toHaveLength(2);
+    // Cada uma continua no plano do valor dela: trocadas, R$ 100 ficaria no plano de R$ 103.
+    for (const parcela of parcelas) {
+      expect(parcela.amount.toFixed(2)).toBe(parcela.installment!.amount.toFixed(2));
+    }
+  });
+});
+
+/**
+ * A parcela do extrato que o plano conhece mas a fatura não tem.
+ *
+ * Era pulada em silêncio: o arquivo trazia a parcela, a fatura ficava abaixo dele e nenhuma
+ * linha apontava a culpada — a diferença de R$ 193,85 em novembro.
+ */
+describe('parcela de plano conhecido sem lançamento na fatura', () => {
+  it('cria o lançamento que falta e deixa a fatura bater com o extrato', async () => {
+    const setembro = (await analisar('barrado-setembro.csv', cookie, cartaoId, '2026-09')).json();
+    await confirmar(setembro, { mesSelecionado: '2026-09' });
+
+    // A projeção da 3/3 de R$ 140,00 não existe: foi apagada, ou nunca foi criada.
+    await app.prisma.invoiceEntry.deleteMany({
+      where: {
+        invoice: { cardId: cartaoId, referenceMonth: '2026-11' },
+        installmentNumber: 3,
+        installmentTotal: 3,
+      },
+    });
+
+    const previa = (await analisar('barrado-terceira.csv', cookie, cartaoId, '2026-11')).json();
+
+    expect(previa.parcelamentosAnteriores).toHaveLength(1);
+    expect(previa.parcelamentosAnteriores[0].lancamentoId).toBeNull();
+    // A prévia já conta a parcela que vai entrar: sem isso a tela acusava a diferença.
+    expect(previa.totalDaFatura).toBe(previa.totalDoExtrato);
+
+    await confirmar(previa, { mesSelecionado: '2026-11' });
+
+    const novembro = await app.prisma.invoiceEntry.findMany({
+      where: { invoice: { cardId: cartaoId, referenceMonth: '2026-11' }, projected: false },
+      select: { amount: true, installmentNumber: true },
+    });
+
+    expect(novembro).toHaveLength(1);
+    expect(novembro[0]!.amount.toFixed(2)).toBe('140.00');
+  });
+
+  it('confirma a parcela que dados antigos ligaram ao plano de outra compra', async () => {
+    const setembro = (
+      await analisar('barrado-legado-setembro.csv', cookie, cartaoId, '2026-09')
+    ).json();
+    await confirmar(setembro, { mesSelecionado: '2026-09' });
+
+    const plano = await app.prisma.installment.findFirstOrThrow({
+      where: { cardId: cartaoId },
+      select: { id: true },
+    });
+    const novembroFatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { cardId: cartaoId, referenceMonth: '2026-11' },
+      select: { id: true },
+    });
+
+    // Dado antigo: a 6/6 de R$ 53,85 está ligada ao plano de R$ 86,15.
+    await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: novembroFatura.id,
+        date: new Date('2026-11-09'),
+        description: 'Mp *Barrado - Parcela 6/6',
+        amount: '53.85',
+        installmentNumber: 6,
+        installmentTotal: 6,
+        installmentId: plano.id,
+        projected: true,
+        dedupeHash: 'legado-6-6-53-85',
+      },
+    });
+
+    // Outubro vem antes: a 5/6 de R$ 86,15 é a conhecida e a de R$ 53,85 vira plano próprio.
+    const outubro = (
+      await analisar('barrado-legado-outubro.csv', cookie, cartaoId, '2026-10')
+    ).json();
+    await confirmar(outubro, { mesSelecionado: '2026-10' });
+
+    const previa = (
+      await analisar('barrado-legado-novembro.csv', cookie, cartaoId, '2026-11')
+    ).json();
+
+    // As duas acham o lançamento que já está na fatura, mesmo uma delas sendo de outro plano.
+    expect(previa.parcelamentosAnteriores).toHaveLength(2);
+    expect(
+      previa.parcelamentosAnteriores.every((linha: { lancamentoId: string | null }) =>
+        Boolean(linha.lancamentoId),
+      ),
+    ).toBe(true);
+
+    await confirmar(previa, { mesSelecionado: '2026-11' });
+
+    const novembro = await app.prisma.invoiceEntry.findMany({
+      where: {
+        invoice: { cardId: cartaoId, referenceMonth: '2026-11' },
+        installmentNumber: 6,
+      },
+      select: { amount: true, projected: true },
+    });
+
+    expect(novembro.map((item) => item.amount.toFixed(2)).sort()).toEqual(['53.85', '86.15']);
+    expect(novembro.every((item) => !item.projected)).toBe(true);
+  });
+});

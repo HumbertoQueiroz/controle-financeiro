@@ -17,6 +17,10 @@ config({ path: resolve(raizDoMonorepo, '.env'), quiet: true });
  */
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  /**
+   * Porta da API. O Railway (como a maioria das plataformas) injeta `PORT`, e não `API_PORT`;
+   * o fallback abaixo, antes da validação, é o que faz a API subir lá sem configuração extra.
+   */
   API_PORT: z.coerce.number().int().positive().default(3333),
   DATABASE_URL: z.string().url(),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET precisa de pelo menos 32 caracteres'),
@@ -27,10 +31,28 @@ const envSchema = z.object({
     .int()
     .positive()
     .default(7 * 24 * 60 * 60),
-  APP_URL: z.string().url().default('http://localhost:5173'),
+  /**
+   * Endereço do front. Sem a barra final: o CORS compara a origem como texto, e
+   * `https://app.com/` nunca é igual a `https://app.com` — o navegador recusaria toda
+   * chamada, com um erro que não aponta para a barra. O link do convite também depende dele.
+   */
+  APP_URL: z
+    .string()
+    .url()
+    .default('http://localhost:5173')
+    .transform((url) => url.replace(/\/+$/, '')),
+  /**
+   * `lax` quando front e API estão no mesmo site (app.dominio.com e api.dominio.com).
+   * `none` só para front e API em domínios diferentes — por exemplo, os endereços gratuitos
+   * da Vercel e do Railway —, e exige HTTPS. Veja `Docs/deploy.md` antes de escolher `none`.
+   */
+  COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
 });
 
-const parsed = envSchema.safeParse(process.env);
+const parsed = envSchema.safeParse({
+  ...process.env,
+  API_PORT: process.env.API_PORT ?? process.env.PORT,
+});
 
 if (!parsed.success) {
   const detalhes = parsed.error.issues

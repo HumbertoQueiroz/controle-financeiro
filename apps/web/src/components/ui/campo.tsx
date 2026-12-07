@@ -9,13 +9,13 @@ import { cn } from '@/lib/utils';
  * Sem hover, um `select` parece texto até ser clicado — e numa tela de classificação com
  * dezenas deles, é o hover que diz onde dá para mexer.
  */
-const baseDoControle =
+export const baseDoControle =
   'min-h-11 w-full rounded-padrao border border-borda bg-superficie px-3 text-sm text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave disabled:pointer-events-none disabled:opacity-60';
 
 interface CampoProps {
   rotulo: string;
   erro?: string;
-  auxilio?: string;
+  auxilio?: ReactNode;
   children: (id: string) => ReactNode;
 }
 
