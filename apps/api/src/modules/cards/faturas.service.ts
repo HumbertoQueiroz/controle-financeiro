@@ -5,49 +5,60 @@ import { recalcularSituacao } from '../entries/pagamentos.service.js';
 type Transacao = Prisma.TransactionClient;
 
 /**
- * Data de vencimento da fatura de um mês de referência.
+ * Um dia dentro de um mês, sem estourar para o mês seguinte.
  *
- * `Math.min` com o último dia do mês porque nem todo mês tem dia 31: um cartão que vence
- * dia 31 venceria em 3 de março se o Date "corrigisse" 31 de fevereiro sozinho.
+ * `Math.min` com o último dia porque nem todo mês tem dia 31: um cartão que vence dia 31
+ * venceria em 3 de março se o `Date` "corrigisse" 31 de fevereiro sozinho.
  */
-export function calcularVencimento(mesDeReferencia: string, diaDeVencimento: number): Date {
-  const [ano, mes] = mesDeReferencia.split('-').map(Number);
-  const ultimoDia = new Date(Date.UTC(ano!, mes!, 0)).getUTCDate();
+function diaNoMes(mes: string, dia: number): Date {
+  const [ano, numero] = mes.split('-').map(Number);
+  const ultimoDia = new Date(Date.UTC(ano!, numero!, 0)).getUTCDate();
 
-  return new Date(Date.UTC(ano!, mes! - 1, Math.min(diaDeVencimento, ultimoDia)));
+  return new Date(Date.UTC(ano!, numero! - 1, Math.min(dia, ultimoDia)));
 }
 
-/** Mesma regra do vencimento: o dia de fechamento cai no último dia em meses curtos. */
-export function calcularFechamento(mesDeReferencia: string, diaDeFechamento: number): Date {
-  return calcularVencimento(mesDeReferencia, diaDeFechamento);
-}
-
-/**
- * Descobre em qual fatura uma compra entra.
- *
- * Compra feita **depois** do fechamento do mês vai para a fatura seguinte — é a regra que
- * todo cartão usa e a que mais confunde quem confere o extrato, porque a compra do dia 28
- * aparece na fatura do mês que vem.
- */
-export function faturaDaCompra(dataDaCompra: Date, diaDeFechamento: number): string {
-  const ano = dataDaCompra.getUTCFullYear();
-  const mes = dataDaCompra.getUTCMonth();
-  const dia = dataDaCompra.getUTCDate();
-
-  const ultimoDiaDoMes = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate();
-  const fechamento = Math.min(diaDeFechamento, ultimoDiaDoMes);
-
-  const referencia = new Date(Date.UTC(ano, dia > fechamento ? mes + 1 : mes, 1));
-
-  return `${referencia.getUTCFullYear()}-${String(referencia.getUTCMonth() + 1).padStart(2, '0')}`;
-}
-
-/** Soma meses a um mês no formato YYYY-MM. */
+/** Anda `quantidade` meses a partir de um AAAA-MM. Negativo volta. */
 export function somarMeses(mes: string, quantidade: number): string {
   const [ano, numero] = mes.split('-').map(Number);
   const data = new Date(Date.UTC(ano!, numero! - 1 + quantidade, 1));
 
   return `${data.getUTCFullYear()}-${String(data.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/**
+ * O mês de referência de uma fatura é o mês em que ela **vence**.
+ *
+ * É como o banco a chama e como se fala dela: a fatura que fecha em 30/08 e é paga em 06/09 é
+ * "a fatura de setembro". Quem pensa no mês das compras chama a mesma de agosto, e as duas
+ * leituras convivem — por isso a tela diz as duas (`Venc. setembro · ref. agosto`).
+ *
+ * Já foi o contrário aqui, e o erro era sutil: o vencimento saía no mês de referência e o
+ * fechamento também, então a fatura vencia **antes** de fechar. A primeira correção mandou o
+ * vencimento para o mês seguinte, o que arruma o sinal e erra a metade: quem se move é o
+ * fechamento, para trás.
+ */
+export function calcularVencimento(mesDeReferencia: string, diaDeVencimento: number): Date {
+  return diaNoMes(mesDeReferencia, diaDeVencimento);
+}
+
+/**
+ * Quando a fatura fecha: depois disso a compra vai para a próxima.
+ *
+ * Com o dia de fechamento **antes** do de vencimento — `fecha 9, vence 10` — os dois caem no
+ * mesmo mês. Com ele depois — `fecha 30, vence 6`, o arranjo mais comum — o fechamento é no
+ * mês anterior: a fatura de setembro fecha em 30/08 e é paga em 06/09.
+ *
+ * O empate (`fecha 10, vence 10`) vai para o mês anterior junto: fechar e vencer no mesmo dia
+ * não daria tempo de pagar o que acabou de entrar.
+ */
+export function calcularFechamento(
+  mesDeReferencia: string,
+  diaDeFechamento: number,
+  diaDeVencimento: number,
+): Date {
+  const mes = diaDeFechamento < diaDeVencimento ? mesDeReferencia : somarMeses(mesDeReferencia, -1);
+
+  return diaNoMes(mes, diaDeFechamento);
 }
 
 /**
@@ -68,7 +79,7 @@ export async function obterOuCriarFatura(
     create: {
       cardId: cartaoId,
       referenceMonth: mesDeReferencia,
-      closingDate: calcularFechamento(mesDeReferencia, cartao.closingDay),
+      closingDate: calcularFechamento(mesDeReferencia, cartao.closingDay, cartao.dueDay),
       dueDate: calcularVencimento(mesDeReferencia, cartao.dueDay),
     },
     update: {},
@@ -103,9 +114,62 @@ export async function sincronizarFatura(tx: Transacao, faturaId: string) {
 
   const total = somaLancamentos._sum.amount ?? new Prisma.Decimal(0);
 
+  /**
+   * A estimativa sai do título quando o extrato daquela fatura já chegou.
+   *
+   * A assinatura projetada entra no total para o orçamento do mês que vem não ser
+   * surpreendido — enquanto não há extrato, ela é a melhor informação disponível. Chegado o
+   * extrato, ele é a verdade sobre o que o banco vai cobrar, e uma projeção que ele não
+   * trouxe deixou de ser dívida: o corte de cabelo de R$ 40,00 não foi pago no cartão.
+   *
+   * Mantê-la no título tinha efeito prático, não só estético: a fatura de setembro pedia
+   * R$ 3.636,73 enquanto o banco cobrava R$ 3.596,73, e pagar o que o banco cobra deixava o
+   * título em `PARTIAL` com R$ 40,00 em aberto **para sempre** — nunca quitava.
+   *
+   * A linha continua na fatura, como previsto. Ela não virou mentira, virou estimativa que
+   * não se confirmou naquele mês, e some da tela não ajudaria ninguém a entender isso.
+   *
+   * O corte é o mesmo da tela (`projected` **e** sem parcelamento): a parcela futura é
+   * compromisso contratado e continua no título, tenha o extrato chegado ou não.
+   */
+  /*
+   * "Já chegou extrato desta fatura" é ter ao menos uma linha **não projetada** — é isso que
+   * `projected: false` significa: apareceu num extrato.
+   *
+   * `importBatchId` não serve de sinal, e foi o primeiro erro: a parcela projetada nos meses
+   * seguintes é criada pelo lote da importação que criou o parcelamento e carrega o id dele,
+   * então setembro parecia ter extrato por causa da parcela 4/10 lançada em agosto.
+   *
+   * **A data de fechamento também não serve**, e foi o segundo. "Já passou do fechamento"
+   * parece o sinal certo — o ciclo acabou, o banco não vai cobrar mais nada ali — mas é uma
+   * regra que depende do relógio sobre um valor que fica **gravado**: a obrigação mudaria de
+   * significado com a virada do dia, sem nenhuma escrita que a recalculasse, e o mesmo
+   * código daria respostas diferentes conforme a hora do teste. Pior, apagaria justamente o
+   * que a projeção existe para fazer: pôr a assinatura do mês no orçamento antes do extrato.
+   *
+   * Uma fatura sem extrato com assinatura projetada continua, portanto, gerando título. Se a
+   * cobrança não vai acontecer, quem sabe disso é a pessoa — e apagar a linha projetada na
+   * tela da fatura resolve, agora que apagar de fato gruda.
+   */
+  const comExtrato = await tx.invoiceEntry.count({
+    where: { invoiceId: faturaId, projected: false },
+  });
+
+  const estimado =
+    comExtrato > 0
+      ? ((
+          await tx.invoiceEntry.aggregate({
+            where: { invoiceId: faturaId, projected: true, installmentId: null },
+            _sum: { amount: true },
+          })
+        )._sum.amount ?? new Prisma.Decimal(0))
+      : new Prisma.Decimal(0);
+
+  const cobravel = total.minus(estimado);
+
   // Estorno pode deixar o total negativo (mais crédito que compra no mês). A obrigação
   // não aceita valor negativo, e nem faria sentido: não se "deve menos que zero".
-  const totalDevido = total.isNegative() ? new Prisma.Decimal(0) : total;
+  const totalDevido = cobravel.isNegative() ? new Prisma.Decimal(0) : cobravel;
 
   const dono = await tx.person.findFirstOrThrow({
     where: { userId: fatura.card.ownerUserId, ownerId: fatura.card.ownerUserId },

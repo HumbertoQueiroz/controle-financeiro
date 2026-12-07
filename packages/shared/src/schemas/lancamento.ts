@@ -97,6 +97,61 @@ export const lancamentoSchema = z.object({
   descricao: z.string(),
   valor: z.string(),
   valorLiquidado: z.string(),
+  /**
+   * Quanto do título ainda é **estimativa**, para as obrigações de fatura de cartão.
+   *
+   * Nulo quando não há — o caso da esmagadora maioria das linhas. É a assinatura recorrente
+   * projetada naquela fatura; a parcela de parcelamento não conta, porque já foi contratada.
+   */
+  valorPrevisto: z.string().nullable().default(null),
+  /**
+   * Se o `valorPrevisto` já está **dentro** de `valor`.
+   *
+   * Enquanto o extrato daquela fatura não chega, a estimativa é a melhor informação que
+   * existe sobre o mês e entra no título. Chegado o extrato, ela sai: a projeção que ele não
+   * trouxe deixou de ser dívida, e mantê-la fazia a fatura nunca quitar, presa em `PARTIAL`
+   * pela diferença.
+   *
+   * A tela precisa saber de qual dos dois casos se trata. Exibir "+ X previsto" embaixo de um
+   * valor que já a inclui faz a linha ser lida como o dobro do que é.
+   */
+  previstoNoValor: z.boolean().default(false),
+  /**
+   * Quanto deste título é **de terceiros**, para as obrigações de fatura de cartão.
+   *
+   * A fatura é uma dívida sua inteira com o banco, e continua sendo: é por ela que você dá
+   * baixa quando paga. Mas parte dela foi repassada, e essa parte volta como "a receber" de
+   * outra pessoa — contar as duas coisas na mesma leitura infla o mês.
+   *
+   * Fica **fora** de `valor` de propósito. Quem quiser a leitura "só meu" subtrai; quem
+   * precisa pagar o banco usa `valor`, que é o número da fatura. Nulo quando não há rateio
+   * nenhum, que é o caso da maioria.
+   */
+  valorDeTerceiros: z.string().nullable().default(null),
+  /**
+   * Quanto da fatura é de cada um, **você inclusive**.
+   *
+   * Vem pronta do servidor e já ordenada do maior para o menor. A tela de contas não tem a
+   * fatura aberta para somar as cotas por conta própria, e recalcular ali abriria a porta
+   * para a lista somar de um jeito e o fechamento de outro — que é exatamente o erro que a
+   * conferência por pessoa já cometeu uma vez.
+   *
+   * A sua linha sai de `valor` menos as cotas, e por isso pode ser **negativa**: um mês em
+   * que os estornos passam das suas compras é dinheiro voltando, e arredondar para zero
+   * esconderia isso.
+   */
+  partesDaFatura: z
+    .array(
+      z.object({
+        pessoaId: z.string().uuid().nullable(),
+        nome: z.string(),
+        cor: z.string().nullable(),
+        valor: z.string(),
+        /** A sua própria linha, para a tela poder destacá-la. */
+        sua: z.boolean().default(false),
+      }),
+    )
+    .default([]),
   restante: z.string(),
   vencimento: z.date(),
   dataDaBaixa: z.date().nullable(),
@@ -114,6 +169,18 @@ export const lancamentoSchema = z.object({
   contraparteId: z.string().uuid().nullable(),
   /** Verdadeiro só para o que foi lançado à mão: o resto se edita na origem. */
   editavel: z.boolean(),
+  /**
+   * Se este título pode ser **apagado** daqui.
+   *
+   * Não é o mesmo que `editavel`, e a diferença é a fatura de cartão. Ela nunca se edita
+   * nesta tela — o valor vem das linhas do extrato —, mas uma fatura feita **só de
+   * projeções** é planejamento, não dívida: nenhum extrato a confirmou, e sem uma saída aqui
+   * ela ficava para sempre na lista, marcada como atrasada, sem nada que a resolvesse.
+   *
+   * Apagá-la remove as projeções daquele mês e a própria fatura. A recorrência continua
+   * viva: o mês seguinte volta a ser projetado.
+   */
+  removivel: z.boolean().default(false),
   /** Vencido e ainda sem baixa. */
   atrasado: z.boolean(),
   /** O histórico de pagamentos do título, do mais antigo ao mais recente. */
@@ -146,6 +213,14 @@ export const lancamentoSchema = z.object({
    * vários meses, e conferir contra o extrato exige saber **qual** fatura abrir.
    */
   mesDaFatura: z.string().nullable(),
+  /**
+   * O apelido que o dono do cartão deu ao fornecedor da compra.
+   *
+   * Vai ao lado da `descricao`, e não no lugar dela: a descrição é a do banco, que aparece no
+   * extrato, e quem confere um acerto contra a fatura precisa dela. A tela mostra o apelido em
+   * destaque e a descrição embaixo.
+   */
+  apelido: z.string().nullable(),
 });
 
 /**
@@ -369,8 +444,36 @@ export const dashboardSchema = z.object({
   mes: z.string(),
   /** O que de fato entrou e saiu no mês. */
   saldoRealizado: saldoDoDashboardSchema,
-  /** O que entra e sai se tudo que vence no mês acontecer. */
+  /**
+   * O que entra e sai se tudo que vence no mês acontecer, **contando só o que o cartão já
+   * confirmou**.
+   *
+   * A assinatura ainda não cobrada fica de fora. É o número para quem quer saber com o que
+   * pode contar sem apostar em nada.
+   */
   saldoPrevisto: saldoDoDashboardSchema,
+  /**
+   * O mesmo, **somando as assinaturas projetadas** nas faturas do mês.
+   *
+   * É o pior caso realista: se tudo que está projetado for mesmo cobrado. Os dois convivem
+   * porque respondem perguntas diferentes, e um número só obrigava a escolher qual delas o
+   * app responde — a estimativa somada em silêncio vira cobrança confirmada aos olhos de
+   * quem lê, e separada demais some.
+   */
+  saldoPrevistoComEstimativas: saldoDoDashboardSchema,
+  /**
+   * O mês descontando o que **não é seu**.
+   *
+   * Nas saídas, a fatura entra pelo valor menos as cotas repassadas: o resto das contas já é
+   * seu e continua inteiro. Nas entradas, sai tudo que tem uma pessoa do outro lado — o
+   * repasse de cartão e o acerto de rolê não são dinheiro novo entrando, são dinheiro seu
+   * voltando.
+   *
+   * A base é a mesma de `saldoPrevisto` (sem as assinaturas projetadas). Somá-las aqui faria
+   * dois cartões variarem em dois eixos ao mesmo tempo, e nenhuma comparação entre eles
+   * diria coisa alguma.
+   */
+  saldoSoMeu: saldoDoDashboardSchema,
   atrasados: z.number(),
   aPagar: z.object({ total: z.string(), blocos: z.array(blocoDoDashboardSchema) }),
   /**
@@ -384,6 +487,68 @@ export const dashboardSchema = z.object({
   categorias: z.object({ despesas: grupoDeLinhasSchema, entradas: grupoDeLinhasSchema }),
   participantes: z.object({ aReceber: grupoContadoSchema, aPagar: grupoContadoSchema }),
 });
+
+/**
+ * Qual dos quatro saldos da home se está detalhando.
+ *
+ * Cada um soma coisas diferentes da mesma lista do mês, e por isso a contribuição de uma
+ * linha muda conforme a leitura: a fatura de R$ 4.000 com R$ 2.800 repassados soma R$ 4.000
+ * em `PREVISTO` e R$ 1.200 em `SO_MEU`.
+ */
+export const leituraDoSaldoSchema = z.enum(['REALIZADO', 'SO_MEU', 'PREVISTO', 'COM_ESTIMATIVAS']);
+
+const linhaBaseDoSaldoSchema = z.object({
+  id: z.string().uuid(),
+  descricao: z.string(),
+  /** **A contribuição desta linha nesta leitura**, e não o valor cheio do título. */
+  valor: z.string(),
+  /**
+   * O valor cheio do título, quando ele difere da contribuição.
+   *
+   * Nulo quando são o mesmo número, que é o caso da maioria. Quando difere, a tela mostra os
+   * dois: sem o cheio, uma fatura de R$ 4.000 aparecendo como R$ 1.200 parece erro.
+   */
+  valorCheio: z.string().nullable(),
+  vencimento: z.date(),
+  origem: origemSchema,
+  contraparte: z.string().nullable(),
+  categoria: z.string().nullable(),
+  categoriaCor: z.string().nullable(),
+  cartao: z.string().nullable(),
+  cartaoCor: z.string().nullable(),
+});
+
+const linhaDoSaldoSchema = linhaBaseDoSaldoSchema.extend({
+  /**
+   * Os lançamentos que esta linha reúne, quando ela é um total.
+   *
+   * O repasse de cada compra do cartão não é um a receber solto: as compras de uma pessoa
+   * compõem **um** total dela, e é ele que entra no saldo. A tela mostra a linha do total e,
+   * ao abrir, cada lançamento que o compõe.
+   */
+  itens: z.array(linhaBaseDoSaldoSchema).optional(),
+});
+
+/**
+ * De onde sai o número de um card de saldo.
+ *
+ * Os totais daqui **têm** de ser os mesmos do card. Eles saem da mesma função que soma o
+ * card (`contribuicaoDe`), e não de uma segunda conta na tela de detalhe — duas contas para
+ * o mesmo número divergem no primeiro ajuste que alguém fizer só de um lado.
+ */
+export const detalheDoSaldoSchema = z.object({
+  mes: z.string(),
+  leitura: leituraDoSaldoSchema,
+  entradas: z.array(linhaDoSaldoSchema),
+  saidas: z.array(linhaDoSaldoSchema),
+  totalDeEntradas: z.string(),
+  totalDeSaidas: z.string(),
+  saldo: z.string(),
+});
+
+export type LeituraDoSaldo = z.infer<typeof leituraDoSaldoSchema>;
+export type DetalheDoSaldo = z.infer<typeof detalheDoSaldoSchema>;
+export type LinhaDoSaldo = z.infer<typeof linhaDoSaldoSchema>;
 
 export type LinhaDoDashboard = z.infer<typeof linhaDoDashboardSchema>;
 export type BlocoDoDashboard = z.infer<typeof blocoDoDashboardSchema>;

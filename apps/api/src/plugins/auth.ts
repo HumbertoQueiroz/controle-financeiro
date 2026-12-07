@@ -42,13 +42,16 @@ declare module 'fastify' {
 /**
  * O token vai em cookie httpOnly, não em localStorage: script injetado na página não
  * consegue ler cookie httpOnly, e é assim que um XSS deixa de virar roubo de sessão.
- * `sameSite: lax` cobre o CSRF nas requisições que mudam estado.
+ * `sameSite: lax` cobre o CSRF nas requisições que mudam estado. Com front e API em sites
+ * diferentes ele não serve: o navegador não envia o cookie nas chamadas entre os dois, e é
+ * só para esse caso que `COOKIE_SAMESITE=none` existe.
  */
 export function opcoesDoCookie() {
   return {
     httpOnly: true,
-    sameSite: 'lax' as const,
-    secure: env.NODE_ENV === 'production',
+    sameSite: env.COOKIE_SAMESITE,
+    // `none` é recusado pelo navegador sem `secure`, então ele liga junto.
+    secure: env.NODE_ENV === 'production' || env.COOKIE_SAMESITE === 'none',
     path: '/',
     maxAge: env.JWT_EXPIRACAO_SEGUNDOS,
   };

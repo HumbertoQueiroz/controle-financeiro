@@ -33,6 +33,17 @@ export const criarCartaoSchema = z.object({
     .optional(),
   diaDeFechamento: diaDoMes,
   diaDeVencimento: diaDoMes,
+  /**
+   * O limite total do cartão. Opcional, e `null` limpa.
+   *
+   * Cadastrar um cartão não pode exigir abrir o app do banco para conferir um número que não
+   * muda o funcionamento de nada — sem ele, a tela apenas não fala de limite.
+   */
+  limite: z
+    .string()
+    .regex(/^\d+(\.\d{1,2})?$/, 'Valor inválido')
+    .nullable()
+    .optional(),
   /** Cartão usado por mais de uma pessoa. */
   compartilhado: z.boolean().default(false),
   /**
@@ -63,6 +74,49 @@ export const cartaoSchema = z.object({
   ativo: z.boolean(),
   compartilhado: z.boolean(),
   cor: z.string().nullable(),
+  /** O limite total, quando cadastrado. Nulo esconde toda a leitura de limite na tela. */
+  limite: z.string().nullable(),
+  /**
+   * Quanto do limite está tomado: o que o banco já cobrou e ainda não foi pago.
+   *
+   * São as linhas **não projetadas** das faturas em aberto, menos o que já foi pago nelas.
+   * Parcela futura e assinatura projetada ficam de fora — o banco ainda não cobrou nenhuma
+   * das duas, e contá-las faria o disponível parecer menor do que o cartão aceita hoje.
+   */
+  usado: z.string(),
+  /** `limite − usado`. Nulo quando não há limite cadastrado. */
+  disponivel: z.string().nullable(),
+  /**
+   * O que já está contratado e ainda vai ser cobrado: parcelas das faturas seguintes.
+   *
+   * Fora do `usado` porque não é limite tomado hoje, e ao lado dele porque é dinheiro que
+   * vai tomar — um disponível de R$ 7.000 com R$ 5.000 de parcelas a vencer é uma folga bem
+   * menor do que o número sozinho sugere.
+   */
+  parcelasAVencer: z.string(),
+  /**
+   * De quem é o que está tomado no cartão, **você inclusive**.
+   *
+   * O limite responde quanto ainda dá para gastar; esta lista responde de quem é o que já foi.
+   * Num cartão compartilhado as duas perguntas são diferentes: R$ 3.029,62 em faturas abertas
+   * das quais R$ 2.800 são de outra pessoa não aperta o seu mês, e o número sozinho não conta
+   * isso.
+   *
+   * Vazia quando não há rateio nenhum — uma lista de um item só para dizer que o cartão é todo
+   * seu é ruído.
+   */
+  partes: z
+    .array(
+      z.object({
+        pessoaId: z.string().uuid().nullable(),
+        nome: z.string(),
+        cor: z.string().nullable(),
+        valor: z.string(),
+        /** A sua própria linha, para a tela poder destacá-la. */
+        sua: z.boolean().default(false),
+      }),
+    )
+    .default([]),
 });
 
 export const statusDaFaturaSchema = z.enum(['OPEN', 'CLOSED', 'PAID']);
@@ -79,11 +133,17 @@ export const faturaSchema = z.object({
   /**
    * O total partido nas duas naturezas que ele mistura.
    *
-   * `totalRealizado` é o que já apareceu em extrato; `totalPrevisto` são as parcelas futuras
-   * e as assinaturas recorrentes, que entram no total para o orçamento não ser surpreendido —
-   * mas ainda não foram cobradas. Somados, dão `total`.
+   * `totalRealizado` é o que **já é compromisso firme**: o que apareceu em extrato mais as
+   * parcelas futuras dos parcelamentos. `totalPrevisto` é o que ainda é **estimativa** — as
+   * assinaturas recorrentes projetadas, que entram no total para o orçamento não ser
+   * surpreendido, mas dependem de o mês repetir o passado. Somados, dão `total`.
    *
-   * Existem porque a fatura de um mês à frente é quase toda previsão, e um número só faz
+   * A parcela futura fica no realizado de propósito. Ela ainda não veio em extrato nenhum,
+   * mas foi contratada: a 4/10 do sofá vai ser cobrada, no valor que está ali. Quem pode
+   * deixar de existir é o corte de cabelo do mês que vem, que talvez nem seja pago no
+   * cartão — e é esse o tipo de linha que o previsto isola.
+   *
+   * Existem porque a fatura de um mês à frente mistura as duas coisas, e um número só faz
    * ler como cobrança confirmada o que ainda pode mudar.
    */
   totalRealizado: z.string(),
@@ -122,12 +182,22 @@ export const lancamentoDaFaturaSchema = z.object({
   /**
    * A cobrança ainda não apareceu em extrato nenhum.
    *
-   * É a parcela futura de um parcelamento e a assinatura recorrente do mês que vem: elas
-   * entram no total da fatura para o orçamento não ser surpreendido, mas são **previsão**. A
-   * tela precisa dizer isso — misturadas com as compras que já aconteceram, a fatura parece
-   * cobrar hoje o que só vai cobrar depois.
+   * É a parcela futura de um parcelamento e a assinatura recorrente do mês que vem. Serve
+   * para a importação reconhecer a linha quando o extrato chegar, em vez de duplicá-la.
    */
   projetado: z.boolean(),
+  /**
+   * A cobrança é **estimativa**: pode não acontecer, ou não neste valor.
+   *
+   * É `projetado` menos as parcelas de parcelamento — a 4/10 do sofá não veio no extrato,
+   * mas foi contratada e vai ser cobrada. O que pode deixar de existir é a assinatura
+   * projetada do mês que vem.
+   *
+   * A tela separa por aqui, e não por `projetado`: no mesmo bloco das estimativas, a parcela
+   * certa parecia dúvida, e o total da fatura contando-a como previsão dizia que dava para
+   * não pagá-la.
+   */
+  estimado: z.boolean(),
   /** Em que se gastou. Nulo quando ainda não foi classificado. */
   categoriaId: z.string().uuid().nullable(),
   categoriaNome: z.string().nullable(),

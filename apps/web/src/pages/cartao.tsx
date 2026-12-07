@@ -18,6 +18,8 @@ import { Painel } from '@/components/ui/painel';
 import { SecaoRecolhivel } from '@/components/ui/secao-recolhivel';
 import { Valor } from '@/components/ui/valor';
 import { AssistenteDeImportacao } from '@/features/cartao/assistente-de-importacao';
+import { LimiteEmDestaque, temLimite } from '@/features/cartao/limite-do-cartao';
+import { separarFaturas } from '@/features/cartao/faturas';
 
 const ROTULO_DO_STATUS: Record<Fatura['status'], string> = {
   OPEN: 'Em aberto',
@@ -60,6 +62,10 @@ export function DetalheDoCartao() {
         }
       />
 
+      {cartao && (
+        <LimiteEmDestaque cartao={cartao} fatura={proxima ?? undefined} anteriores={antigas} />
+      )}
+
       {faturas.isLoading && <Carregando />}
       {faturas.isError && (
         <Erro mensagem="Não foi possível carregar" aoTentarDeNovo={() => faturas.refetch()} />
@@ -79,8 +85,13 @@ export function DetalheDoCartao() {
 
               É a única que responde a pergunta que traz alguém a esta tela: quanto vou pagar
               agora. Numa lista plana de doze meses ela era só a primeira linha, do mesmo
-              tamanho da fatura de janeiro do ano passado. */}
-          {proxima && (
+              tamanho da fatura de janeiro do ano passado.
+
+              Qual é ela sai de mesDeTrabalho(), a mesma regra da virada do dia 5 usada no
+              dashboard e na importação. */}
+          {/* Com o resumo do limite no topo, ele já é a porta desta fatura; repetir o mesmo
+              número aqui era ruído. Sem limite cadastrado não há resumo, e o cartão fica. */}
+          {proxima && !(cartao && temLimite(cartao)) && (
             <div className="flex flex-col gap-1">
               <p className="text-sm font-medium text-texto-suave">Próxima fatura</p>
               <ItemDeFatura fatura={proxima} destacada />
@@ -91,7 +102,10 @@ export function DetalheDoCartao() {
             <ListaDeFaturas faturas={futuras} />
           </SecaoRecolhivel>
 
-          <SecaoRecolhivel titulo="Faturas antigas" quantidade={antigas.length}>
+          {/* Fechada, como as próximas. A pergunta que traz alguém a esta tela é quanto vou
+              pagar agora; mês passado é consulta, e consulta se abre quando se quer. A
+              contagem no título é o que evita ter de abrir para saber se há algo lá. */}
+          <SecaoRecolhivel titulo="Faturas anteriores" quantidade={antigas.length}>
             <ListaDeFaturas faturas={antigas} />
           </SecaoRecolhivel>
         </div>
@@ -110,46 +124,6 @@ export function DetalheDoCartao() {
       />
     </>
   );
-}
-
-/**
- * A próxima fatura, as que vêm depois dela e as que já passaram.
- *
- * "Próxima" é a **não paga de menor vencimento**, o que inclui uma atrasada. Não é engano:
- * uma fatura vencida e em aberto é exatamente a próxima que se tem de pagar, e escondê-la em
- * "antigas" para pôr a do mês que vem no destaque seria mostrar a conta errada.
- *
- * Todas pagas, a próxima é a de mês mais recente — o cartão está em dia, e o que interessa
- * então é a última fatura fechada.
- *
- * A partição é pelo **mês de referência** e não pelo vencimento: é o mês que a tela mostra em
- * cada linha, e dividir por um critério que não aparece deixaria a ordem inexplicável.
- */
-function separarFaturas(faturas: Fatura[]) {
-  if (faturas.length === 0) return { proxima: null, futuras: [], antigas: [] };
-
-  const porVencimento = (a: Fatura, b: Fatura) =>
-    new Date(a.vencimento).getTime() - new Date(b.vencimento).getTime();
-
-  const emAberto = faturas.filter((fatura) => fatura.status !== 'PAID').sort(porVencimento);
-  // Nada em aberto: a lista chega do servidor por mês decrescente, então a primeira é a mais
-  // recente — a última fatura fechada, que é o que interessa num cartão em dia.
-  const proxima = emAberto[0] ?? faturas[0]!;
-
-  const resto = faturas.filter((fatura) => fatura.id !== proxima.id);
-
-  return {
-    proxima,
-    // Crescente nas futuras: a primeira da lista é a que vem logo depois da próxima, e é ela
-    // que interessa antes das de seis meses à frente. Nas antigas, o inverso — a mais recente
-    // primeiro, porque procurar no histórico começa pelo que passou há menos tempo.
-    futuras: resto
-      .filter((fatura) => fatura.mesDeReferencia > proxima.mesDeReferencia)
-      .sort((a, b) => a.mesDeReferencia.localeCompare(b.mesDeReferencia)),
-    antigas: resto
-      .filter((fatura) => fatura.mesDeReferencia < proxima.mesDeReferencia)
-      .sort((a, b) => b.mesDeReferencia.localeCompare(a.mesDeReferencia)),
-  };
 }
 
 function ListaDeFaturas({ faturas }: { faturas: Fatura[] }) {
@@ -182,11 +156,12 @@ function ItemDeFatura({ fatura, destacada }: { fatura: Fatura; destacada?: boole
           </p>
         </div>
 
-        {/* O realizado em destaque e o previsto abaixo, menor.
+        {/* O que já é compromisso em destaque, e a estimativa abaixo, menor.
 
-            O total sozinho mentia por omissão nas faturas à frente: a de dezembro é quase
-            toda parcela futura, e o número grande dava a entender que o cartão já cobrou
-            aquilo. Quem confere com o extrato do banco precisa saber qual parte comparar. */}
+            O número de cima inclui as parcelas futuras: a 4/10 do sofá não veio em extrato
+            nenhum, mas vai ser cobrada, e pô-la na estimativa faria a fatura de dezembro
+            parecer negociável. Embaixo fica só o que pode não acontecer — a assinatura
+            projetada —, que é a parte que quem confere com o extrato precisa descontar. */}
         <div className="flex shrink-0 flex-col items-end gap-0.5">
           <Valor valor={fatura.totalRealizado} />
 
@@ -240,36 +215,41 @@ function HistoricoDeImportacoes({ cartaoId }: { cartaoId: string }) {
 
   return (
     <section className="flex flex-col gap-2">
-      <h2 className="text-sm font-semibold text-texto">Importações</h2>
+      {/* Recolhida, e fechada de nascença: o histórico existe para desfazer, que é o caso
+          raro. Aberto, ele empurrava as faturas — o motivo de a tela existir — para fora do
+          alcance da rolagem no celular. */}
+      <SecaoRecolhivel titulo="Importações" quantidade={importacoes.data.length}>
+        <ul className="flex flex-col gap-2">
+          {importacoes.data.map((importacao) => (
+            <li key={importacao.id}>
+              <Cartao className="flex min-h-14 items-center justify-between gap-3 p-4">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <p className="truncate text-sm text-texto">{importacao.fileName}</p>
+                  <p className="text-xs text-texto-suave">
+                    {formatarData(importacao.createdAt)} · {importacao.rowsInserted} lançamento(s)
+                    {importacao.rowsSkipped > 0 ? ` · ${importacao.rowsSkipped} já existiam` : ''}
+                  </p>
+                </div>
 
-      <ul className="flex flex-col gap-2">
-        {importacoes.data.map((importacao) => (
-          <li key={importacao.id}>
-            <Cartao className="flex min-h-14 items-center justify-between gap-3 p-4">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <p className="truncate text-sm text-texto">{importacao.fileName}</p>
-                <p className="text-xs text-texto-suave">
-                  {formatarData(importacao.createdAt)} · {importacao.rowsInserted} lançamento(s)
-                  {importacao.rowsSkipped > 0 ? ` · ${importacao.rowsSkipped} já existiam` : ''}
-                </p>
-              </div>
+                <Button
+                  variante="fantasma"
+                  tamanho="icone"
+                  aria-label={`Excluir importação de ${importacao.fileName}`}
+                  onClick={() => {
+                    setErro(null);
+                    setConfirmando(importacao);
+                  }}
+                >
+                  <Trash size={18} aria-hidden />
+                </Button>
+              </Cartao>
+            </li>
+          ))}
+        </ul>
+      </SecaoRecolhivel>
 
-              <Button
-                variante="fantasma"
-                tamanho="icone"
-                aria-label={`Excluir importação de ${importacao.fileName}`}
-                onClick={() => {
-                  setErro(null);
-                  setConfirmando(importacao);
-                }}
-              >
-                <Trash size={18} aria-hidden />
-              </Button>
-            </Cartao>
-          </li>
-        ))}
-      </ul>
-
+      {/* Fora da seção recolhível de propósito: o painel de confirmação não pode depender de
+          a seção continuar aberta para existir. */}
       <Painel
         aberto={confirmando !== null}
         aoFechar={() => setConfirmando(null)}

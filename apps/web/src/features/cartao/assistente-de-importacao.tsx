@@ -13,7 +13,7 @@ import type {
 import { deCentavos, formatarValor, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useAutenticacao } from '@/auth/auth-context';
-import { formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
+import { cn, formatarData, formatarMes, mesDeTrabalho, rotuloDaFatura } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao as CartaoUi } from '@/components/ui/cartao';
@@ -81,6 +81,9 @@ export function AssistenteDeImportacao({
   const [responsaveis, setResponsaveis] = useState<Record<string, string | null>>({});
   const [faturas, setFaturas] = useState<Record<string, string>>({});
   const [acoes, setAcoes] = useState<Record<string, AcaoDoPagamento>>({});
+  // A decisão sobre cada sobra da conferência. Ausente é **manter**: apagar lançamento é o
+  // lado caro do erro, e o padrão nunca pode ser o caro.
+  const [aRemover, setARemover] = useState<Record<string, boolean>>({});
   const [categoriaDaLinha, setCategoriaDaLinha] = useState<Record<string, string | null>>({});
   const [observacaoDaLinha, setObservacaoDaLinha] = useState<Record<string, string | null>>({});
   // Rateio lançado já na classificação — antes da linha existir no banco, e por isso
@@ -91,7 +94,35 @@ export function AssistenteDeImportacao({
   const [divergenciaAceita, setDivergenciaAceita] = useState(false);
   const [excedenteAceito, setExcedenteAceito] = useState(false);
 
+  // O cartão escolhido dá os dois dias, e sem eles não dá para dizer em que mês a fatura
+  // vence — que é metade do nome dela.
+  const cartao = cartoes.find((item) => item.id === cartaoId);
+
+  const nomeDaFatura = (mesDeReferencia: string) =>
+    cartao
+      ? rotuloDaFatura(mesDeReferencia, cartao.diaDeVencimento, cartao.diaDeFechamento)
+      : `ref. ${formatarMes(mesDeReferencia)}`;
+
   const pessoas = useQuery({ queryKey: ['pessoas'], queryFn: () => api.get<Pessoa[]>('/pessoas') });
+
+  /**
+   * Esquece o que foi classificado, sem fechar o assistente nem largar o arquivo.
+   *
+   * As escolhas são guardadas por `chave`, e a chave inclui o mês: relendo noutro mês, elas
+   * não casariam com linha nenhuma e ficariam penduradas na memória.
+   */
+  const reiniciarClassificacao = () => {
+    setResponsaveis({});
+    setFaturas({});
+    setAcoes({});
+    setARemover({});
+    setCategoriaDaLinha({});
+    setObservacaoDaLinha({});
+    setCotasDaLinha({});
+    setRateando(null);
+    setDivergenciaAceita(false);
+    setExcedenteAceito(false);
+  };
 
   const reiniciar = () => {
     setEtapa('arquivo');
@@ -101,6 +132,7 @@ export function AssistenteDeImportacao({
     setResponsaveis({});
     setFaturas({});
     setAcoes({});
+    setARemover({});
     setCategoriaDaLinha({});
     setObservacaoDaLinha({});
     setCotasDaLinha({});
@@ -159,6 +191,15 @@ export function AssistenteDeImportacao({
         // faria a tela e a gravação usarem critérios diferentes para a mesma pergunta.
         lancamentos: [...previa!.lancamentos, ...previa!.lancamentosConhecidos].map(classificar),
         novosParcelamentos: previa!.novosParcelamentos.map(classificar),
+        // Nada é inserido a partir delas — a parcela já existe. Vão junto porque são a
+        // notícia sobre uma linha projetada: a data, o valor e o número de parcela que o
+        // banco de fato cobrou. Sem isso a parcela ficava previsto para sempre.
+        parcelamentosAnteriores: previa!.parcelamentosAnteriores,
+        // Só o que a pessoa marcou. A lista sai da própria conferência, e o servidor recusa
+        // qualquer id que esteja no arquivo.
+        lancamentosARemover: previa!.naFaturaForaDoExtrato
+          .filter((linha) => aRemover[linha.id])
+          .map((linha) => linha.id),
         pagamentos: previa!.pagamentos.map((linha) => ({
           chave: linha.chave,
           data: linha.data,
@@ -206,12 +247,33 @@ export function AssistenteDeImportacao({
       return;
     }
 
+    lerNoMes(mes, arquivo);
+  };
+
+  /**
+   * Relê o mesmo arquivo apontando para outro mês.
+   *
+   * O arquivo continua no input, então não há upload novo nem nada a pedir de novo à pessoa:
+   * trocar o mês é um toque, e é isso que faz o aviso de mês provável valer a pena. Mandá-la
+   * voltar, reescolher o arquivo e reescolher o mês seria o mesmo que não avisar.
+   */
+  const lerNoMes = (mesEscolhido: string, arquivo: File) => {
     const formulario = new FormData();
     // O mês vai antes do arquivo: o servidor lê os campos na ordem em que chegam, e o
     // arquivo é o último a ser consumido.
-    formulario.append('mes', mes);
+    formulario.append('mes', mesEscolhido);
     formulario.append('arquivo', arquivo);
     analisar.mutate(formulario);
+  };
+
+  const trocarDeMes = (destino: string) => {
+    const arquivo = referenciaDoArquivo.current?.files?.[0];
+
+    if (!arquivo) return;
+
+    setMes(destino);
+    reiniciarClassificacao();
+    lerNoMes(destino, arquivo);
   };
 
   /**
@@ -260,7 +322,20 @@ export function AssistenteDeImportacao({
 
             <Campo
               rotulo="Mês da fatura"
-              auxilio="Todos os lançamentos do arquivo entram nesta fatura."
+              auxilio={
+                cartao ? (
+                  <>
+                    <strong className="font-semibold text-texto">
+                      {nomeDaFatura(mes).split(' · ')[0]}
+                    </strong>
+                    {nomeDaFatura(mes).includes(' · ') &&
+                      ` · ${nomeDaFatura(mes).split(' · ').slice(1).join(' · ')}`}
+                    . Todos os lançamentos do arquivo entram nela.
+                  </>
+                ) : (
+                  'Todos os lançamentos do arquivo entram nesta fatura.'
+                )
+              }
             >
               {(id) => (
                 <Input
@@ -406,6 +481,7 @@ export function AssistenteDeImportacao({
                   }
                   pessoas={pessoas.data ?? []}
                   detalhe={`Parcela ${linha.parcelaNumero} de ${linha.parcelaTotal} · gera ${linha.mesesDasParcelas.length} parcela(s)`}
+                  totalDaCompra={totalDoParcelamento(linha.valor, linha.parcelaTotal)}
                 />
               ))}
             </Secao>
@@ -449,7 +525,48 @@ export function AssistenteDeImportacao({
               </Secao>
             )}
 
-            <Resumo previa={previa} mes={mes} />
+            {/* O aviso do mês provável vem antes do resumo, e não depois: ele muda o
+                significado de todos os números abaixo, e lido depois deles já é tarde — a
+                pessoa leu o total errado achando que era o certo. */}
+            {previa.mesProvavel && (
+              <div className="flex flex-col gap-3 rounded-padrao border border-atencao bg-atencao/5 p-3">
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-medium text-texto">
+                    Este arquivo parece ser a fatura {nomeDaFatura(previa.mesProvavel)}, e não a{' '}
+                    {nomeDaFatura(mes)}.
+                  </p>
+
+                  <p className="text-xs text-texto-suave">
+                    {previa.parcelasNoMesProvavel === previa.parcelasConhecidas
+                      ? `As ${previa.parcelasConhecidas} parcelas conhecidas deste extrato`
+                      : `${previa.parcelasNoMesProvavel} das ${previa.parcelasConhecidas} parcelas conhecidas deste extrato`}{' '}
+                    entram nela. Confirmando assim, elas ficam onde já estão e esta fatura recebe só
+                    o resto.
+                  </p>
+                </div>
+
+                <div className="flex flex-col-reverse gap-2 sm:flex-row">
+                  <Button
+                    variante="secundaria"
+                    onClick={() => trocarDeMes(previa.mesProvavel!)}
+                    disabled={analisar.isPending}
+                  >
+                    {analisar.isPending ? 'Relendo…' : `Usar ${nomeDaFatura(previa.mesProvavel)}`}
+                  </Button>
+
+                  <p className="text-xs text-texto-suave sm:self-center">
+                    Ou siga na fatura {nomeDaFatura(mes)}, se for mesmo essa.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <Resumo
+              previa={previa}
+              mes={mes}
+              aRemover={aRemover}
+              aoDecidir={(id, remover) => setARemover((atual) => ({ ...atual, [id]: remover }))}
+            />
 
             {erro && (
               <CartaoUi className="flex items-start gap-3 border-atencao/40 bg-superficie-2 p-4">
@@ -484,6 +601,21 @@ export function AssistenteDeImportacao({
                 rotulo="Já existiam (não duplicados)"
                 valor={String(resultado.lancamentosIgnorados)}
               />
+              {/* Reimportação que muda algo em silêncio é o tipo de coisa que se descobre
+                  tarde, conferindo o total. Estas duas linhas dizem o que mudou sem ter
+                  sido novidade. */}
+              {resultado.datasCorrigidas > 0 && (
+                <Linha
+                  rotulo="Corrigidos pelo banco (data ou valor)"
+                  valor={String(resultado.datasCorrigidas)}
+                />
+              )}
+              {resultado.parcelasConfirmadas > 0 && (
+                <Linha
+                  rotulo="Parcelas que deixaram de ser previsto"
+                  valor={String(resultado.parcelasConfirmadas)}
+                />
+              )}
               {resultado.parcelamentosCriados > 0 && (
                 <Linha
                   rotulo="Parcelamentos criados"
@@ -494,6 +626,12 @@ export function AssistenteDeImportacao({
                 rotulo="Pagamentos registrados"
                 valor={String(resultado.pagamentosRegistrados)}
               />
+              {resultado.lancamentosRemovidos > 0 && (
+                <Linha
+                  rotulo="Apagados por não constarem do extrato"
+                  valor={String(resultado.lancamentosRemovidos)}
+                />
+              )}
               {resultado.saldosAnterioresCriados > 0 && (
                 <Linha
                   rotulo="Faturas anteriores criadas"
@@ -516,7 +654,14 @@ export function AssistenteDeImportacao({
                   <span className="text-sm text-texto-suave first-letter:uppercase">
                     {formatarMes(fatura.mes)}
                   </span>
-                  <Valor valor={fatura.total} />
+                  <div className="flex flex-col items-end gap-0.5">
+                    <Valor valor={fatura.total} />
+                    {fatura.previsto !== '0.00' && (
+                      <span className="text-xs tabular-nums text-texto-suave">
+                        + {formatarValor(fatura.previsto)} previsto
+                      </span>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -672,25 +817,202 @@ function LinhaSimples({
 }
 
 /**
- * O fecho da conferência: quanto cada seção soma e quanto a fatura vai ficar.
+ * A conferência lado a lado: o que o arquivo soma e como a fatura fica.
  *
- * O total é a conta que se faz olhando o extrato do banco ao lado. Sem ele, a única forma
- * de saber se a importação bate é confirmar e conferir depois — quando corrigir já custa
- * apagar lançamento.
+ * É a conta que se faz com o extrato do banco na mão, e que antes precisava ser feita de
+ * cabeça — o resumo só dizia o total da fatura, sem nada para comparar.
+ *
+ * Batendo, a linha é discreta: é o caso normal, e um alarme que acende sempre deixa de ser
+ * lido. Divergindo, os números vão em vermelho e a divergência vira uma decisão por linha.
+ *
+ * **Nada é apagado por conta própria.** Cada sobra tem duas saídas explícitas, e o padrão é
+ * manter: uma importação que apagasse sozinha destruiria a fatura inteira no dia em que
+ * alguém enviasse o extrato parcial, ou o do cartão errado.
  */
-function Resumo({ previa, mes }: { previa: PreviaDaImportacao; mes: string }) {
+function ConferenciaComOExtrato({
+  previa,
+  mes,
+  aRemover,
+  aoDecidir,
+}: {
+  previa: PreviaDaImportacao;
+  mes: string;
+  aRemover: Record<string, boolean>;
+  aoDecidir: (id: string, remover: boolean) => void;
+}) {
+  const removido = somarCentavos(
+    previa.naFaturaForaDoExtrato
+      .filter((linha) => aRemover[linha.id])
+      .map((linha) => paraCentavos(linha.valor)),
+  );
+
+  // O total reage à decisão na hora: marcar a compra cancelada é o que faz o vermelho virar
+  // "vai bater". Sem isso a pessoa só descobriria o efeito depois de gravar.
+  const totalDaFatura = paraCentavos(previa.totalDaFatura) - removido;
+  const diferenca = totalDaFatura - paraCentavos(previa.totalDoExtrato);
+  const bate = diferenca === 0;
+  const pendentes = previa.naFaturaForaDoExtrato.filter((linha) => !aRemover[linha.id]).length;
+
+  return (
+    <div className="flex flex-col gap-2 border-t border-borda pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <span className="text-sm text-texto-suave">
+          Como a fatura de <span className="first-letter:uppercase">{formatarMes(mes)}</span> fica
+        </span>
+        <span
+          className={cn(
+            'text-sm font-semibold tabular-nums',
+            bate ? 'text-texto' : 'text-negativo',
+          )}
+        >
+          {formatarValor(deCentavos(totalDaFatura))}
+        </span>
+      </div>
+
+      {bate ? (
+        <p className="text-xs text-texto-suave">A fatura vai bater com o arquivo.</p>
+      ) : (
+        <p className="text-xs font-medium text-negativo">
+          Diferença de {formatarValor(deCentavos(Math.abs(diferenca)))}
+          {diferenca > 0 ? ' a mais na fatura.' : ' a menos na fatura.'}
+        </p>
+      )}
+
+      {/* O banco reexporta a compra com outra data quando ela sai de pendente. Dizer isso
+          aqui é o que explica por que a fatura não cresce o tanto que a lista de novidades
+          sugere — sem a linha, o total parecia errado. */}
+      {previa.datasCorrigidas > 0 && (
+        <p className="text-xs text-texto-suave">
+          {previa.datasCorrigidas === 1
+            ? '1 compra teve a data ou o valor corrigidos pelo banco e será atualizada, não duplicada.'
+            : `${previa.datasCorrigidas} compras tiveram a data ou o valor corrigidos pelo banco e serão atualizadas, não duplicadas.`}
+        </p>
+      )}
+
+      {previa.naFaturaForaDoExtrato.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-padrao border border-atencao/40 p-2">
+          <span className="text-sm font-medium text-texto">
+            {previa.naFaturaForaDoExtrato.length === 1
+              ? '1 lançamento está na fatura e não veio neste arquivo'
+              : `${previa.naFaturaForaDoExtrato.length} lançamentos estão na fatura e não vieram neste arquivo`}
+          </span>
+
+          {/* Os dois casos, e eles pedem decisões opostas: a compra que o banco cancelou
+              precisa sair, e a que ele só ainda não processou precisa ficar. O arquivo não
+              distingue os dois, e por isso quem decide é quem importa. */}
+          <p className="text-xs text-texto-suave">
+            Pode ser uma compra <strong className="font-medium">cancelada</strong> pelo banco, e
+            então ela deve sair da fatura. Pode ser uma compra que o banco{' '}
+            <strong className="font-medium">ainda não processou</strong>, e então ela fica e aparece
+            no próximo extrato.
+          </p>
+
+          <ul className="flex flex-col gap-2">
+            {previa.naFaturaForaDoExtrato.map((linha) => {
+              const remover = aRemover[linha.id] ?? false;
+
+              return (
+                <li
+                  key={linha.id}
+                  className={cn(
+                    'flex flex-col gap-2 rounded-padrao border p-2',
+                    remover ? 'border-negativo/50 bg-negativo/5' : 'border-borda',
+                  )}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 flex-col">
+                      <span
+                        className={cn(
+                          'text-sm text-texto',
+                          remover && 'line-through decoration-negativo',
+                        )}
+                      >
+                        {linha.descricao}
+                      </span>
+                      <span className="text-xs text-texto-suave">{formatarData(linha.data)}</span>
+                    </div>
+
+                    <Valor valor={linha.valor} />
+                  </div>
+
+                  {/* Dois botões, e não um interruptor: manter e apagar são escolhas de peso
+                      muito diferente, e um interruptor não diz qual lado é qual. */}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => aoDecidir(linha.id, false)}
+                      aria-pressed={!remover}
+                      className={cn(
+                        'min-h-11 flex-1 rounded-padrao border px-3 text-sm',
+                        !remover
+                          ? 'border-primaria bg-primaria/10 font-medium text-texto'
+                          : 'border-borda text-texto-suave hover:border-primaria/50',
+                      )}
+                    >
+                      Manter na fatura
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => aoDecidir(linha.id, true)}
+                      aria-pressed={remover}
+                      className={cn(
+                        'min-h-11 flex-1 rounded-padrao border px-3 text-sm',
+                        remover
+                          ? 'border-negativo bg-negativo/10 font-medium text-negativo'
+                          : 'border-borda text-texto-suave hover:border-negativo/50',
+                      )}
+                    >
+                      Apagar da fatura
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          {removido > 0 && (
+            <p className="text-xs font-medium text-negativo">
+              {formatarValor(deCentavos(removido))} sairão da fatura ao confirmar.
+              {pendentes > 0 &&
+                ` ${pendentes === 1 ? '1 lançamento continua' : `${pendentes} lançamentos continuam`} na fatura.`}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * O fecho da conferência: quanto cada seção soma, e como isso se compara com a fatura.
+ *
+ * As quatro linhas somam **o arquivo**, e não a fatura. Já foi o contrário, e o resultado
+ * era a tela mostrando dois totais diferentes com o mesmo nome — o de baixo contava o que
+ * já estava gravado e o de cima não, e não havia como saber qual era o certo. O total do
+ * arquivo é o número que se confere com o extrato do banco; como a fatura fica é a outra
+ * ponta, e vem logo abaixo justamente para a comparação ser imediata.
+ */
+function Resumo({
+  previa,
+  mes,
+  aRemover,
+  aoDecidir,
+}: {
+  previa: PreviaDaImportacao;
+  mes: string;
+  aRemover: Record<string, boolean>;
+  aoDecidir: (id: string, remover: boolean) => void;
+}) {
   const novos = somar(previa.lancamentos);
   const conhecidos = somar(previa.lancamentosConhecidos);
   const parcelamentos = somar(previa.novosParcelamentos);
+  const parcelasConhecidas = somar(previa.parcelamentosAnteriores);
 
-  // Só as parcelas anteriores **deste mês** entram: as dos outros meses estão em outras
-  // faturas, e somá-las aqui daria um total que não bate com o extrato nenhum.
-  const parcelasDoMes = somar(
-    previa.parcelamentosAnteriores.filter((linha) => linha.faturaDaParcela === mes),
-  );
-
-  const totalDaFatura = deCentavos(
-    somarCentavos([novos, conhecidos, parcelamentos, parcelasDoMes].map(paraCentavos)),
+  // Parcela que o extrato traz neste mês e o sistema colocou em outro. Não muda o total do
+  // arquivo, mas explica por que ela não aparece na fatura que está sendo importada.
+  const emOutrosMeses = previa.parcelamentosAnteriores.filter(
+    (linha) => linha.faturaDaParcela !== mes,
   );
 
   return (
@@ -701,18 +1023,25 @@ function Resumo({ previa, mes }: { previa: PreviaDaImportacao; mes: string }) {
         <LinhaDoResumo rotulo="Novos lançamentos" valor={novos} />
         <LinhaDoResumo rotulo="Já importados antes" valor={conhecidos} />
         <LinhaDoResumo rotulo="Novos parcelamentos" valor={parcelamentos} />
-        <LinhaDoResumo
-          rotulo={`Parcelas anteriores de ${formatarMes(mes)}`}
-          valor={parcelasDoMes}
-        />
+        <LinhaDoResumo rotulo="Parcelas já conhecidas" valor={parcelasConhecidas} />
       </dl>
 
       <div className="flex items-center justify-between gap-3 border-t border-borda pt-2">
-        <span className="text-sm font-semibold text-texto">
-          Total da fatura de <span className="first-letter:uppercase">{formatarMes(mes)}</span>
-        </span>
-        <Valor valor={totalDaFatura} />
+        <span className="text-sm font-semibold text-texto">Total do arquivo</span>
+        <Valor valor={previa.totalDoExtrato} />
       </div>
+
+      <ConferenciaComOExtrato previa={previa} mes={mes} aRemover={aRemover} aoDecidir={aoDecidir} />
+
+      {emOutrosMeses.length > 0 && (
+        <p className="text-xs text-texto-suave">
+          {emOutrosMeses.length === 1
+            ? '1 parcela deste arquivo entra'
+            : `${emOutrosMeses.length} parcelas deste arquivo entram`}{' '}
+          em outra fatura, pelo mês em que o parcelamento começou:{' '}
+          {formatarValor(somar(emOutrosMeses))}.
+        </p>
+      )}
 
       {previa.pagamentos.length > 0 && (
         // Fora do total de propósito: o pagamento quita a fatura anterior, e somá-lo aqui
@@ -735,6 +1064,13 @@ function LinhaDoResumo({ rotulo, valor }: { rotulo: string; valor: string }) {
   );
 }
 
+/** Quanto a compra parcelada custa inteira: a parcela vezes o número de parcelas. */
+function totalDoParcelamento(valor: string, parcelas: number | null) {
+  if (!parcelas || parcelas < 2) return undefined;
+
+  return { total: deCentavos(paraCentavos(valor) * parcelas), parcelas };
+}
+
 /** Soma os valores de um grupo de linhas da prévia. */
 function somar(linhas: { valor: string }[]): string {
   return deCentavos(somarCentavos(linhas.map((linha) => paraCentavos(linha.valor))));
@@ -755,6 +1091,7 @@ function LinhaClassificavel({
   aoRatear,
   pessoas,
   detalhe,
+  totalDaCompra,
 }: {
   linha: {
     chave: string;
@@ -779,6 +1116,8 @@ function LinhaClassificavel({
   /** Para mostrar nome e cor de quem entra no rateio, em vez de só o id. */
   pessoas: Pessoa[];
   detalhe?: string;
+  /** Nas compras parceladas: quanto ela custa inteira, que a parcela sozinha não diz. */
+  totalDaCompra?: { total: string; parcelas: number };
 }) {
   const divergente = fatura !== mes;
   // A observação nasce escondida atrás do "+": ela é a exceção, não a regra. Um campo de
@@ -797,11 +1136,21 @@ function LinhaClassificavel({
             {linha.apelido ?? linha.descricao}
           </p>
 
-          <p className="text-xl text-texto-suave">
+          <p className="text-xs text-texto-suave">
             {linha.apelido && <span className="mr-1 opacity-80">{linha.descricao} ·</span>}
             {formatarData(linha.data)}
             {detalhe ? ` · ${detalhe}` : ''}
           </p>
+
+          {totalDaCompra && (
+            <p className="text-xs text-texto-suave">
+              Total da compra{' '}
+              <span className="font-medium tabular-nums text-texto">
+                {formatarValor(totalDaCompra.total)}
+              </span>{' '}
+              ({totalDaCompra.parcelas} × {formatarValor(linha.valor)})
+            </p>
+          )}
 
           {/* Dizer de onde a sugestão veio é o que a torna confiável: sem isso, uma
               categoria já marcada parece decisão do sistema, e a pessoa não sabe se pode
@@ -958,7 +1307,7 @@ function LinhaDePagamento({
         <div className="flex min-w-0 flex-col gap-0.5">
           <p className="truncate text-sm font-medium text-texto">{linha.descricao}</p>
           <p className="text-xs text-texto-suave">
-            {formatarData(linha.data)} · fatura de <span className="capitalize">{mes}</span>
+            {formatarData(linha.data)} · fatura de {mes}
           </p>
         </div>
 
@@ -987,9 +1336,11 @@ function LinhaDePagamento({
 
         <span className="text-xs text-texto-suave">
           {acao === 'REGISTRAR' &&
-            (linha.saldoEmAberto
-              ? `Faltam ${formatarValor(linha.saldoEmAberto)} nessa fatura.`
-              : 'Só funciona se a fatura existir e estiver em aberto.')}
+            (linha.saldoEmAberto === null
+              ? 'Só funciona se a fatura existir e estiver em aberto.'
+              : paraCentavos(linha.saldoEmAberto) > 0
+                ? `Faltam ${formatarValor(linha.saldoEmAberto)} nessa fatura.`
+                : 'Essa fatura não tem mais saldo em aberto. Se este pagamento já foi registrado antes, ele é ignorado.')}
           {acao === 'IGNORAR' &&
             'Nada é gravado. Escolha certa quando a fatura anterior é de antes de você usar o sistema.'}
           {acao === 'SALDO_ANTERIOR' &&

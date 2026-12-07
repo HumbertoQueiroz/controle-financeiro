@@ -35,6 +35,50 @@ export function formatarMes(mes: string): string {
   return `${nomes[Number(numero) - 1] ?? mes} de ${ano}`;
 }
 
+/** Só o nome do mês, sem o ano. Para quando o ano já está dito ao lado. */
+export function nomeDoMes(mes: string): string {
+  return formatarMes(mes).split(' de ')[0] ?? mes;
+}
+
+/**
+ * Em que mês **fecha** a fatura de um mês de referência.
+ *
+ * O mês de referência é o mês em que a fatura **vence** — é como o banco a chama e como se
+ * fala dela. O fechamento vem antes: com o dia de fechamento depois do de vencimento
+ * (`fecha 30, vence 6`, o arranjo mais comum), ele cai no mês anterior. A fatura de setembro
+ * fecha em 30/08 e é paga em 06/09.
+ *
+ * Repete a regra da API de propósito, e os dois lados têm teste. A alternativa seria a tela
+ * não saber nomear a fatura **antes de ela existir** — e é justamente aí, na hora de escolher
+ * o mês da importação, que a pessoa mais precisa saber de qual fatura se trata.
+ */
+export function mesDoFechamento(
+  mesDeReferencia: string,
+  diaDeFechamento: number,
+  diaDeVencimento: number,
+): string {
+  return diaDeFechamento < diaDeVencimento ? mesDeReferencia : deslocarMes(mesDeReferencia, -1);
+}
+
+/**
+ * Como uma fatura se chama: o mês em que ela vence e o mês a que se refere.
+ *
+ * Só um mês não bastava. "Fatura de setembro" é ambíguo entre quem pensa no mês das compras e
+ * quem pensa no mês de pagar, e as duas leituras aparecem no mesmo app — o extrato fecha num
+ * mês e o dinheiro sai no outro.
+ */
+export function rotuloDaFatura(
+  mesDeReferencia: string,
+  diaDeVencimento: number,
+  diaDeFechamento: number,
+): string {
+  const fechamento = mesDoFechamento(mesDeReferencia, diaDeFechamento, diaDeVencimento);
+
+  // Sempre as duas, mesmo fechando e vencendo no mesmo mês: o rótulo que às vezes traz
+  // "Venc." e às vezes não obriga a adivinhar qual leitura o texto está usando.
+  return `Venc. ${nomeDoMes(mesDeReferencia)} · ref. ${formatarMes(fechamento)}`;
+}
+
 /** Mês corrente em AAAA-MM, o formato que a API usa. */
 export function mesAtual(): string {
   const agora = new Date();
@@ -54,11 +98,11 @@ export const DIA_DA_VIRADA = 5;
  * O mês que a tela deve abrir: o corrente até o dia {@link DIA_DA_VIRADA}, o seguinte depois
  * dele.
  *
- * Não é o mesmo que {@link mesAtual}, e a diferença é de propósito. Telas de consulta —
- * a pagar, categorias, participantes — respondem sobre o mês do calendário e abrem no mês
- * corrente. O dashboard e o mês da fatura na importação respondem "em que mês estou
- * mexendo", e passado o dia 5 esse mês é o seguinte: a fatura de agosto já venceu, e quem
- * baixa o CSV agora está importando a de setembro.
+ * Não é o mesmo que {@link mesAtual}, e a diferença é de propósito. Telas que respondem
+ * "em que mês estou mexendo" — dashboard, contas a pagar e a receber, mês da fatura na
+ * importação — abrem aqui: passado o dia 5, a fatura de agosto já venceu, e quem baixa o CSV
+ * ou abre as contas agora está tratando de setembro. As de consulta pura sobre o calendário
+ * — categorias, participantes — seguem em {@link mesAtual}.
  *
  * Sem isto, todo dia 6 em diante começava com dois toques na seta de avançar antes de
  * qualquer coisa — e quem esquecesse importaria a fatura para o mês errado.

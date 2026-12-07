@@ -4,12 +4,13 @@ import { useState } from 'react';
 import { ROTULO_DA_DIRECAO, type Direcao, type Lancamento } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { cn, deslocarMes, formatarMes, mesAtual } from '@/lib/utils';
+import { deslocarMes, formatarMes, mesDeTrabalho } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Button } from '@/components/ui/button';
 import { TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
+import { Ficha } from '@/components/ui/ficha';
 import { Valor } from '@/components/ui/valor';
 import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
 import { PainelDeLancamento } from '@/features/lancamentos/painel-de-lancamento';
@@ -62,7 +63,10 @@ const FILTROS: { valor: string; rotulo: string; consulta: string; direcao?: Dire
  * ações e a mesma leitura. Duplicar o arquivo faria a correção de um lado esquecer o outro.
  */
 export function Contas({ direcao }: { direcao: Direcao }) {
-  const [mes, setMes] = useParametroDaUrl('mes', mesAtual());
+  // Abre no mês de trabalho, e não no do calendário: passado o dia 5 a fatura de agosto já
+  // venceu e o salário entrou, e quem abre contas a pagar está olhando setembro. Sem isso,
+  // todo dia 6 em diante começava com um toque na seta de avançar.
+  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
   const [situacao, setSituacao] = useParametroDaUrl('situacao', 'ABERTAS');
   const [filtro, setFiltro] = useParametroDaUrl('filtro', 'todos');
   const [lancando, setLancando] = useState(false);
@@ -209,36 +213,6 @@ export function Contas({ direcao }: { direcao: Direcao }) {
 
       <PainelDeLancamento aberto={lancando} aoFechar={() => setLancando(false)} direcao={direcao} />
     </>
-  );
-}
-
-function Ficha({
-  rotulo,
-  ativa,
-  aoTocar,
-  discreta,
-}: {
-  rotulo: string;
-  ativa: boolean;
-  aoTocar: () => void;
-  discreta?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={aoTocar}
-      aria-pressed={ativa}
-      className={cn(
-        'min-h-11 rounded-full border px-4 text-sm transition-colors',
-        ativa
-          ? discreta
-            ? 'border-borda bg-superficie-2 font-medium text-texto hover:opacity-90'
-            : 'border-destaque bg-destaque-suave font-medium text-destaque hover:opacity-90'
-          : 'border-borda text-texto-suave hover:bg-superficie-2 hover:text-texto',
-      )}
-    >
-      {rotulo}
-    </button>
   );
 }
 

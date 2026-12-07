@@ -293,10 +293,34 @@ export async function listarHistorico(
       balance: true,
       settledAt: true,
       adjustmentId: true,
-      entries: { select: { description: true, amount: true, receivable: true } },
+      entries: {
+        select: { obligationId: true, description: true, amount: true, receivable: true },
+      },
     },
     orderBy: { number: 'desc' },
   });
+
+  // O apelido não é copiado para o papel: ele vale retroativamente, e o que a pessoa
+  // reconhece é o nome de hoje. Resolvido pela obrigação de origem, que pode ter sumido —
+  // nesse caso o item fica só com a descrição gravada.
+  const obrigacoes = await prisma.obligation.findMany({
+    where: {
+      id: {
+        in: fechamentos.flatMap((fechamento) =>
+          fechamento.entries.map((item) => item.obligationId),
+        ),
+      },
+    },
+    select: { id: true, originType: true, originId: true },
+  });
+
+  const origens = await origensNoCartao(prisma, obrigacoes);
+  const apelidoDaObrigacao = new Map(
+    obrigacoes.map((obrigacao) => [
+      obrigacao.id,
+      (obrigacao.originId ? origens.get(obrigacao.originId)?.apelido : null) ?? null,
+    ]),
+  );
 
   return fechamentos.map((fechamento) => ({
     id: fechamento.id,
@@ -310,6 +334,7 @@ export async function listarHistorico(
     fechadoEm: fechamento.settledAt,
     itens: fechamento.entries.map((item) => ({
       descricao: item.description,
+      apelido: apelidoDaObrigacao.get(item.obligationId) ?? null,
       valor: item.amount.toString(),
       aReceber: item.receivable,
     })),

@@ -34,6 +34,10 @@ import { fornecedoresRoutes } from './modules/fornecedores/fornecedores.routes.j
 export async function buildApp() {
   const app = Fastify({
     logger: env.NODE_ENV !== 'test',
+    // Atrás do proxy da plataforma (Railway), `request.ip` seria sempre o do proxy. O IP vai
+    // para o registro de aceite dos termos (LGPD), e um aceite com o IP do balanceador não
+    // prova nada sobre quem aceitou.
+    trustProxy: env.NODE_ENV === 'production',
   }).withTypeProvider<ZodTypeProvider>();
 
   // O mesmo schema Zod que valida a entrada descreve a saída — é o que impede um campo

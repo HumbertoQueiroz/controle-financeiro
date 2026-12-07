@@ -7,6 +7,7 @@ import type {
   Direcao,
 } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
+import { normalizarDescricao } from '../../lib/dedupe.js';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
 import { garantirContaDoUsuario } from '../accounts/accounts.service.js';
 import {
@@ -36,6 +37,9 @@ export const CAMPOS = {
   postponedCount: true,
   createdAt: true,
   originId: true,
+  // A recorrência e o mês da parcela: é por esse par que se marca um mês como pulado.
+  recurrenceId: true,
+  referenceMonth: true,
   debtor: { select: { name: true, userId: true } },
   creditor: { select: { name: true, userId: true } },
   category: { select: { name: true, color: true } },
@@ -80,6 +84,38 @@ export interface OrigemNoCartao {
   cartaoCor: string | null;
   /** Em que fatura a compra caiu, em YYYY-MM. */
   mesDaFatura: string;
+  /**
+   * O nome que o dono do cartão deu ao fornecedor da compra, quando deu.
+   *
+   * A descrição da obrigação continua sendo a do banco — é ela que aparece no extrato, e a
+   * conferência depende disso. O apelido é só o que se lê em destaque, com a descrição
+   * embaixo. Nulo para o que não é uma compra do extrato.
+   */
+  apelido: string | null;
+  /**
+   * Quanto da fatura ainda é **estimativa**: a assinatura projetada que nenhum extrato
+   * confirmou. Nulo para o que não é obrigação de fatura.
+   *
+   * Existe para a lista de contas mostrar os mesmos dois números que a lista de faturas do
+   * cartão. Um valor só na tela de contas e outro ao abrir a fatura é o tipo de divergência
+   * que faz alguém parar de confiar no sistema, mesmo quando os dois estão certos.
+   */
+  previsto: string | null;
+  /** Se essa estimativa já está dentro do valor da obrigação. */
+  previstoNoValor: boolean;
+  /**
+   * A fatura não tem **nenhuma** linha vinda de extrato: é só planejamento.
+   *
+   * É o que autoriza apagá-la pela lista de contas. Com uma linha do extrato dentro, apagar
+   * pela lista destruiria compra de verdade a partir de uma tela que nem as mostra.
+   */
+  soProjecoes: boolean;
+  /** Quanto da fatura foi rateado com outras pessoas. Nulo quando não há rateio. */
+  deTerceiros: string | null;
+  /** Quanto é de cada terceiro, do maior para o menor. Sem a sua parte, que sai do valor. */
+  partes: { pessoaId: string; nome: string; cor: string | null; valor: string }[];
+  /** Nome e cor da sua ficha, para a sua linha da divisão. */
+  dono: { nome: string; cor: string | null } | null;
 }
 
 /**
@@ -119,7 +155,13 @@ export async function origensNoCartao(
             entry: {
               select: {
                 date: true,
-                invoice: { select: { referenceMonth: true, card: cartao } },
+                description: true,
+                invoice: {
+                  select: {
+                    referenceMonth: true,
+                    card: { select: { id: true, name: true, color: true, ownerUserId: true } },
+                  },
+                },
               },
             },
           },
@@ -133,6 +175,141 @@ export async function origensNoCartao(
       : [],
   ]);
 
+  // O mesmo corte da tela do cartão: projetada **e** sem parcelamento. A parcela futura é
+  // compromisso contratado e conta como firme; a assinatura projetada é a aposta de que o
+  // mês repete o passado.
+  const [estimadas, comExtrato] =
+    porFatura.length > 0
+      ? await Promise.all([
+          prisma.invoiceEntry.groupBy({
+            by: ['invoiceId'],
+            where: { invoiceId: { in: porFatura }, projected: true, installmentId: null },
+            _sum: { amount: true },
+          }),
+          prisma.invoiceEntry.groupBy({
+            by: ['invoiceId'],
+            where: { invoiceId: { in: porFatura }, projected: false },
+            _count: { _all: true },
+          }),
+        ])
+      : [[], []];
+
+  // O mesmo critério de `sincronizarFatura`: a estimativa está **fora** do título quando o
+  // extrato daquela fatura já chegou. Dentro dele, quem lê precisa saber disso — exibi-la
+  // como soma faria a linha ser lida como o dobro do que é.
+  const foraDoTitulo = new Set(comExtrato.map((soma) => soma.invoiceId));
+
+  /**
+   * Quanto de cada fatura foi repassado.
+   *
+   * Consultado pelas cotas, e não pelo somatório das obrigações de repasse: a cota é o dado
+   * primário, e a obrigação dela pode estar cancelada por um rateio desfeito. Somar as
+   * obrigações traria de volta um repasse que já não existe.
+   *
+   * A soma acontece aqui e não no banco porque `groupBy` não atravessa relação — e são
+   * dezenas de cotas por fatura, não milhares.
+   */
+  const cotasDasFaturas =
+    porFatura.length > 0
+      ? await prisma.entryShare.findMany({
+          where: { entry: { invoiceId: { in: porFatura } } },
+          select: {
+            amount: true,
+            entry: { select: { invoiceId: true } },
+            person: { select: { id: true, name: true, color: true } },
+          },
+        })
+      : [];
+
+  const terceirosPorFatura = new Map<string, number>();
+  const partesPorFatura = new Map<
+    string,
+    Map<string, { pessoaId: string; nome: string; cor: string | null; centavos: number }>
+  >();
+
+  for (const cota of cotasDasFaturas) {
+    const faturaId = cota.entry.invoiceId;
+    const centavos = paraCentavos(cota.amount.toString());
+
+    terceirosPorFatura.set(faturaId, (terceirosPorFatura.get(faturaId) ?? 0) + centavos);
+
+    const porPessoa = partesPorFatura.get(faturaId) ?? new Map();
+    const atual = porPessoa.get(cota.person.id);
+
+    porPessoa.set(cota.person.id, {
+      pessoaId: cota.person.id,
+      nome: cota.person.name,
+      cor: cota.person.color,
+      centavos: (atual?.centavos ?? 0) + centavos,
+    });
+
+    partesPorFatura.set(faturaId, porPessoa);
+  }
+
+  /**
+   * A ficha espelho de quem é dono de cada cartão, para a **sua** linha da divisão.
+   *
+   * Buscada aqui e não montada na tela: a lista de contas não tem a fatura aberta, e deixá-la
+   * inventar o próprio rótulo faria a mesma pessoa aparecer com nomes diferentes em duas telas
+   * do mesmo app.
+   */
+  const donos = new Map<string, { nome: string; cor: string | null }>();
+
+  if (faturas.length > 0) {
+    const cartoes = await prisma.creditCard.findMany({
+      where: { id: { in: faturas.map((fatura) => fatura.card.id) } },
+      select: { id: true, ownerUserId: true },
+    });
+
+    const fichas = await prisma.person.findMany({
+      where: {
+        userId: { in: cartoes.map((cartao) => cartao.ownerUserId) },
+        ownerId: { in: cartoes.map((cartao) => cartao.ownerUserId) },
+      },
+      select: { userId: true, ownerId: true, name: true, color: true },
+    });
+
+    const porUsuario = new Map(
+      fichas
+        .filter((ficha) => ficha.userId === ficha.ownerId)
+        .map((ficha) => [ficha.userId!, { nome: ficha.name, cor: ficha.color }]),
+    );
+
+    for (const cartao of cartoes) {
+      const dono = porUsuario.get(cartao.ownerUserId);
+
+      if (dono) donos.set(cartao.id, dono);
+    }
+  }
+
+  const previstoPorFatura = new Map(
+    estimadas.map((soma) => [
+      soma.invoiceId,
+      deCentavos(paraCentavos((soma._sum.amount ?? 0).toString())),
+    ]),
+  );
+
+  // Os apelidos são do **dono do cartão**, e não de quem está olhando o fechamento: o
+  // fornecedor é dele, e a pessoa com quem se acerta vê a compra com o nome que ele deu.
+  const apelidos = new Map<string, string>();
+
+  if (cotas.length > 0) {
+    const fornecedores = await prisma.merchant.findMany({
+      where: {
+        ownerId: { in: [...new Set(cotas.map((cota) => cota.entry.invoice.card.ownerUserId))] },
+        descriptionKey: {
+          in: [...new Set(cotas.map((cota) => normalizarDescricao(cota.entry.description)))],
+        },
+        nickname: { not: null },
+      },
+      select: { ownerId: true, descriptionKey: true, nickname: true },
+    });
+
+    for (const fornecedor of fornecedores) {
+      apelidos.set(`${fornecedor.ownerId}|${fornecedor.descriptionKey}`, fornecedor.nickname!);
+    }
+  }
+
   for (const cota of cotas) {
     const dono = cota.entry.invoice.card;
     mapa.set(cota.id, {
@@ -142,6 +319,15 @@ export async function origensNoCartao(
       cartaoCor: dono.color,
       // `trim` porque a coluna é `CHAR(7)` e o Postgres devolve o texto preenchido à direita.
       mesDaFatura: cota.entry.invoice.referenceMonth.trim(),
+      apelido:
+        apelidos.get(`${dono.ownerUserId}|${normalizarDescricao(cota.entry.description)}`) ?? null,
+      // A cota é de uma compra do extrato: não há estimativa a separar.
+      previsto: null,
+      previstoNoValor: false,
+      soProjecoes: false,
+      deTerceiros: null,
+      partes: [],
+      dono: null,
     });
   }
 
@@ -154,6 +340,22 @@ export async function origensNoCartao(
       cartao: fatura.card.name,
       cartaoCor: fatura.card.color,
       mesDaFatura: fatura.referenceMonth.trim(),
+      apelido: null,
+      previsto: previstoPorFatura.get(fatura.id) ?? null,
+      previstoNoValor: !foraDoTitulo.has(fatura.id),
+      soProjecoes: !foraDoTitulo.has(fatura.id),
+      deTerceiros: terceirosPorFatura.has(fatura.id)
+        ? deCentavos(terceirosPorFatura.get(fatura.id)!)
+        : null,
+      partes: [...(partesPorFatura.get(fatura.id)?.values() ?? [])]
+        .map((parte) => ({
+          pessoaId: parte.pessoaId,
+          nome: parte.nome,
+          cor: parte.cor,
+          valor: deCentavos(parte.centavos),
+        }))
+        .sort((a, b) => paraCentavos(b.valor) - paraCentavos(a.valor)),
+      dono: donos.get(fatura.card.id) ?? null,
     });
   }
 
@@ -176,6 +378,37 @@ export function paraSaida(
     direcao: (ehReceber ? 'RECEIVABLE' : 'PAYABLE') as Direcao,
     descricao: obrigacao.description,
     valor: obrigacao.amount.toString(),
+    /**
+     * A parte da fatura que ainda é estimativa, quando há.
+     *
+     * Fora de `valor` de propósito: chegado o extrato, a projeção que ele não trouxe deixa de
+     * ser dívida e sai do título. Ela continua aparecendo aqui porque some da fatura não —
+     * e a lista de contas precisa dizer os mesmos dois números que a lista de faturas diz.
+     */
+    valorPrevisto: origem?.previsto && origem.previsto !== '0.00' ? origem.previsto : null,
+    previstoNoValor: origem?.previstoNoValor ?? false,
+    valorDeTerceiros:
+      origem?.deTerceiros && origem.deTerceiros !== '0.00' ? origem.deTerceiros : null,
+    /**
+     * A divisão da fatura, com a sua linha junto e na ordem do maior para o menor.
+     *
+     * Só existe quando há rateio: uma fatura inteiramente sua não precisa de uma lista de um
+     * item para dizer que é toda sua.
+     */
+    partesDaFatura: origem?.partes.length
+      ? [
+          {
+            pessoaId: null,
+            nome: origem.dono?.nome ?? 'Eu',
+            cor: origem.dono?.cor ?? null,
+            valor: deCentavos(
+              valor - somarCentavos(origem.partes.map((parte) => paraCentavos(parte.valor))),
+            ),
+            sua: true,
+          },
+          ...origem.partes.map((parte) => ({ ...parte, sua: false })),
+        ].sort((a, b) => paraCentavos(b.valor) - paraCentavos(a.valor))
+      : [],
     valorLiquidado: obrigacao.settledAmount.toString(),
     restante: deCentavos(valor - liquidado),
     vencimento: obrigacao.dueDate,
@@ -192,6 +425,11 @@ export function paraSaida(
     // Só o que foi lançado à mão se edita aqui. Fatura, rateio e repasse se corrigem na
     // origem — editar a obrigação deixaria o valor divergente do que a originou.
     editavel: obrigacao.originType === 'MANUAL' || obrigacao.originType === 'RECURRENCE',
+    // A fatura só de projeções entra aqui: é planejamento, e planejamento se desfaz.
+    removivel:
+      obrigacao.originType === 'MANUAL' ||
+      obrigacao.originType === 'RECURRENCE' ||
+      (obrigacao.originType === 'INVOICE' && (origem?.soProjecoes ?? false)),
     atrasado: obrigacao.status !== 'SETTLED' && obrigacao.dueDate < new Date(),
     pagamentos: obrigacao.payments.map(paraSaidaDePagamento),
     // Quem confirma é quem recebe, e "eu sou o credor" é exatamente o que `ehReceber` já
@@ -210,6 +448,7 @@ export function paraSaida(
     cartao: origem?.cartao ?? null,
     cartaoCor: origem?.cartaoCor ?? null,
     mesDaFatura: origem?.mesDaFatura ?? null,
+    apelido: origem?.apelido ?? null,
   };
 }
 
@@ -527,6 +766,76 @@ function mesmoDiaNoMes(mes: string, dia: number): Date {
 export async function excluir(prisma: PrismaClient, id: string, userId: string) {
   const { obrigacao } = await carregarDoUsuario(prisma, id, userId);
 
+  /**
+   * A fatura feita **só de projeções** também sai daqui.
+   *
+   * Ela nunca se edita nesta tela — o valor vem das linhas do extrato —, mas uma fatura que
+   * nenhum extrato confirmou é planejamento, não dívida: a assinatura de R$ 40,00 projetada
+   * num mês que veio e passou sem cobrança nenhuma ficava para sempre na lista, marcada como
+   * atrasada, sem nada que a resolvesse. "Vem de outra tela" era uma resposta correta que não
+   * levava a lugar nenhum.
+   *
+   * Com **uma** linha de extrato dentro, a recusa continua valendo: apagar por aqui
+   * destruiria compra de verdade a partir de uma tela que nem as mostra uma a uma.
+   */
+  if (obrigacao.originType === 'INVOICE' && obrigacao.originId) {
+    const faturaId = obrigacao.originId;
+
+    const fatura = await prisma.invoice.findFirst({
+      where: { id: faturaId, card: { ownerUserId: userId } },
+      select: { id: true, referenceMonth: true },
+    });
+
+    if (!fatura) {
+      throw new ErroDeRegra('Este lançamento vem de outra tela e precisa ser removido lá');
+    }
+
+    const doExtrato = await prisma.invoiceEntry.count({
+      where: { invoiceId: faturaId, projected: false },
+    });
+
+    if (doExtrato > 0) {
+      throw new ErroDeRegra(
+        'Esta fatura tem lançamentos vindos do extrato. Apague-os na tela da fatura',
+      );
+    }
+
+    await prisma.$transaction(async (tx) => {
+      const projetadas = await tx.invoiceEntry.findMany({
+        where: { invoiceId: faturaId },
+        select: { id: true, recurrenceId: true },
+      });
+
+      // A marca de pular, pela mesma razão de sempre: sem ela, abrir o orçamento projetaria
+      // tudo de novo e a fatura renasceria com o mesmo valor.
+      for (const linha of projetadas) {
+        if (!linha.recurrenceId) continue;
+
+        await tx.recurrenceSkip.upsert({
+          where: {
+            recurrenceId_referenceMonth: {
+              recurrenceId: linha.recurrenceId,
+              referenceMonth: fatura.referenceMonth.trim(),
+            },
+          },
+          create: {
+            recurrenceId: linha.recurrenceId,
+            referenceMonth: fatura.referenceMonth.trim(),
+          },
+          update: {},
+        });
+      }
+
+      // A obrigação antes da fatura: o `originId` não é chave estrangeira, e apagar a fatura
+      // primeiro deixaria um título apontando para o vazio se a segunda operação falhasse.
+      await tx.obligation.delete({ where: { id } });
+      // As linhas somem por cascata da fatura.
+      await tx.invoice.delete({ where: { id: faturaId } });
+    });
+
+    return { ok: true };
+  }
+
   if (obrigacao.originType !== 'MANUAL' && obrigacao.originType !== 'RECURRENCE') {
     throw new ErroDeRegra('Este lançamento vem de outra tela e precisa ser removido lá');
   }
@@ -534,6 +843,38 @@ export async function excluir(prisma: PrismaClient, id: string, userId: string) 
   if (paraCentavos(obrigacao.settledAmount.toString()) > 0) {
     // Apagar depois da baixa sumiria com o registro de um dinheiro que trocou de mãos.
     throw new ErroDeRegra('Estorne a baixa antes de excluir');
+  }
+
+  /**
+   * A parcela de uma recorrência sai junto com a **marca de pular aquele mês**.
+   *
+   * Só apagar não funcionava, e falhava em silêncio: `gerarParcelasDoMes` é idempotente pelo
+   * único `(recurrenceId, referenceMonth)` somado a `skipDuplicates`, e apagar a linha apaga
+   * justamente a marca que impede a recriação. A próxima abertura da tela trazia o título de
+   * volta — excluir devolvia sucesso e não mudava nada, o que se lê como botão quebrado.
+   *
+   * O molde não é tocado: excluir a conta de agosto não encerra a recorrência, e setembro
+   * continua nascendo. Encerrar de vez é outra ação, na tela de recorrências.
+   */
+  if (obrigacao.originType === 'RECURRENCE' && obrigacao.recurrenceId) {
+    const mes = obrigacao.referenceMonth?.trim() ?? mesDaData(obrigacao.dueDate);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.recurrenceSkip.upsert({
+        where: {
+          recurrenceId_referenceMonth: {
+            recurrenceId: obrigacao.recurrenceId!,
+            referenceMonth: mes,
+          },
+        },
+        create: { recurrenceId: obrigacao.recurrenceId!, referenceMonth: mes },
+        update: {},
+      });
+
+      await tx.obligation.delete({ where: { id } });
+    });
+
+    return { ok: true };
   }
 
   await prisma.obligation.delete({ where: { id } });

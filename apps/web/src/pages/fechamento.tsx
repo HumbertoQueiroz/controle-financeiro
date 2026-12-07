@@ -12,7 +12,7 @@ import {
 } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
-import { cn, deslocarMes, formatarData, formatarMes, mesAtual } from '@/lib/utils';
+import { cn, deslocarMes, formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao } from '@/components/ui/cartao';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
@@ -80,7 +80,7 @@ function imprimir(formato: keyof typeof FORMATOS) {
 export function Fechamento() {
   const { id = '' } = useParams();
   const clienteDeQuery = useQueryClient();
-  const [mes, setMes] = useParametroDaUrl('mes', mesAtual());
+  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
   const [desmarcados, setDesmarcados] = useState<Set<string>>(new Set());
   const [quitando, setQuitando] = useState(false);
 
@@ -569,12 +569,21 @@ function Linhas({
                   type="checkbox"
                   checked={incluido}
                   onChange={() => aoAlternar(item.id)}
-                  aria-label={`Incluir ${item.descricao} no fechamento`}
+                  aria-label={`Incluir ${item.apelido ?? item.descricao} no fechamento`}
                   className="sem-impressao h-4 w-4 shrink-0"
                 />
 
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate text-sm text-texto">{item.descricao}</span>
+                  {/* O apelido do fornecedor em destaque e a descrição do banco embaixo. A
+                      descrição não some: é ela que está no extrato, e quem confere o papel
+                      contra a fatura precisa dela. */}
+                  <span className="truncate text-sm text-texto">
+                    {item.apelido ?? item.descricao}
+                  </span>
+
+                  {item.apelido && (
+                    <span className="truncate text-xs text-texto-suave">{item.descricao}</span>
+                  )}
 
                   {/* As duas datas, porque respondem coisas diferentes: **quando foi** é o
                       que identifica o gasto para quem confere o papel, e **quando vence** é
