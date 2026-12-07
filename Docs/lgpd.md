@@ -80,6 +80,8 @@ consentimento.
 
 ## Pendências antes de uso real
 
+O deploy (Railway + Vercel) está descrito em [deploy.md](deploy.md), mas **não** resolve nada desta lista.
+
 - [ ] Revisão dos documentos de `legal/` por advogado.
 - [ ] Definir e publicar o contato do encarregado (DPO).
 - [ ] Definir política de backup e o prazo de retenção dos backups — hoje não há backup

@@ -16,10 +16,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
+import { Ficha } from '@/components/ui/ficha';
 import { ListaDeDados, type ColunaDaLista } from '@/components/ui/lista-de-dados';
 import { Painel } from '@/components/ui/painel';
 import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
+import {
+  EU,
+  SEM_CATEGORIA,
+  passaNoFiltro,
+  somar,
+  somarDe,
+} from '@/features/cartao/filtro-da-fatura';
 import { PainelDeRateio } from '@/features/cartao/painel-de-rateio';
 import { SeletorDeCategoria } from '@/features/categorias/seletor-de-categoria';
 import { Valor } from '@/components/ui/valor';
@@ -47,8 +55,67 @@ export function DetalheDaFatura() {
   // devem ver cada um o seu próprio apelido, não uma palavra genérica.
   const propria = pessoas.data?.find((pessoa) => pessoa.usuarioId === usuario?.id);
 
-  const realizados = lancamentos.data?.filter((item) => !item.projetado) ?? [];
-  const previstos = lancamentos.data?.filter((item) => item.projetado) ?? [];
+  /**
+   * Os dois filtros da fatura: de quem é o gasto, e em que se gastou.
+   *
+   * `null` é "tudo". `EU` e `SEM_CATEGORIA` são escolhas de verdade, e não a ausência de
+   * escolha: "o que é meu" e "o que ainda não classifiquei" são as duas perguntas que se faz
+   * numa fatura de sessenta linhas, e ambas se perdem se o único jeito de chegar nelas for
+   * ler a lista inteira.
+   */
+  const [quemPaga, setQuemPaga] = useState<string | null>(null);
+  const [categoria, setCategoria] = useState<string | null>(null);
+
+  const todos = lancamentos.data ?? [];
+
+  // As opções saem da própria fatura, e não do cadastro inteiro: filtrar por uma pessoa que
+  // não aparece em lançamento nenhum devolve lista vazia, e uma chip que só sabe esvaziar a
+  // tela é ruído.
+  const pessoasDaFatura = [
+    ...new Map(
+      todos.flatMap((item) => item.cotas.map((cota) => [cota.pessoaId, cota] as const)),
+    ).values(),
+  ].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+
+  const categoriasDaFatura = [
+    ...new Map(
+      todos
+        .filter((item) => item.categoriaId)
+        .map(
+          (item) =>
+            [
+              item.categoriaId!,
+              { id: item.categoriaId!, nome: item.categoriaNome, cor: item.categoriaCor },
+            ] as const,
+        ),
+    ).values(),
+  ].sort((a, b) => (a.nome ?? '').localeCompare(b.nome ?? '', 'pt-BR'));
+
+  // "Eu" é toda linha em que sobra alguma parte sua: a que ninguém dividiu e a sua metade da
+  // que foi dividida. A compra repassada por inteiro fica de fora, que é o certo — ela passou
+  // pelo seu cartão e não é seu gasto.
+  const temParteMinha = todos.some((item) => paraCentavos(item.suaParte) !== 0);
+  const temSemCategoria = todos.some((item) => !item.categoriaId);
+
+  const filtrados = todos.filter((item) => passaNoFiltro(item, quemPaga, categoria));
+  const filtrando = quemPaga !== null || categoria !== null;
+
+  // Com pessoa escolhida, os totais passam a somar **a parte dela** — é o número que bate com
+  // o fechamento. Sem pessoa, somam o valor cheio das compras, que é o que a fatura cobra.
+  const nomeDoFiltro =
+    quemPaga === null
+      ? null
+      : quemPaga === EU
+        ? (propria?.nome ?? 'Eu')
+        : (pessoasDaFatura.find((pessoa) => pessoa.pessoaId === quemPaga)?.nome ?? null);
+
+  const totalDe = (itens: LancamentoDaFatura[]) =>
+    quemPaga === null ? somar(itens) : somarDe(itens, quemPaga);
+
+  // Por `estimado` e não por `projetado`: a parcela futura não veio no extrato, mas é
+  // compromisso firme, e no bloco das dúvidas ela parecia uma.
+  const realizados = filtrados.filter((item) => !item.estimado);
+  const previstos = filtrados.filter((item) => item.estimado);
 
   const [rateando, setRateando] = useState<LancamentoDaFatura | null>(null);
   const [classificando, setClassificando] = useState<LancamentoDaFatura | null>(null);
@@ -282,27 +349,140 @@ export function DetalheDaFatura() {
         />
       )}
 
+      {/* Os filtros antes do resumo: com um deles ligado, o resumo passa a falar do recorte,
+          e um total que muda embaixo de um filtro que está acima se lê melhor que o
+          contrário. */}
+      {todos.length > 0 && (pessoasDaFatura.length > 0 || categoriasDaFatura.length > 0) && (
+        <div className="flex flex-col gap-2">
+          {(pessoasDaFatura.length > 0 || temParteMinha) && (
+            <div className="flex flex-wrap gap-2">
+              <Ficha rotulo="Todos" ativa={quemPaga === null} aoTocar={() => setQuemPaga(null)} />
+
+              {/* Você é um participante como os outros nesta lista, e com o seu apelido — o
+                  mesmo que aparece no rateio e na tela de pessoas. */}
+              {temParteMinha && (
+                <Ficha
+                  rotulo={propria?.nome ?? 'Eu'}
+                  cor={propria?.cor ?? null}
+                  ativa={quemPaga === EU}
+                  aoTocar={() => setQuemPaga(EU)}
+                />
+              )}
+
+              {pessoasDaFatura.map((pessoa) => (
+                <Ficha
+                  key={pessoa.pessoaId}
+                  rotulo={pessoa.nome}
+                  cor={pessoa.cor}
+                  ativa={quemPaga === pessoa.pessoaId}
+                  aoTocar={() => setQuemPaga(pessoa.pessoaId)}
+                />
+              ))}
+            </div>
+          )}
+
+          {/* Segundo eixo, linha própria e variante discreta: misturado com o de cima,
+              escolher uma categoria pareceria desmarcar a pessoa. */}
+          {(categoriasDaFatura.length > 0 || temSemCategoria) && (
+            <div className="flex flex-wrap gap-2">
+              <Ficha
+                rotulo="Todas as categorias"
+                ativa={categoria === null}
+                aoTocar={() => setCategoria(null)}
+                discreta
+              />
+
+              {temSemCategoria && (
+                <Ficha
+                  rotulo="Sem categoria"
+                  ativa={categoria === SEM_CATEGORIA}
+                  aoTocar={() => setCategoria(SEM_CATEGORIA)}
+                  discreta
+                />
+              )}
+
+              {categoriasDaFatura.map((item) => (
+                <Ficha
+                  key={item.id}
+                  rotulo={item.nome ?? 'Sem nome'}
+                  cor={item.cor}
+                  ativa={categoria === item.id}
+                  aoTocar={() => setCategoria(item.id)}
+                  discreta
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* O resumo antes da lista: os dois números que a fatura mistura, e o total que eles
           formam. Sem ele, saber quanto do mês já foi cobrado exigia rolar até o fim e somar
-          os dois blocos de cabeça. */}
+          os dois blocos de cabeça.
+
+          Com filtro ligado, os números passam a ser os do recorte — o total da fatura inteira
+          seguiria igual enquanto a lista encolhe, e é assim que se lê um número errado.
+
+          Com **pessoa** escolhida, passam a somar a parte dela, e não o valor cheio das
+          compras em que ela aparece: é esse o número que bate com o fechamento dela. Somar o
+          cheio dava um total maior que o acerto, e nada na tela explicava a diferença. */}
       {fatura.data && lancamentos.data && lancamentos.data.length > 0 && (
         <Cartao className="flex flex-wrap items-center justify-between gap-4 p-4">
-          <TotalDaFatura rotulo="Já lançado" valor={fatura.data.totalRealizado} destacado />
-          <TotalDaFatura rotulo="Previsto" valor={fatura.data.totalPrevisto} />
-          <TotalDaFatura rotulo="Total da fatura" valor={fatura.data.total} />
+          {filtrando ? (
+            <>
+              <TotalDaFatura
+                rotulo={nomeDoFiltro ? `Confirmado de ${nomeDoFiltro}` : 'Confirmado no filtro'}
+                valor={totalDe(realizados)}
+                destacado
+              />
+              <TotalDaFatura
+                rotulo={nomeDoFiltro ? `Previsto de ${nomeDoFiltro}` : 'Previsto no filtro'}
+                valor={totalDe(previstos)}
+              />
+              <TotalDaFatura
+                rotulo={`${filtrados.length} de ${todos.length} lançamentos`}
+                valor={totalDe(filtrados)}
+              />
+            </>
+          ) : (
+            <>
+              <TotalDaFatura rotulo="Confirmado" valor={fatura.data.totalRealizado} destacado />
+              <TotalDaFatura rotulo="Previsto" valor={fatura.data.totalPrevisto} />
+              <TotalDaFatura rotulo="Total da fatura" valor={fatura.data.total} />
+            </>
+          )}
         </Cartao>
       )}
 
-      {/* O que já foi cobrado, e o que ainda é previsão.
+      {filtrando && filtrados.length === 0 && (
+        <Vazio
+          titulo="Nada com esse filtro"
+          descricao="Nenhum lançamento desta fatura combina com o que você escolheu."
+          acao={
+            <Button
+              variante="secundaria"
+              onClick={() => {
+                setQuemPaga(null);
+                setCategoria(null);
+              }}
+            >
+              Limpar filtros
+            </Button>
+          }
+        />
+      )}
 
-          As parcelas futuras e as assinaturas recorrentes entram no total da fatura para o
-          orçamento não ser surpreendido — mas elas não apareceram em extrato nenhum. Na
-          mesma lista, a fatura parecia cobrar hoje o que só vai cobrar depois, e conferir
-          contra o extrato do banco dava sempre uma diferença sem explicação na tela. */}
+      {/* O que já é compromisso, e o que ainda é aposta.
+
+          O corte não é "veio no extrato ou não": é "posso deixar de pagar isso?". A parcela
+          4/10 do sofá ainda não apareceu em extrato nenhum e mesmo assim vai ser cobrada,
+          no valor que está ali — no bloco das estimativas ela virava dúvida, e o total da
+          fatura dizia que dava para não contar com ela. O que de fato pode mudar é a
+          assinatura projetada, que é a aposta de que o mês repete o passado. */}
       {realizados.length > 0 && (
         <Bloco
-          titulo="Já lançados no cartão"
-          descricao="Compras que apareceram no extrato."
+          titulo="Confirmados"
+          descricao="Compras do extrato e parcelas já contratadas."
           itens={realizados}
           colunas={colunas}
         />
@@ -311,7 +491,7 @@ export function DetalheDaFatura() {
       {previstos.length > 0 && (
         <Bloco
           titulo="Previstos"
-          descricao="Parcelas e assinaturas que ainda não chegaram no extrato. Entram no total da fatura, mas podem mudar."
+          descricao="Assinaturas projetadas para este mês. Entram no total da fatura, mas podem mudar."
           itens={previstos}
           colunas={colunas}
         />

@@ -3,8 +3,8 @@ import { useState } from 'react';
 import type { Categoria, Direcao } from '@controle/shared';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import { Input, Select } from '@/components/ui/campo';
-import { PontoDeCor } from '@/components/ui/ponto-de-cor';
+import { Input } from '@/components/ui/campo';
+import { Combobox, type OpcaoDoCombobox } from '@/components/ui/combobox';
 
 /**
  * Escolhe a categoria do lançamento, com cadastro na hora.
@@ -98,38 +98,40 @@ export function SeletorDeCategoria({
 
   const escolhida = categorias.data?.find((categoria) => categoria.id === valor);
 
+  // Um `select` nativo só desenha texto nas opções, então a cor não cabe na lista aberta.
+  // O seletor próprio mostra o ponto em cada opção — a cor é o que ajuda a escolher ao varrer
+  // trinta linhas de fatura.
+  const opcoes: OpcaoDoCombobox[] = [
+    { valor: '', rotulo: 'Sem categoria', ponto: true },
+
+    // Categoria de um lado não serve ao outro: "Salário" não é uma opção de despesa.
+    ...(categorias.data ?? [])
+      .filter((categoria) => !categoria.direcao || categoria.direcao === direcao)
+      .map((categoria) => ({
+        valor: categoria.id,
+        rotulo: categoria.nome,
+        cor: categoria.cor,
+        ponto: true,
+      })),
+
+    { valor: '__nova__', rotulo: '+ Cadastrar categoria…', fixa: true },
+  ];
+
   return (
-    // O ponto fica **fora** do select porque `option` não aceita conteúdo: um `select`
-    // nativo só renderiza texto. Ao lado, ele mostra a cor do que está escolhido, que é a
-    // pergunta que a cor responde ao varrer trinta linhas de fatura.
-    <span className="flex items-center gap-2">
-      <PontoDeCor cor={escolhida?.cor ?? null} />
+    <Combobox
+      rotulo={rotulo}
+      placeholderDaBusca="Buscar categoria…"
+      textoVazio="Nenhuma categoria encontrada"
+      valor={escolhida ? escolhida.id : ''}
+      opcoes={opcoes}
+      aoMudar={(novo) => {
+        if (novo === '__nova__') {
+          setCadastrando(true);
+          return;
+        }
 
-      <Select
-        aria-label={rotulo}
-        value={valor ?? ''}
-        onChange={(evento) => {
-          if (evento.target.value === '__nova__') {
-            setCadastrando(true);
-            return;
-          }
-
-          aoMudar(evento.target.value || null);
-        }}
-      >
-        <option value="">Sem categoria</option>
-
-        {/* Categoria de um lado não serve ao outro: "Salário" não é uma opção de despesa. */}
-        {categorias.data
-          ?.filter((categoria) => !categoria.direcao || categoria.direcao === direcao)
-          .map((categoria) => (
-            <option key={categoria.id} value={categoria.id}>
-              {categoria.nome}
-            </option>
-          ))}
-
-        <option value="__nova__">+ Cadastrar categoria…</option>
-      </Select>
-    </span>
+        aoMudar(novo || null);
+      }}
+    />
   );
 }

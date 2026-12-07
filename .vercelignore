@@ -1,0 +1,6 @@
+docker-container
+Pencil
+.claude
+apps/api/test
+apps/api/dist
+**/*.log

@@ -270,6 +270,27 @@ model TermsAcceptance {
 // Obrigações — a espinha dorsal dos relatórios
 // ---------------------------------------------------------------------------
 
+/// Um mês em que a recorrência **não** deve gerar parcela.
+///
+/// Existe porque excluir a parcela do mês não podia funcionar apagando a linha. A geração é
+/// idempotente pelo único (recorrência, mês) — na obrigação avulsa e na linha projetada da
+/// fatura — e apagar a linha apaga justamente a marca que impede a recriação. O botão
+/// respondia sucesso e o título voltava na abertura seguinte da tela, o que se lê como
+/// botão quebrado.
+///
+/// A marca é do **par**, e não da recorrência: pular agosto não encerra nada, e setembro
+/// continua nascendo. Encerrar de vez é outra ação, na tela de recorrências.
+model RecurrenceSkip {
+  id             String   @id @default(uuid())
+  recurrenceId   String
+  referenceMonth String   @db.Char(7)
+  createdAt      DateTime @default(now())
+
+  recurrence Recurrence @relation(fields: [recurrenceId], references: [id], onDelete: Cascade)
+
+  @@unique([recurrenceId, referenceMonth])
+}
+
 model Obligation {
   id String @id @default(uuid())
 
@@ -396,6 +417,7 @@ model Recurrence {
   card        CreditCard?  @relation(fields: [cardId], references: [id], onDelete: SetNull)
   obligations Obligation[]
   entries     InvoiceEntry[]
+  skips       RecurrenceSkip[]
 
   @@index([ownerUserId, active])
   @@index([cardId])
@@ -416,6 +438,12 @@ model CreditCard {
   lastFour    String? @db.Char(4)
   closingDay  Int
   dueDay      Int
+  /// Limite total do cartao, quando a pessoa sabe qual e.
+  ///
+  /// Opcional de proposito: cadastrar um cartao nao pode exigir abrir o app do banco para
+  /// conferir um numero que nao muda o funcionamento de nada. Sem ele, a tela simplesmente
+  /// nao fala de limite.
+  creditLimit Decimal? @db.Decimal(14, 2)
   active      Boolean @default(true)
   /// Hex, para reconhecer o cartão de relance na home e na lista de faturas. Nulo usa a cor
   /// neutra do tema. Vem da mesma paleta das pessoas e das categorias, girando pela ordem
@@ -491,9 +519,13 @@ model Installment {
   responsible Person?        @relation(fields: [responsiblePersonId], references: [id], onDelete: SetNull)
   entries     InvoiceEntry[]
 
-  /// Um parcelamento por (cartão, descrição, quantidade, primeira parcela). É esta chave
-  /// que faz a reimportação reconhecer o que já existe em vez de criar outro plano.
-  @@unique([cardId, descriptionKey, installments, firstMonth])
+  /// Um parcelamento por (cartão, descrição, quantidade, primeira parcela, valor). É esta
+  /// chave que faz a reimportação reconhecer o que já existe em vez de criar outro plano.
+  ///
+  /// O valor entra porque duas compras da mesma loja, com o mesmo número de parcelas e
+  /// começando no mesmo mês, são parcelamentos diferentes — sem ele, a segunda era engolida
+  /// pelo plano da primeira e as parcelas dela nunca eram projetadas.
+  @@unique([cardId, descriptionKey, installments, firstMonth, amount])
   @@index([cardId])
 }
 

@@ -171,10 +171,22 @@ export async function gerarDashboard(prisma: PrismaClient, userId: string, mes: 
       saidas: orcamento.saidas.realizado,
       saldo: orcamento.saldoRealizado,
     },
+    // Entre o realizado e o previsto de propósito: a fileira conta a mesma história em ordem
+    // de firmeza, do que já aconteceu até o que ainda é aposta.
+    saldoSoMeu: {
+      entradas: orcamento.entradas.soMeu,
+      saidas: orcamento.saidas.soMeu,
+      saldo: orcamento.saldoSoMeu,
+    },
     saldoPrevisto: {
-      entradas: orcamento.entradas.previsto,
-      saidas: orcamento.saidas.previsto,
+      entradas: orcamento.entradas.confirmado,
+      saidas: orcamento.saidas.confirmado,
       saldo: orcamento.saldoPrevisto,
+    },
+    saldoPrevistoComEstimativas: {
+      entradas: orcamento.entradas.comEstimativas,
+      saidas: orcamento.saidas.comEstimativas,
+      saldo: orcamento.saldoPrevistoComEstimativas,
     },
     atrasados: orcamento.atrasados,
     aPagar: {

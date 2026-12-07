@@ -440,6 +440,66 @@ describe('origem no cartão dentro do fechamento', () => {
     expect(dados.aReceber[0].mesDaFatura).toBe('2026-08');
   });
 
+  it('traz o apelido do fornecedor ao lado da descrição do banco', async () => {
+    await compraRateadaComBruno('Nubank', '80.00', '2026-08-03');
+
+    await app.inject({
+      method: 'PUT',
+      url: '/fornecedores',
+      headers: { cookie },
+      payload: { descricao: 'Compra no Nubank', apelido: 'Mercadinho' },
+    });
+
+    const linha = (await fechamentoDe('2026-08')).json().aReceber[0];
+
+    // A tela mostra o apelido em destaque e a descrição embaixo: a do banco é a que está no
+    // extrato, e sumir com ela deixaria o papel sem como ser conferido.
+    expect(linha.apelido).toBe('Mercadinho');
+    expect(linha.descricao).toBe('Compra no Nubank');
+  });
+
+  it('deixa o apelido nulo quando o fornecedor não foi renomeado', async () => {
+    await compraRateadaComBruno('Nubank', '80.00', '2026-08-03');
+
+    const linha = (await fechamentoDe('2026-08')).json().aReceber[0];
+
+    expect(linha.apelido).toBeNull();
+  });
+
+  it('não inventa apelido para o que não veio de cartão', async () => {
+    await aReceber('Empréstimo', '200.00', '2026-08-10');
+
+    const linha = (await fechamentoDe('2026-08')).json().aReceber[0];
+
+    expect(linha.apelido).toBeNull();
+  });
+
+  it('mostra o apelido de hoje no histórico, com a descrição gravada no dia', async () => {
+    await compraRateadaComBruno('Nubank', '80.00', '2026-08-03');
+
+    const dados = (await fechamentoDe('2026-08')).json();
+
+    await quitar({
+      mes: '2026-08',
+      lancamentosIds: dados.aReceber.map((item: { id: string }) => item.id),
+      dataDaQuitacao: '2026-08-31',
+    });
+
+    // Apelidado **depois** do fechamento: vale retroativamente, como em toda a fatura.
+    await app.inject({
+      method: 'PUT',
+      url: '/fornecedores',
+      headers: { cookie },
+      payload: { descricao: 'Compra no Nubank', apelido: 'Mercadinho' },
+    });
+
+    const historico = await app.inject({ method: 'GET', url: '/fechamentos', headers: { cookie } });
+    const item = historico.json()[0].itens[0];
+
+    expect(item.apelido).toBe('Mercadinho');
+    expect(item.descricao).toBe('Compra no Nubank');
+  });
+
   it('não inventa mês de fatura para o que não veio de cartão', async () => {
     await aReceber('Empréstimo', '200.00', '2026-08-10');
 

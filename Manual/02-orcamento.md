@@ -6,27 +6,27 @@
 
 Ela reúne, em uma tela:
 
-| Seção              | O que mostra                                                  |
-| ------------------ | ------------------------------------------------------------- |
-| **Os dois saldos** | Realizado (o que já se moveu) e previsto (se tudo acontecer)  |
-| **A pagar**        | O que falta pagar, um bloco por forma de pagamento            |
-| **A receber**      | O que falta entrar, separando o que depende de cobrar alguém  |
-| **Por categoria**  | Em que **você** gastou, e de onde veio o que entrou           |
-| **Participantes**  | Quem deve a você e a quem você deve, com a cor de cada pessoa |
+| Seção                | O que mostra                                                  |
+| -------------------- | ------------------------------------------------------------- |
+| **Os quatro saldos** | Realizado, só meu, previsto e com estimativas                 |
+| **A pagar**          | O que falta pagar, um bloco por forma de pagamento            |
+| **A receber**        | O que falta entrar, separando o que depende de cobrar alguém  |
+| **Por categoria**    | Em que **você** gastou, e de onde veio o que entrou           |
+| **Participantes**    | Quem deve a você e a quem você deve, com a cor de cada pessoa |
 
 Cada bloco tem um **ver na lista** no rodapé, e ele leva o mês e o recorte junto: a lista
 que abre soma exatamente o número que estava no bloco. Se os dois não batessem, um dos dois
 estaria mentindo.
 
-### Realizado e previsto em cada bloco
+### Baixado e total do mês em cada bloco
 
 Além do total em aberto, cada bloco de a pagar e de a receber mostra dois números menores:
-**realizado** (o que já se moveu) e **previsto** (tudo que vence no mês).
+**baixado** (o que já se moveu) e **total do mês** (tudo que vence nele, pago ou não).
 
-Eles existem porque parte do mês pode ser **estimativa**: uma assinatura de streaming
-lançada como recorrente do cartão já aparece no previsto antes de a fatura chegar. Um número
-só faria você ler como cobrança confirmada o que ainda é previsão — e é justamente essa
-diferença que decide se dá para contar com o dinheiro.
+> Esses dois já se chamaram "realizado" e "previsto". O nome mudou porque as mesmas duas
+> palavras significam **outra coisa na fatura**: lá, realizado é o que veio no extrato e
+> previsto é a assinatura ainda não cobrada. Ver "Realizado R$ 0,00" no bloco de cartão fazia
+> concluir que a fatura estava zerada, quando o que estava zerado era o pagamento dela.
 
 ### A seção de a receber
 
@@ -84,16 +84,59 @@ números do dashboard vieram.
 
 As setas no topo levam ao mês anterior e ao seguinte. O mês corrente é o que abre.
 
-## Os dois saldos
+## Os quatro saldos
 
-| Saldo         | O que considera                    | Para que serve                            |
-| ------------- | ---------------------------------- | ----------------------------------------- |
-| **Previsto**  | Tudo que vence no mês, pago ou não | "Quanto vou ter no fim do mês?"           |
-| **Realizado** | Só o que já teve baixa             | "Quanto de fato entrou e saiu até agora?" |
+| Saldo               | O que considera                                                | Para que serve                            |
+| ------------------- | -------------------------------------------------------------- | ----------------------------------------- |
+| **Realizado**       | Só o que já teve baixa                                         | "Quanto de fato entrou e saiu até agora?" |
+| **Só meu**          | O mês sem o que é de terceiros, dos dois lados                 | "Quanto disso é meu de verdade?"          |
+| **Previsto**        | Tudo que vence no mês, contando só o que o cartão já confirmou | "Com o que dá para contar?"               |
+| **Com estimativas** | O mesmo, somando as assinaturas ainda não cobradas             | "E se tudo que está previsto acontecer?"  |
 
-Os dois aparecem lado a lado de propósito. Mostrar só um esconderia metade da resposta:
-o previsto sozinho não diz o que já aconteceu, e o realizado sozinho não diz o que ainda
-vem.
+Eles aparecem lado a lado de propósito, do mais firme para o mais incerto, e **cada um muda
+uma coisa só** em relação ao anterior. É isso que permite compará-los: um cartão que mudasse
+dois eixos de uma vez viraria um número solto no meio dos outros.
+
+### Só meu
+
+Duas coisas saem da conta:
+
+- **Nas saídas**, a fatura do cartão entra sem a parte que você rateou. O resto — aluguel,
+  assinatura, o que você lançou à mão — continua inteiro, porque já é seu. Uma fatura de
+  R$ 3.596,73 com R$ 700 repassados pesa R$ 2.896,73 aqui.
+- **Nas entradas**, sai tudo que tem uma **pessoa** do outro lado: o repasse do cartão e o
+  acerto do rolê. Não é dinheiro novo entrando, é dinheiro seu voltando. Sobra o salário, a
+  venda, o reembolso da empresa.
+
+Sem esse cartão, o mesmo dinheiro inflava os dois lados: a fatura inteira na saída e o
+repasse na entrada.
+
+> **A lista de contas a pagar continua mostrando a fatura pelo valor cheio**, com a sua parte
+> em letra menor embaixo. É o valor cheio que o banco cobra e que a baixa registra — trocá-lo
+> pela sua parte faria a tela prometer um número ao lado de um botão que paga outro.
+
+### De onde vem cada número
+
+**Toque em qualquer um dos quatro cards** para ver a lista dos lançamentos que o formam,
+separada em entradas e saídas.
+
+A lista mostra **quanto cada lançamento pesa naquele card**, e não o valor cheio dele. Uma
+fatura de R$ 4.000,00 com R$ 2.800,00 repassados aparece como R$ 1.200,00 no **Só meu** — com
+o valor cheio em letra menor embaixo, para o número não parecer errado.
+
+Lançamento que não pesa nada naquele card não aparece: um salário não entra nas saídas, e uma
+conta sem baixa não entra no **Saldo realizado**.
+
+No rodapé há **Exportar para Excel**. O arquivo sai em `.csv`, que o Excel abre direto, com
+uma coluna para o valor que entra na conta e outra para o valor cheio do título — dá para
+somar e filtrar na planilha sem reformatar nada.
+
+### Os dois previstos
+
+Diferem em uma coisa só: a assinatura de cartão que ainda não apareceu em extrato. O primeiro
+a ignora, o segundo a soma. Um número só obrigava a escolher qual das duas perguntas o app
+responde — somada em silêncio, a estimativa vira cobrança confirmada aos seus olhos;
+escondida, o mês parece mais folgado do que é.
 
 O sinal acompanha a cor sempre — **+** para positivo e **−** para negativo — para quem não
 distingue verde de vermelho não depender da cor para entender.

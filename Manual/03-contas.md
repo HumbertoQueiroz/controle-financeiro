@@ -7,7 +7,9 @@ São duas telas com o mesmo funcionamento, trocando apenas o lado do dinheiro.
 
 ## Filtrar o que aparece
 
-No topo, as setas escolhem o mês. Abaixo, três filtros:
+No topo, as setas escolhem o mês. **Até o dia 5 a tela abre no mês corrente; a partir do dia
+6, no mês seguinte** — a fatura do mês que acabou já venceu e o salário entrou, e quem abre
+contas a pagar depois disso está tratando do próximo. Abaixo, três filtros:
 
 | Filtro        | Mostra                            |
 | ------------- | --------------------------------- |
@@ -213,9 +215,31 @@ depois, "há quanto tempo estou empurrando isto".
 Só aparece em lançamentos que você criou à mão (avulsos e recorrentes) e que ainda não têm
 baixa.
 
+**Excluir uma conta que veio de uma recorrência apaga só aquele mês.** A recorrência
+continua viva: o mês seguinte nasce normalmente. É o jeito de dizer "este mês não teve" — o
+aluguel que você não pagou porque estava viajando, a assinatura que não foi cobrada. Para
+encerrar de vez, use a tela de recorrências.
+
 **Toda exclusão do sistema pede confirmação**, e o aviso diz o que vai acontecer de verdade —
 o que some, o que fica e se dá para desfazer. Não é um "tem certeza?" genérico: excluir uma
 pessoa que já participa de dívidas, por exemplo, mantém os valores e apaga só quem ela era.
+
+### A fatura vem repartida
+
+Quando a fatura tem rateio, embaixo do valor cheio aparece **quanto é de cada um — você
+inclusive**, do maior para o menor, com a cor de cada pessoa. A sua linha vem em destaque.
+
+O valor de cima continua sendo o que o **banco cobra**, porque é ele que a baixa registra. A
+divisão embaixo responde a outra pergunta: quanto daquilo é seu de verdade, e quanto volta de
+quem.
+
+Os números batem com o **fechamento** de cada pessoa. São a mesma coisa: a cota dela.
+
+**A fatura de cartão que só tem previsões pode ser apagada daqui.** É o caso do mês em que
+uma assinatura foi projetada e nenhuma cobrança apareceu: não há dívida, só planejamento.
+Apagar remove a fatura e as projeções daquele mês; o cartão volta a projetar no mês seguinte.
+Se a fatura tiver qualquer lançamento vindo do extrato, o botão não aparece — essas compras
+se apagam na tela da fatura, uma a uma.
 
 Fatura, rateio e repasse **não se editam aqui**: eles vêm de outra tela, e alterar por aqui
 deixaria o valor diferente do que os originou. Corrija na origem — na fatura do cartão, na

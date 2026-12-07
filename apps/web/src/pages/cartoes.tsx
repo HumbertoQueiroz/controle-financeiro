@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { Cartao as TipoDeCartao } from '@controle/shared';
 import { api } from '@/lib/api';
+import { LimiteNaLista } from '@/features/cartao/limite-do-cartao';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -64,6 +65,10 @@ export function Cartoes() {
       cor: String(dados.get('cor') ?? '') || undefined,
       diaDeFechamento: Number(dados.get('diaDeFechamento')),
       diaDeVencimento: Number(dados.get('diaDeVencimento')),
+      // Campo vazio é `null`, e não ausente: na edição, `null` é o que **apaga** o limite,
+      // enquanto ausente o deixaria como estava. Sem a distinção não haveria como tirar um
+      // limite cadastrado por engano.
+      limite: String(dados.get('limite') ?? '').trim() || null,
       compartilhado: dados.get('compartilhado') === 'on',
       ...(editando ? { ativo: dados.get('ativo') === 'on' } : {}),
     });
@@ -125,6 +130,8 @@ export function Cartoes() {
                       fecha dia {cartao.diaDeFechamento} · vence dia {cartao.diaDeVencimento}
                       {cartao.compartilhado && ' · compartilhado'}
                     </p>
+
+                    <LimiteNaLista cartao={cartao} />
                   </div>
                 </Link>
 
@@ -229,6 +236,23 @@ export function Cartoes() {
               </Campo>
             </div>
           </div>
+
+          <Campo
+            rotulo="Limite"
+            auxilio="Opcional. Com ele, a tela passa a dizer quanto ainda dá para gastar."
+          >
+            {(id) => (
+              <Input
+                id={id}
+                name="limite"
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="10000.00"
+                defaultValue={editando?.limite ?? ''}
+              />
+            )}
+          </Campo>
 
           <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-padrao px-1 text-sm text-texto transition-colors hover:bg-superficie-2">
             <input

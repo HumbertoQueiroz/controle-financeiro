@@ -144,6 +144,12 @@ export const fechamentoDoHistoricoSchema = z.object({
   itens: z.array(
     z.object({
       descricao: z.string(),
+      /**
+       * O apelido que o fornecedor tem **hoje**, e não o do dia do fechamento: o apelido vale
+       * retroativamente, e é o nome que a pessoa reconhece. A descrição acima é a cópia
+       * gravada, a do banco.
+       */
+      apelido: z.string().nullable(),
       valor: z.string(),
       aReceber: z.boolean(),
     }),

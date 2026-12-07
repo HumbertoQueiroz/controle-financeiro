@@ -16,6 +16,7 @@
 | [autenticacao.md](autenticacao.md)                               | Sessão, os três guards e o modelo de permissão                           |
 | [compartilhamento.md](compartilhamento.md)                       | Consentimento, convite por WhatsApp e o vínculo entre pessoa e conta     |
 | [campos-e-paineis.md](campos-e-paineis.md)                       | Campo numérico, foco recortado e as cores da navegação                   |
+| [deploy.md](deploy.md)                                           | Railway (API), Vercel (web), variáveis e o cookie entre domínios         |
 | [seo.md](seo.md)                                                 | Superfície pública, pré-renderização e o que o host precisa fazer        |
 | [lgpd.md](lgpd.md)                                               | Inventário de dados pessoais, base legal, retenção e direitos do titular |
 | [legal/](legal/)                                                 | Termos de Uso e Política de Privacidade, versionados                     |

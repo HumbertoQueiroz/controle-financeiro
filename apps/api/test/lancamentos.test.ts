@@ -1178,3 +1178,172 @@ describe('editar a contraparte do título', () => {
     expect(resposta.statusCode).toBe(404);
   });
 });
+
+/**
+ * Excluir a conta de um mês não podia ser um botão que responde 200 e não muda nada.
+ *
+ * `gerarParcelasDoMes` é idempotente pelo único `(recurrenceId, referenceMonth)` somado a
+ * `skipDuplicates`. Apagar a obrigação apagava justamente a marca que impede a recriação: a
+ * linha sumia do banco e voltava na próxima abertura da lista.
+ */
+describe('excluir a parcela de uma recorrência', () => {
+  const INTERNET = {
+    direcao: 'PAYABLE',
+    descricao: 'Internet',
+    valor: '125.00',
+    diaDoVencimento: 5,
+    formaDePagamento: 'CASH',
+    inicioEm: '2026-08',
+  };
+
+  function listar(mes: string) {
+    return app.inject({
+      method: 'GET',
+      url: `/lancamentos?direcao=PAYABLE&mes=${mes}&situacao=TODAS`,
+      headers: { cookie },
+    });
+  }
+
+  async function materializar(mes: string) {
+    await app.inject({ method: 'GET', url: `/orcamento?mes=${mes}`, headers: { cookie } });
+  }
+
+  it('some do mês e não volta na próxima abertura da lista', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/recorrencias',
+      headers: { cookie },
+      payload: INTERNET,
+    });
+
+    await materializar('2026-08');
+
+    const alvo = listar('2026-08').then((resposta) =>
+      resposta.json().find((item: { descricao: string }) => item.descricao === 'Internet'),
+    );
+
+    const excluida = await alvo;
+
+    expect(excluida).toBeDefined();
+
+    const resposta = await app.inject({
+      method: 'DELETE',
+      url: `/lancamentos/${excluida.id}`,
+      headers: { cookie },
+    });
+
+    expect(resposta.statusCode).toBe(200);
+
+    // A materialização roda de novo, como roda a cada abertura de tela.
+    await materializar('2026-08');
+
+    expect((await listar('2026-08')).json()).toEqual([]);
+  });
+
+  it('não encerra a recorrência: o mês seguinte continua nascendo', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/recorrencias',
+      headers: { cookie },
+      payload: INTERNET,
+    });
+
+    await materializar('2026-08');
+
+    const agosto = (await listar('2026-08'))
+      .json()
+      .find((item: { descricao: string }) => item.descricao === 'Internet');
+
+    await app.inject({
+      method: 'DELETE',
+      url: `/lancamentos/${agosto.id}`,
+      headers: { cookie },
+    });
+
+    await materializar('2026-09');
+
+    expect(
+      (await listar('2026-09')).json().map((item: { descricao: string }) => item.descricao),
+    ).toContain('Internet');
+  });
+
+  it('a linha projetada da fatura também não volta', async () => {
+    const cartao = await app.inject({
+      method: 'POST',
+      url: '/cartoes',
+      headers: { cookie },
+      payload: { nome: 'Nubank', diaDeFechamento: 25, diaDeVencimento: 5, compartilhado: true },
+    });
+
+    await app.inject({
+      method: 'POST',
+      url: '/recorrencias',
+      headers: { cookie },
+      payload: { ...INTERNET, descricao: 'Cortar cabelo', cartaoId: cartao.json().id },
+    });
+
+    await materializar('2026-08');
+
+    const projetada = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { description: 'Cortar cabelo' },
+      select: { id: true, projected: true },
+    });
+
+    expect(projetada.projected).toBe(true);
+
+    const resposta = await app.inject({
+      method: 'DELETE',
+      url: `/faturas/lancamentos/${projetada.id}`,
+      headers: { cookie },
+    });
+
+    expect(resposta.statusCode).toBe(200);
+
+    // A projeção também é idempotente pelo único (fatura, recorrência): sem a marca de
+    // pular, abrir o orçamento de novo recriava a linha.
+    await materializar('2026-08');
+
+    expect(await app.prisma.invoiceEntry.count({ where: { description: 'Cortar cabelo' } })).toBe(
+      0,
+    );
+
+    // E o mês seguinte segue nascendo: excluir a de agosto não encerra a assinatura.
+    await materializar('2026-09');
+
+    expect(await app.prisma.invoiceEntry.count({ where: { description: 'Cortar cabelo' } })).toBe(
+      1,
+    );
+  });
+
+  it('recusa excluir depois da baixa', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/recorrencias',
+      headers: { cookie },
+      payload: INTERNET,
+    });
+
+    await materializar('2026-08');
+
+    const conta = (await listar('2026-08'))
+      .json()
+      .find((item: { descricao: string }) => item.descricao === 'Internet');
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${conta.id}/baixa`,
+      headers: { cookie },
+      payload: { dataDaBaixa: '2026-08-05' },
+    });
+
+    const resposta = await app.inject({
+      method: 'DELETE',
+      url: `/lancamentos/${conta.id}`,
+      headers: { cookie },
+    });
+
+    // Apagar depois da baixa sumiria com o registro de um dinheiro que trocou de mãos.
+    expect(resposta.statusCode).toBe(422);
+    expect((await listar('2026-08')).json()).toHaveLength(1);
+  });
+});
