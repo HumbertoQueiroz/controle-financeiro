@@ -8,6 +8,7 @@
     "build": "tsc --noEmit && vite build && vite build --ssr src/publico/entrada-ssr.tsx --outDir dist-ssr && tsx prerender.mts",
     "preview": "vite preview",
     "icones": "tsx scripts/gerar-icones.mts",
+    "vitrine": "tsx scripts/capturar-vitrine.mts",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",

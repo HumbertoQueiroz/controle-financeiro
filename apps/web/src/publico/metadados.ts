@@ -18,6 +18,18 @@ const PUBLICAS: Record<string, Metadados> = {
       'Importe a fatura do cartão de crédito, marque o que foi de outra pessoa e divida as contas do rolê. Contas a pagar e a receber com saldo final.',
     indexavel: true,
   },
+  '/quem-somos': {
+    titulo: 'Quem somos — Peculium',
+    descricao:
+      'Por que o Peculium existe, no que acreditamos e quem faz: um caderno financeiro para quem divide as contas com outras pessoas.',
+    indexavel: true,
+  },
+  '/suporte': {
+    titulo: 'Suporte — Peculium',
+    descricao:
+      'Fale com o suporte do Peculium por e-mail e veja as respostas para as dúvidas mais comuns.',
+    indexavel: true,
+  },
   '/termos': {
     titulo: 'Termos de Uso — Peculium',
     descricao: 'Condições de uso do Peculium.',

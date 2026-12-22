@@ -3,7 +3,15 @@ import { metadadosDaRota, ROTAS_PUBLICAS } from './metadados';
 
 describe('metadados por rota', () => {
   it('marca as rotas de apresentação como indexáveis', () => {
-    for (const rota of ['/', '/termos', '/privacidade', '/entrar', '/cadastro']) {
+    for (const rota of [
+      '/',
+      '/quem-somos',
+      '/suporte',
+      '/termos',
+      '/privacidade',
+      '/entrar',
+      '/cadastro',
+    ]) {
       expect(metadadosDaRota(rota).indexavel).toBe(true);
     }
   });

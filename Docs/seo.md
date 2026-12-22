@@ -4,11 +4,11 @@ Quase todo o produto fica atrás de login e **não deve ser indexado**. SEO aqui
 coisas ao mesmo tempo: uma superfície de apresentação realmente rápida e indexável, e um
 bloqueio rigoroso do resto.
 
-| Superfície | Rotas                                                  | Indexável                |
-| ---------- | ------------------------------------------------------ | ------------------------ |
-| Pública    | `/`, `/termos`, `/privacidade`, `/entrar`, `/cadastro` | Sim                      |
-| Privada    | `/app/*`                                               | Não                      |
-| Convite    | `/convite/:token`                                      | Não, e com `no-referrer` |
+| Superfície | Rotas                                                                             | Indexável                |
+| ---------- | --------------------------------------------------------------------------------- | ------------------------ |
+| Pública    | `/`, `/quem-somos`, `/suporte`, `/termos`, `/privacidade`, `/entrar`, `/cadastro` | Sim                      |
+| Privada    | `/app/*`                                                                          | Não                      |
+| Convite    | `/convite/:token`                                                                 | Não, e com `no-referrer` |
 
 ## Pré-renderização
 
@@ -16,7 +16,7 @@ SPA em Vite entrega `<div id="root"></div>` vazio e preenche por JavaScript. A l
 levaria o LCP para depois do download do bundle, e o conteúdo só existiria para quem
 executa JS.
 
-O build gera HTML estático para `/`, `/termos` e `/privacidade`:
+O build gera HTML estático para `/`, `/quem-somos`, `/suporte`, `/termos` e `/privacidade`:
 
 ```
 vite build                                    # SPA
@@ -128,9 +128,20 @@ acabar em log de servidor e em analytics.
 
 O passo a passo do host está em [deploy.md](deploy.md); `SITE_URL` e `VITE_API_URL` são variáveis do projeto na Vercel.
 
-- [ ] Trocar `SITE_URL` (padrão `https://controle-financeiro.app`) pelo domínio real, no
-      ambiente de build. Ele entra em canonical, Open Graph e sitemap.
+- [x] `SITE_URL` aponta para `https://peculium.devhumbertoqueiroz.com.br` (variável na Vercel
+      e padrão do `prerender.mts`). Ele entra em canonical, Open Graph e sitemap.
 - [ ] Conferir a ordem do fallback no host, como descrito acima.
 - [ ] Rodar o Lighthouse em perfil móvel na landing e conferir as metas: LCP < 2,5 s,
       CLS < 0,1, INP < 200 ms.
 - [ ] Colar a URL no WhatsApp e conferir o preview de verdade.
+
+## Páginas públicas e carrossel
+
+As páginas públicas dividem cabeçalho e rodapé em `src/publico/moldura-publica.tsx`. O e-mail
+de suporte fica num lugar só, `src/publico/contato.ts`.
+
+O carrossel da página inicial desliza com `scroll-snap`, sem JavaScript; as setas, só no
+desktop, funcionam depois que o bundle carrega. As imagens em `public/vitrine/` são capturas
+do próprio app, tiradas por `scripts/capturar-vitrine.mts` com uma conta de demonstração local
+(`pnpm --filter @controle/web vitrine`; e-mail, senha, rolê e mês vão por variável de
+ambiente). Refaça as capturas quando as telas mudarem.

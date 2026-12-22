@@ -9,6 +9,8 @@ import { Carregando } from '@/components/ui/estados';
 import { Entrar } from '@/pages/entrar';
 import { Landing } from '@/publico/landing';
 import { DocumentoLegal } from '@/publico/documento-legal';
+import { QuemSomos } from '@/publico/quem-somos';
+import { Suporte } from '@/publico/suporte';
 import { MetadadosDaRota } from '@/publico/metadados-da-rota';
 
 /**
@@ -132,6 +134,8 @@ export function App() {
               <Routes>
                 {/* Superfície pública: pré-renderizada no build e indexável. */}
                 <Route path="/" element={<Landing />} />
+                <Route path="/quem-somos" element={<QuemSomos />} />
+                <Route path="/suporte" element={<Suporte />} />
                 <Route path="/termos" element={<DocumentoLegal documento="termos" />} />
                 <Route path="/privacidade" element={<DocumentoLegal documento="privacidade" />} />
 

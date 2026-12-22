@@ -2,6 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Landing } from './landing';
 import { DocumentoLegal } from './documento-legal';
+import { QuemSomos } from './quem-somos';
+import { Suporte } from './suporte';
 
 export { metadadosDaRota, ROTAS_PUBLICAS } from './metadados';
 
@@ -17,6 +19,10 @@ export function renderizar(caminho: string): string {
   switch (caminho) {
     case '/':
       return renderToStaticMarkup(createElement(Landing));
+    case '/quem-somos':
+      return renderToStaticMarkup(createElement(QuemSomos));
+    case '/suporte':
+      return renderToStaticMarkup(createElement(Suporte));
     case '/termos':
       return renderToStaticMarkup(createElement(DocumentoLegal, { documento: 'termos' }));
     case '/privacidade':
@@ -27,4 +33,4 @@ export function renderizar(caminho: string): string {
 }
 
 /** As rotas que ganham HTML estático. As demais continuam SPA. */
-export const ROTAS_PRE_RENDERIZADAS = ['/', '/termos', '/privacidade'];
+export const ROTAS_PRE_RENDERIZADAS = ['/', '/quem-somos', '/suporte', '/termos', '/privacidade'];
