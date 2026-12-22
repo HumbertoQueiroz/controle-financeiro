@@ -4,11 +4,11 @@ Quase todo o produto fica atrás de login e **não deve ser indexado**. SEO aqui
 coisas ao mesmo tempo: uma superfície de apresentação realmente rápida e indexável, e um
 bloqueio rigoroso do resto.
 
-| Superfície | Rotas                                                                             | Indexável                |
-| ---------- | --------------------------------------------------------------------------------- | ------------------------ |
-| Pública    | `/`, `/quem-somos`, `/suporte`, `/termos`, `/privacidade`, `/entrar`, `/cadastro` | Sim                      |
-| Privada    | `/app/*`                                                                          | Não                      |
-| Convite    | `/convite/:token`                                                                 | Não, e com `no-referrer` |
+| Superfície | Rotas                                                                                       | Indexável                |
+| ---------- | ------------------------------------------------------------------------------------------- | ------------------------ |
+| Pública    | `/`, `/quem-somos`, `/suporte`, `/apoie`, `/termos`, `/privacidade`, `/entrar`, `/cadastro` | Sim                      |
+| Privada    | `/app/*`                                                                                    | Não                      |
+| Convite    | `/convite/:token`                                                                           | Não, e com `no-referrer` |
 
 ## Pré-renderização
 
@@ -16,7 +16,7 @@ SPA em Vite entrega `<div id="root"></div>` vazio e preenche por JavaScript. A l
 levaria o LCP para depois do download do bundle, e o conteúdo só existiria para quem
 executa JS.
 
-O build gera HTML estático para `/`, `/quem-somos`, `/suporte`, `/termos` e `/privacidade`:
+O build gera HTML estático para `/`, `/quem-somos`, `/suporte`, `/apoie`, `/termos` e `/privacidade`:
 
 ```
 vite build                                    # SPA
@@ -145,3 +145,7 @@ desktop, funcionam depois que o bundle carrega. As imagens em `public/vitrine/` 
 do próprio app, tiradas por `scripts/capturar-vitrine.mts` com uma conta de demonstração local
 (`pnpm --filter @controle/web vitrine`; e-mail, senha, rolê e mês vão por variável de
 ambiente). Refaça as capturas quando as telas mudarem.
+
+A página `/apoie` mostra o Pix de valor livre. O código copia e cola é montado em
+`src/publico/pix.ts` (BR Code estático com CRC16), e o QR Code em `public/apoie/qr-pix.svg` sai
+do mesmo texto por `pnpm --filter @controle/web qr-pix`. Ao trocar a chave, rode o script de novo.

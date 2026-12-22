@@ -30,6 +30,12 @@ const PUBLICAS: Record<string, Metadados> = {
       'Fale com o suporte do Peculium por e-mail e veja as respostas para as dúvidas mais comuns.',
     indexavel: true,
   },
+  '/apoie': {
+    titulo: 'Apoie — Peculium',
+    descricao:
+      'O Peculium é gratuito e sem anúncio. Apoie com um Pix de qualquer valor, por QR Code ou copia e cola.',
+    indexavel: true,
+  },
   '/termos': {
     titulo: 'Termos de Uso — Peculium',
     descricao: 'Condições de uso do Peculium.',
