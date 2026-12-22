@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const raiz = dirname(fileURLToPath(import.meta.url));
 const dist = resolve(raiz, 'dist');
 
-const URL_DO_SITE = (process.env.SITE_URL ?? 'https://controle-financeiro.app').replace(/\/$/, '');
+const URL_DO_SITE = (process.env.SITE_URL ?? 'https://peculium.devhumbertoqueiroz.com.br').replace(/\/$/, '');
 
 const bundle = await import(pathToFileURL(join(raiz, 'dist-ssr/entrada-ssr.js')).href);
 const { renderizar, metadadosDaRota, ROTAS_PUBLICAS, ROTAS_PRE_RENDERIZADAS } = bundle as {

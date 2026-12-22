@@ -1,6 +1,8 @@
 # O app é privado por natureza. Só a superfície de apresentação deve ser indexada.
 User-agent: *
 Allow: /$
+Allow: /quem-somos
+Allow: /suporte
 Allow: /termos
 Allow: /privacidade
 Allow: /entrar
@@ -12,4 +14,4 @@ Disallow: /app/
 # O link do convite é credencial: quem o abre pode se cadastrar e ver dados financeiros.
 Disallow: /convite/
 
-Sitemap: https://controle-financeiro.app/sitemap.xml
+Sitemap: https://peculium.devhumbertoqueiroz.com.br/sitemap.xml
