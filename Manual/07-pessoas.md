@@ -1,7 +1,15 @@
 # 7. Pessoas
 
-Em **Mais → Pessoas**. É a sua lista de quem participa das suas contas: o amigo do rolê, a
+Em **Mais → Pessoas**. É a lista de quem participa das contas da casa: o amigo do rolê, a
 pessoa a quem você repassou um gasto do cartão.
+
+A lista é **da casa**, e não só sua: quem participa da mesma casa (veja
+[Família](15-familia.md)) vê e usa as mesmas pessoas. A ficha de quem é membro da casa não
+pode ser excluída nem desvinculada por outra pessoa — ela é a identidade daquele membro ali.
+
+Numa casa com mais gente, **só o dono** liga uma pessoa da lista a uma conta (ou desfaz a
+ligação): quem ganha a ligação passa a ver todos os lançamentos em que aquela pessoa aparece,
+inclusive os que outros membros lançaram com ela.
 
 ## Elas não precisam ter conta
 
@@ -45,6 +53,10 @@ aberto entre vocês dois, o saldo, a quitação em lote e o papel para imprimir.
 Ao criar conta, você entra na própria lista como participante, com o apelido **Eu**. É a sua
 identidade nas contas — é essa ficha que aparece como devedora ou credora quando você
 participa de um rateio.
+
+"Eu" é só para você. Numa casa compartilhada, os outros membros (e quem vê de fora uma dívida
+com você) enxergam essa ficha com o **nome da sua conta**, para ninguém ler "Eu" como si mesmo.
+Se você trocar o apelido, todos passam a ver o apelido novo.
 
 Toque no **lápis** para trocar **apelido**, **WhatsApp** e **cor**. O apelido é o que aparece
 onde antes se lia "Meu": na coluna Rateio da fatura, no "Quem paga" da importação, nos

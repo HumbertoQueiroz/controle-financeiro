@@ -17,19 +17,28 @@ export default fp(async (app) => {
     }
 
     if (erro instanceof ZodError) {
-      return reply.status(400).send({
-        codigo: 'DADOS_INVALIDOS',
-        mensagem: 'Dados inválidos',
-        campos: erro.issues.map((issue) => ({
-          campo: issue.path.join('.'),
-          mensagem: issue.message,
-        })),
-      });
+      return reply
+        .status(400)
+        .send(
+          dadosInvalidos(
+            erro.issues.map((issue) => ({ campo: issue.path.join('.'), mensagem: issue.message })),
+          ),
+        );
     }
 
-    // O Fastify converte falha de validação de schema antes de chegar como ZodError.
+    // O Fastify converte falha de validação de schema antes de chegar como ZodError: cada
+    // item traz o caminho como `/nome/0` e a mensagem do schema compartilhado.
     if (typeof erro === 'object' && erro !== null && 'validation' in erro && erro.validation) {
-      return reply.status(400).send({ codigo: 'DADOS_INVALIDOS', mensagem: 'Dados inválidos' });
+      const itens = Array.isArray(erro.validation) ? erro.validation : [];
+
+      return reply.status(400).send(
+        dadosInvalidos(
+          itens.map((item: { instancePath?: string; message?: string }) => ({
+            campo: (item.instancePath ?? '').split('/').filter(Boolean).join('.'),
+            mensagem: item.message ?? '',
+          })),
+        ),
+      );
     }
 
     if (erro instanceof Prisma.PrismaClientKnownRequestError) {
@@ -49,3 +58,27 @@ export default fp(async (app) => {
     return reply.status(500).send({ codigo: 'ERRO_INTERNO', mensagem: 'Erro interno' });
   });
 });
+
+interface ProblemaDeCampo {
+  campo: string;
+  mensagem: string;
+}
+
+/**
+ * A resposta de validação: o primeiro problema vira a `mensagem` — é a frase que a tela já
+ * mostra —, e `campo` diz onde ele está, para a tela pôr o aviso junto do campo. A lista
+ * inteira segue em `campos`.
+ *
+ * A mensagem é a do schema compartilhado ("Use até 60 caracteres"), escrita para o usuário
+ * e sem repetir o valor enviado — a garantia de privacidade do tratador continua valendo.
+ */
+function dadosInvalidos(campos: ProblemaDeCampo[]) {
+  const primeiro = campos.find((item) => item.mensagem) ?? null;
+
+  return {
+    codigo: 'DADOS_INVALIDOS',
+    mensagem: primeiro?.mensagem || 'Dados inválidos',
+    campo: primeiro?.campo || null,
+    campos,
+  };
+}

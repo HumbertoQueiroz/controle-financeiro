@@ -5,6 +5,7 @@ import { hashPassword } from '../src/lib/hash.js';
 import { normalizarEmail } from '../src/lib/email.js';
 import { VERSAO_PRIVACIDADE, VERSAO_TERMOS } from '../src/lib/legal.js';
 import '../src/env.js';
+import { criarEspacoPessoal } from '../src/modules/spaces/espaco-pessoal.js';
 
 const prisma = new PrismaClient();
 
@@ -65,17 +66,10 @@ async function main() {
       },
     });
 
-    // Todo usuário tem uma Person espelho: é ela que aparece como devedora ou credora nas
-    // obrigações. Sem isso o admin existiria para autenticar mas não poderia participar de
-    // um rateio, e o modelo teria dois tipos de gente.
-    await tx.person.create({
-      data: {
-        name: nome,
-        email,
-        ownerId: admin.id,
-        userId: admin.id,
-      },
-    });
+    // Todo usuário tem um espaço próprio e uma Person espelho: é ela que aparece como
+    // devedora ou credora nas obrigações. Sem isso o admin existiria para autenticar mas
+    // não poderia participar de um rateio, e o modelo teria dois tipos de gente.
+    await criarEspacoPessoal(tx, admin, nome);
 
     await tx.termsAcceptance.createMany({
       data: [

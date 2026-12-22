@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type { Aviso, ConfirmarLeitura } from '@controle/shared';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
 import {
   DIAS_DE_AVISO_DE_VENCIMENTO,
   GRAVIDADE_DO_AVISO,
@@ -7,13 +8,10 @@ import {
   formatarValor,
   paraCentavos,
 } from '@controle/shared';
+import type { Contexto } from '../../lib/contexto.js';
+import { hojeUTC } from '../../lib/datas.js';
 import { fichasDoUsuario } from '../entries/entries.service.js';
 import { mesPendenteDaAgenda } from '../entries/agenda.service.js';
-
-/** Só a data importa: comparar com o instante atual excluiria o que vence hoje mais cedo. */
-function hojeUTC(agora: Date): Date {
-  return new Date(Date.UTC(agora.getUTCFullYear(), agora.getUTCMonth(), agora.getUTCDate()));
-}
 
 /**
  * Os avisos do usuário, calculados na hora.
@@ -22,8 +20,9 @@ function hojeUTC(agora: Date): Date {
  * deixa de existir. Uma tabela exigiria gerar, entregar, marcar como lida e limpar o que
  * ficou para trás — quatro problemas para responder a uma pergunta que o banco já sabe.
  */
-export async function listarAvisos(prisma: PrismaClient, userId: string, agora = new Date()) {
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+export async function listarAvisos(prisma: PrismaClient, ctx: Contexto, agora = new Date()) {
+  const { userId } = ctx;
+  const idsDasFichas = await fichasDoUsuario(prisma, ctx);
   const hoje = hojeUTC(agora);
   const limite = new Date(hoje);
   limite.setUTCDate(limite.getUTCDate() + DIAS_DE_AVISO_DE_VENCIMENTO);
@@ -50,7 +49,9 @@ export async function listarAvisos(prisma: PrismaClient, userId: string, agora =
       },
     }),
     prisma.category.findMany({
-      where: { ownerId: userId, archived: false, budgets: { some: {} } },
+      // O limite é da categoria, e a categoria é cadastro da casa. O gasto que o estoura é
+      // só o que o usuário enxerga — o filtro por ficha logo abaixo.
+      where: { spaceId: ctx.espacoId, archived: false, budgets: { some: {} } },
       select: {
         id: true,
         name: true,
@@ -60,13 +61,15 @@ export async function listarAvisos(prisma: PrismaClient, userId: string, agora =
         },
       },
     }),
+    // Só as agendas do próprio usuário: o aviso pede uma ação (fechar as contas), e quem
+    // tem a visão liberada sobre a agenda do outro não é quem fecha.
     prisma.settlementSchedule.findMany({
-      where: { ownerId: userId, active: true },
+      where: { spaceId: ctx.espacoId, ownerId: userId, active: true },
       select: {
         personId: true,
         dayOfMonth: true,
         lastMonth: true,
-        person: { select: { name: true } },
+        person: { select: CAMPOS_DO_NOME },
       },
     }),
   ]);
@@ -152,7 +155,7 @@ export async function listarAvisos(prisma: PrismaClient, userId: string, agora =
     itens.push({
       id: `fech-${agenda.personId}-${pendente}`,
       tipo: 'FECHAMENTO_PENDENTE',
-      titulo: `Fechamento com ${agenda.person.name}`,
+      titulo: `Fechamento com ${nomeDaFicha(agenda.person, userId)}`,
       detalhe: `O acerto de ${pendente} está pronto para ser conferido`,
       link: `/app/pessoas/${agenda.personId}/fechamento`,
       valor: null,
@@ -206,17 +209,21 @@ function assinaturaDoAviso(aviso: Pick<Aviso, 'detalhe' | 'valor'>): string {
 /**
  * Confirma a leitura de avisos.
  *
+ * A leitura é da pessoa, e não da casa: fica gravada por `userId`, e o leitor de um espaço
+ * confirma as suas como qualquer outro membro.
+ *
  * Sem `createMany` com `skipDuplicates`: reconfirmar precisa **sobrescrever** a assinatura,
  * senão o aviso que mudou e voltou continuaria batendo com a leitura antiga e sumiria de
  * novo. Um `upsert` por aviso é o caminho, e a lista aqui é curta por natureza.
  */
 export async function confirmarLeitura(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   dados: ConfirmarLeitura,
   agora = new Date(),
 ) {
-  const { itens } = await listarAvisos(prisma, userId, agora);
+  const { userId } = ctx;
+  const { itens } = await listarAvisos(prisma, ctx, agora);
 
   // Só confirma o que de fato está na tela: um id inventado, ou de um aviso que deixou de
   // existir, não deve criar leitura para um aviso que ninguém viu.
@@ -241,8 +248,8 @@ export async function confirmarLeitura(
  * Existe porque confirmar leitura é um clique fácil de dar sem querer, e sem o caminho de
  * volta a única saída seria esperar o motivo do aviso mudar sozinho.
  */
-export async function desfazerLeitura(prisma: PrismaClient, userId: string, avisoId: string) {
-  await prisma.noticeRead.deleteMany({ where: { userId, noticeId: avisoId } });
+export async function desfazerLeitura(prisma: PrismaClient, ctx: Contexto, avisoId: string) {
+  await prisma.noticeRead.deleteMany({ where: { userId: ctx.userId, noticeId: avisoId } });
 
   return { ok: true };
 }

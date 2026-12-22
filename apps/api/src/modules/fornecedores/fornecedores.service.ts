@@ -3,6 +3,7 @@ import type { DefinirFornecedor } from '@controle/shared';
 import { paraCentavos } from '@controle/shared';
 import { ErroNaoEncontrado } from '../../lib/erros.js';
 import { normalizarDescricao } from '../../lib/dedupe.js';
+import { autoresVisiveis, type Contexto } from '../../lib/contexto.js';
 
 /**
  * Quanto dois valores podem diferir e ainda serem "a mesma compra de sempre".
@@ -23,10 +24,15 @@ function valoresProximos(a: number, b: number): boolean {
   return Math.abs(a - b) <= folga;
 }
 
-/** O que já se sabe sobre cada fornecedor do usuário, indexado pela descrição normalizada. */
-export async function carregarFornecedores(prisma: PrismaClient, userId: string) {
+/**
+ * O que já se sabe sobre cada fornecedor do espaço, indexado pela descrição normalizada.
+ *
+ * Fornecedor é cadastro da casa: o apelido "Mercado do bairro" que um membro deu vale para
+ * a fatura de todos — é o mesmo lugar, e renomeá-lo duas vezes seria trabalho repetido.
+ */
+export async function carregarFornecedores(prisma: PrismaClient, ctx: Pick<Contexto, 'espacoId'>) {
   const fornecedores = await prisma.merchant.findMany({
-    where: { ownerId: userId },
+    where: { spaceId: ctx.espacoId },
     select: { descriptionKey: true, nickname: true, categoryId: true },
   });
 
@@ -45,11 +51,14 @@ export async function carregarFornecedores(prisma: PrismaClient, userId: string)
  * da tolerância. Fora dela, cai na categoria padrão do fornecedor, se houver: é o que a
  * pessoa disse que aquele lugar é, independente do valor.
  */
-export async function sugestoesPorFornecedor(prisma: PrismaClient, userId: string) {
+export async function sugestoesPorFornecedor(prisma: PrismaClient, ctx: Contexto) {
+  // As compras anteriores são dado com autor: o histórico que alimenta a sugestão é só o
+  // dos cartões que o pedinte vê por inteiro, senão a sugestão vazaria o que o outro gastou.
+  const autores = await autoresVisiveis(prisma, ctx);
   const [classificados, fornecedores] = await Promise.all([
     prisma.invoiceEntry.findMany({
       where: {
-        invoice: { card: { ownerUserId: userId } },
+        invoice: { card: { spaceId: ctx.espacoId, ownerUserId: { in: autores } } },
         OR: [{ categoryId: { not: null } }, { cotas: { some: {} } }],
       },
       select: {
@@ -62,7 +71,7 @@ export async function sugestoesPorFornecedor(prisma: PrismaClient, userId: strin
       },
       orderBy: { createdAt: 'desc' },
     }),
-    carregarFornecedores(prisma, userId),
+    carregarFornecedores(prisma, ctx),
   ]);
 
   const porChave = new Map<
@@ -112,15 +121,16 @@ export async function sugestoesPorFornecedor(prisma: PrismaClient, userId: strin
 }
 
 /** Os fornecedores que já apareceram nas faturas, com o que se sabe de cada um. */
-export async function listar(prisma: PrismaClient, userId: string) {
+export async function listar(prisma: PrismaClient, ctx: Contexto) {
+  const autores = await autoresVisiveis(prisma, ctx);
   const lancamentos = await prisma.invoiceEntry.groupBy({
     by: ['description'],
-    where: { invoice: { card: { ownerUserId: userId } } },
+    where: { invoice: { card: { spaceId: ctx.espacoId, ownerUserId: { in: autores } } } },
     _count: { _all: true },
     _sum: { amount: true },
   });
 
-  const fornecedores = await carregarFornecedores(prisma, userId);
+  const fornecedores = await carregarFornecedores(prisma, ctx);
 
   const agrupado = new Map<string, { descricao: string; compras: number; total: number }>();
 
@@ -147,14 +157,14 @@ export async function listar(prisma: PrismaClient, userId: string) {
 /**
  * Define o apelido e a categoria padrão de um fornecedor.
  *
- * `upsert` sobre o único (dono, chave): a linha do fornecedor nasce na primeira vez que
+ * `upsert` sobre o único (espaço, chave): a linha do fornecedor nasce na primeira vez que
  * alguém o renomeia, e não na importação. Criar uma para cada descrição que passa pelo CSV
  * encheria a tabela de fornecedores que ninguém quis nomear.
  */
-export async function definir(prisma: PrismaClient, userId: string, dados: DefinirFornecedor) {
+export async function definir(prisma: PrismaClient, ctx: Contexto, dados: DefinirFornecedor) {
   if (dados.categoriaId) {
     const categoria = await prisma.category.findFirst({
-      where: { id: dados.categoriaId, ownerId: userId },
+      where: { id: dados.categoriaId, spaceId: ctx.espacoId },
       select: { id: true },
     });
 
@@ -164,9 +174,10 @@ export async function definir(prisma: PrismaClient, userId: string, dados: Defin
   const chave = normalizarDescricao(dados.descricao);
 
   const fornecedor = await prisma.merchant.upsert({
-    where: { ownerId_descriptionKey: { ownerId: userId, descriptionKey: chave } },
+    where: { spaceId_descriptionKey: { spaceId: ctx.espacoId, descriptionKey: chave } },
     create: {
-      ownerId: userId,
+      ownerId: ctx.userId,
+      spaceId: ctx.espacoId,
       descriptionKey: chave,
       nickname: dados.apelido || null,
       categoryId: dados.categoriaId ?? null,

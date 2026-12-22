@@ -105,7 +105,16 @@ export function Convite() {
                 ) : null}
 
                 <Campo rotulo="Seu nome">
-                  {(id) => <Input id={id} name="nome" autoComplete="name" required autoFocus />}
+                  {(id) => (
+                    <Input
+                      id={id}
+                      name="nome"
+                      autoComplete="name"
+                      maxLength={80}
+                      required
+                      autoFocus
+                    />
+                  )}
                 </Campo>
 
                 {/* Quem já tem conta está se autenticando, não criando senha: nem a régua

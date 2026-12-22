@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { mesNoIntervalo } from '../texto.js';
 
 export const formaDePagamentoSchema = z.enum(['CASH', 'BARTER', 'MEAL_VOUCHER', 'CREDIT_CARD']);
 
@@ -13,9 +14,7 @@ export const ROTULO_DA_FORMA_DE_PAGAMENTO: Record<
 };
 
 /** Mês de referência no formato YYYY-MM, o mesmo do banco. */
-export const mesDeReferenciaSchema = z
-  .string()
-  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês inválido (use AAAA-MM)');
+export const mesDeReferenciaSchema = mesNoIntervalo('Mês inválido (use AAAA-MM)');
 
 const diaDoMes = z.coerce.number().int().min(1).max(31);
 

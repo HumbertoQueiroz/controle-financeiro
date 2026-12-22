@@ -198,3 +198,99 @@ describe('direitos do titular', () => {
     expect(resposta.statusCode).toBe(422);
   });
 });
+
+describe('direitos do titular com espaços', () => {
+  /** Põe `usuario` na casa de outra pessoa, com o papel e a ficha dele ali. */
+  async function entrarNaCasa(
+    espacoId: string,
+    usuario: { id: string },
+    papel: 'OWNER' | 'EDITOR' | 'VIEWER',
+    nome: string,
+  ) {
+    await app.prisma.member.create({
+      data: { spaceId: espacoId, userId: usuario.id, role: papel },
+    });
+    return app.prisma.person.create({
+      data: { name: nome, ownerId: usuario.id, userId: usuario.id, spaceId: espacoId },
+    });
+  }
+
+  it('exporta os espaços de que participa e os cadastros que criou', async () => {
+    const { usuario: ana, espaco: casaDaAna } = await criarUsuario(app, {
+      email: 'ana@exemplo.com',
+      nome: 'Ana',
+    });
+    const { usuario: bruno, espaco: casaDoBruno } = await criarUsuario(app, {
+      email: 'bruno@exemplo.com',
+      nome: 'Bruno',
+    });
+    await entrarNaCasa(casaDoBruno.id, ana, 'EDITOR', 'Ana');
+
+    await app.prisma.category.create({
+      data: { ownerId: ana.id, spaceId: casaDaAna.id, name: 'Mercado' },
+    });
+    await app.prisma.person.create({
+      data: { name: 'Filho', ownerId: ana.id, spaceId: casaDoBruno.id, phone: '11999990000' },
+    });
+    // Cadastro do Bruno na mesma casa: é dele, e não entra na exportação da Ana.
+    await app.prisma.category.create({
+      data: { ownerId: bruno.id, spaceId: casaDoBruno.id, name: 'Viagem' },
+    });
+
+    const cookie = await logar(app, 'ana@exemplo.com');
+    const dados = (
+      await app.inject({ method: 'GET', url: '/eu/dados', headers: { cookie } })
+    ).json();
+
+    expect(dados.espacos).toHaveLength(2);
+    expect(dados.espacos.find((e: { padrao: boolean }) => e.padrao).papel).toBe('OWNER');
+    expect(dados.espacos.some((e: { papel: string }) => e.papel === 'EDITOR')).toBe(true);
+
+    expect(dados.cadastrosCriados.categorias.map((c: { name: string }) => c.name)).toEqual([
+      'Mercado',
+    ]);
+    // O nome de quem ela cadastrou vai; o contato de terceiros não.
+    expect(dados.cadastrosCriados.pessoas).toEqual([{ nome: 'Filho', espaco: casaDoBruno.name }]);
+    expect(JSON.stringify(dados)).not.toContain('11999990000');
+    expect(dados.pessoa.spaceId).toBe(casaDaAna.id);
+  });
+
+  it('ao anonimizar, sai da casa dividida sem apagá-la e passa a posse adiante', async () => {
+    const { usuario: ana, espaco: casaDaAna } = await criarUsuario(app, {
+      email: 'ana@exemplo.com',
+      nome: 'Ana',
+    });
+    const { usuario: bruno } = await criarUsuario(app, { email: 'bruno@exemplo.com' });
+    await entrarNaCasa(casaDaAna.id, bruno, 'EDITOR', 'Bruno');
+    const categoria = await app.prisma.category.create({
+      data: { ownerId: ana.id, spaceId: casaDaAna.id, name: 'Mercado' },
+    });
+
+    const cookie = await logar(app, 'ana@exemplo.com');
+    expect(
+      (await app.inject({ method: 'DELETE', url: '/eu', headers: { cookie } })).statusCode,
+    ).toBe(200);
+
+    // A casa segue de pé para quem ficou, com o que já estava cadastrado nela.
+    expect(await app.prisma.space.findUnique({ where: { id: casaDaAna.id } })).toBeTruthy();
+    expect(await app.prisma.category.findUnique({ where: { id: categoria.id } })).toBeTruthy();
+
+    const membros = await app.prisma.member.findMany({ where: { spaceId: casaDaAna.id } });
+    expect(membros).toEqual([expect.objectContaining({ userId: bruno.id, role: 'OWNER' })]);
+  });
+
+  it('na casa só dela, anonimizar não mexe no espaço nem nos cadastros', async () => {
+    const { usuario: ana, espaco } = await criarUsuario(app, { email: 'ana@exemplo.com' });
+    await app.prisma.category.create({
+      data: { ownerId: ana.id, spaceId: espaco.id, name: 'Mercado' },
+    });
+
+    const cookie = await logar(app, 'ana@exemplo.com');
+    await app.inject({ method: 'DELETE', url: '/eu', headers: { cookie } });
+
+    expect(await app.prisma.member.count({ where: { spaceId: espaco.id, userId: ana.id } })).toBe(
+      1,
+    );
+    expect(await app.prisma.category.count({ where: { spaceId: espaco.id } })).toBe(1);
+  });
+});

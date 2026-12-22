@@ -10,7 +10,7 @@ import type {
 } from '@controle/shared';
 import { formatarValor } from '@controle/shared';
 import { api } from '@/lib/api';
-import { cn, formatarData, formatarMes } from '@/lib/utils';
+import { cn, comMaiuscula, formatarData, formatarMes, formatarMomento } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
@@ -57,7 +57,7 @@ export function DetalheDoCartao() {
         acao={
           <Button onClick={() => setImportando(true)}>
             <UploadSimple size={18} aria-hidden />
-            Importar CSV
+            Importar fatura
           </Button>
         }
       />
@@ -74,8 +74,8 @@ export function DetalheDoCartao() {
       {faturas.data?.length === 0 && (
         <Vazio
           titulo="Nenhuma fatura ainda"
-          descricao="Importe o CSV da fatura do seu banco para ver os lançamentos aqui."
-          acao={<Button onClick={() => setImportando(true)}>Importar CSV</Button>}
+          descricao="Importe a fatura do seu banco, em CSV ou OFX, para ver os lançamentos aqui."
+          acao={<Button onClick={() => setImportando(true)}>Importar fatura</Button>}
         />
       )}
 
@@ -148,7 +148,9 @@ function ItemDeFatura({ fatura, destacada }: { fatura: Fatura; destacada?: boole
         )}
       >
         <div className="flex flex-col gap-0.5">
-          <p className="font-medium capitalize text-texto">{formatarMes(fatura.mesDeReferencia)}</p>
+          <p className="font-medium text-texto">
+            {comMaiuscula(formatarMes(fatura.mesDeReferencia))}
+          </p>
           {/* As duas datas da fatura: quando fecha e quando vence. */}
           <p className="text-xs text-texto-suave">
             {ROTULO_DO_STATUS[fatura.status]} · fecha {formatarData(fatura.fechamento)} · vence{' '}
@@ -226,7 +228,8 @@ function HistoricoDeImportacoes({ cartaoId }: { cartaoId: string }) {
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <p className="truncate text-sm text-texto">{importacao.fileName}</p>
                   <p className="text-xs text-texto-suave">
-                    {formatarData(importacao.createdAt)} · {importacao.rowsInserted} lançamento(s)
+                    {formatarMomento(importacao.createdAt)} · {importacao.rowsInserted}{' '}
+                    lançamento(s)
                     {importacao.rowsSkipped > 0 ? ` · ${importacao.rowsSkipped} já existiam` : ''}
                   </p>
                 </div>

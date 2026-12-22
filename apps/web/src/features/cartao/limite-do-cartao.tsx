@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import type { Cartao, Fatura } from '@controle/shared';
 import { deCentavos, formatarValor, paraCentavos } from '@controle/shared';
-import { cn, formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
+import { cn, comMaiuscula, formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
 import { Cartao as CartaoUi } from '@/components/ui/cartao';
 import { Valor } from '@/components/ui/valor';
 
@@ -159,9 +159,7 @@ export function LimiteEmDestaque({
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <span className="text-sm text-texto-suave">
           Fatura atual ·{' '}
-          <span className="capitalize">
-            {formatarMes(fatura?.mesDeReferencia ?? mesDeTrabalho())}
-          </span>
+          <span>{comMaiuscula(formatarMes(fatura?.mesDeReferencia ?? mesDeTrabalho()))}</span>
         </span>
         <Valor valor={fatura?.totalRealizado ?? '0.00'} tom="neutro" tamanho="grande" />
       </div>
@@ -183,9 +181,7 @@ export function LimiteEmDestaque({
           <span className="text-sm text-texto-suave">
             Em aberto ·{' '}
             {pendentes.length === 1 ? (
-              <span className="capitalize">
-                fatura de {formatarMes(pendentes[0]!.fatura.mesDeReferencia)}
-              </span>
+              <span>Fatura de {formatarMes(pendentes[0]!.fatura.mesDeReferencia)}</span>
             ) : (
               `${pendentes.length} faturas anteriores`
             )}

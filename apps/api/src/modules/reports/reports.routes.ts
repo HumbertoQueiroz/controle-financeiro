@@ -29,8 +29,7 @@ export async function reportsRoutes(app: FastifyInstance) {
         response: { 200: resumoSchema },
       },
     },
-    async (request) =>
-      gerarResumo(app.prisma, request.usuario!.id, request.query.mes ?? mesAtual()),
+    async (request) => gerarResumo(app.prisma, request.contexto!, request.query.mes ?? mesAtual()),
   );
 
   rotas.get(

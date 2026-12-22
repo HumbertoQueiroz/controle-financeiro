@@ -23,6 +23,8 @@ export * from './schemas/fornecedor.js';
 export * from './schemas/avisos.js';
 export * from './schemas/busca.js';
 export * from './schemas/importacao.js';
+export * from './schemas/espaco.js';
 export * from './dinheiro.js';
+export * from './texto.js';
 export * from './rateio.js';
 export * from './cores.js';

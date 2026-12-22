@@ -278,3 +278,60 @@ describe('resumo do painel', () => {
     expect((await app.inject({ method: 'GET', url: '/resumo' })).statusCode).toBe(401);
   });
 });
+
+describe('relatório e espaços', () => {
+  it('soma as fichas do dono em todos os espaços, inclusive na casa da família', async () => {
+    const { ana, bruno, pessoaDoBruno } = await montarCenario(app);
+    const casaDoBruno = (await app.prisma.user.findUniqueOrThrow({ where: { id: bruno.id } }))
+      .defaultSpaceId!;
+
+    // Ana mora também na casa do Bruno, com ficha própria ali.
+    await app.prisma.member.create({
+      data: { spaceId: casaDoBruno, userId: ana.id, role: 'EDITOR' },
+    });
+    const fichaNaFamilia = await app.prisma.person.create({
+      data: { name: 'Ana', ownerId: bruno.id, userId: ana.id, spaceId: casaDoBruno },
+    });
+    await app.prisma.obligation.create({
+      data: {
+        debtorId: fichaNaFamilia.id,
+        creditorId: pessoaDoBruno.id,
+        description: 'Conta de luz',
+        amount: 50,
+        dueDate: new Date('2026-08-10'),
+        paymentMethod: 'CASH',
+        originType: 'MANUAL',
+      },
+    });
+
+    const cookie = await logar(app, 'ana@exemplo.com');
+
+    // O relatório é da pessoa, não da casa aberta: o mesmo número em qualquer espaço.
+    for (const headers of [{ cookie }, { cookie, 'x-espaco': casaDoBruno }]) {
+      const relatorio = (
+        await app.inject({ method: 'GET', url: `/relatorios/${ana.id}`, headers })
+      ).json();
+
+      expect(relatorio.aPagar.total).toBe('350.00');
+      expect(relatorio.saldo).toBe('-230.00');
+    }
+  });
+
+  it('morar na mesma casa não dá acesso ao relatório do outro sem consentimento', async () => {
+    const { ana, bruno } = await montarCenario(app);
+    const casaDaAna = (await app.prisma.user.findUniqueOrThrow({ where: { id: ana.id } }))
+      .defaultSpaceId!;
+    await app.prisma.member.create({
+      data: { spaceId: casaDaAna, userId: bruno.id, role: 'OWNER' },
+    });
+
+    const cookie = await logar(app, 'bruno@exemplo.com');
+    const resposta = await app.inject({
+      method: 'GET',
+      url: `/relatorios/${ana.id}`,
+      headers: { cookie, 'x-espaco': casaDaAna },
+    });
+
+    expect(resposta.statusCode).toBe(403);
+  });
+});

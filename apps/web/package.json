@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && vite build --ssr src/publico/entrada-ssr.tsx --outDir dist-ssr && tsx prerender.mts",
     "preview": "vite preview",
-    "og:image": "tsx scripts/gerar-og-image.mts",
+    "icones": "tsx scripts/gerar-icones.mts",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests",

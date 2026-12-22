@@ -4,6 +4,8 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { Grupo } from '@controle/shared';
 import { api } from '@/lib/api';
+import { erroDaFalha, useEnvioUnico } from '@/lib/erros';
+import { usePapel } from '@/features/espaco/use-espaco';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -13,6 +15,9 @@ import { Painel } from '@/components/ui/painel';
 export function Grupos() {
   const clienteDeQuery = useQueryClient();
   const [aberto, setAberto] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const { podeEditar } = usePapel();
+  const enviarUmaVez = useEnvioUnico();
 
   const lista = useQuery({ queryKey: ['grupos'], queryFn: () => api.get<Grupo[]>('/grupos') });
 
@@ -22,11 +27,19 @@ export function Grupos() {
       setAberto(false);
       await clienteDeQuery.invalidateQueries({ queryKey: ['grupos'] });
     },
+    onError: (falha) => setErro(erroDaFalha(falha, 'Não foi possível criar o grupo').mensagem),
   });
+
+  const abrir = () => {
+    setErro(null);
+    setAberto(true);
+  };
 
   const aoEnviar = (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
-    criar.mutate(String(new FormData(evento.currentTarget).get('nome')));
+    const nome = String(new FormData(evento.currentTarget).get('nome'));
+    setErro(null);
+    enviarUmaVez(() => criar.mutateAsync(nome));
   };
 
   return (
@@ -36,10 +49,12 @@ export function Grupos() {
         titulo="Grupos"
         descricao="Divida as contas do rolê e feche o mês sabendo quem paga quem."
         acao={
-          <Button onClick={() => setAberto(true)}>
-            <Plus size={18} aria-hidden />
-            Novo grupo
-          </Button>
+          podeEditar && (
+            <Button onClick={abrir}>
+              <Plus size={18} aria-hidden />
+              Novo grupo
+            </Button>
+          )
         }
       />
 
@@ -51,8 +66,12 @@ export function Grupos() {
       {lista.data?.length === 0 && (
         <Vazio
           titulo="Nenhum grupo ainda"
-          descricao="Crie um grupo para dividir despesas com seus amigos."
-          acao={<Button onClick={() => setAberto(true)}>Criar grupo</Button>}
+          descricao={
+            podeEditar
+              ? 'Crie um grupo para dividir despesas com seus amigos.'
+              : 'Quando alguém da casa criar um grupo, ele aparece aqui.'
+          }
+          acao={podeEditar ? <Button onClick={abrir}>Criar grupo</Button> : undefined}
         />
       )}
 
@@ -62,8 +81,8 @@ export function Grupos() {
             <li key={grupo.id}>
               <Link to={`/app/grupos/${grupo.id}`}>
                 <Cartao className="flex min-h-14 items-center justify-between gap-3 p-4 transition-colors hover:bg-superficie-2">
-                  <div className="flex flex-col gap-0.5">
-                    <p className="font-medium text-texto">{grupo.nome}</p>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <p className="font-medium text-texto wrap-anywhere">{grupo.nome}</p>
                     <p className="text-xs text-texto-suave">
                       {grupo.quantidadeDeMembros} participante(s)
                     </p>
@@ -77,8 +96,10 @@ export function Grupos() {
 
       <Painel aberto={aberto} aoFechar={() => setAberto(false)} titulo="Novo grupo">
         <form onSubmit={aoEnviar} className="flex flex-col gap-4">
-          <Campo rotulo="Nome do grupo">
-            {(id) => <Input id={id} name="nome" placeholder="Amigos" required autoFocus />}
+          <Campo rotulo="Nome do grupo" erro={erro ?? undefined}>
+            {(id) => (
+              <Input id={id} name="nome" placeholder="Amigos" maxLength={80} required autoFocus />
+            )}
           </Campo>
 
           <Button type="submit" largura="cheia" disabled={criar.isPending}>

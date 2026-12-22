@@ -1,6 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Controle Financeiro">
-  <rect width="32" height="32" rx="7" fill="#4f46e5" />
-  <!-- Duas barras: o que entra e o que sai, que é do que o produto trata. -->
-  <rect x="8" y="15" width="5" height="10" rx="1.5" fill="#ffffff" opacity="0.65" />
-  <rect x="19" y="7" width="5" height="18" rx="1.5" fill="#ffffff" />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Peculium">
+  <defs>
+    <linearGradient id="peculium-fundo" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4338CA" />
+      <stop offset="1" stop-color="#B923CC" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#peculium-fundo)" />
+  <path d="M24 49V15.5h11.5a10.75 10.75 0 0 1 0 21.5H24" fill="none" stroke="#F4F6FF" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" />
 </svg>

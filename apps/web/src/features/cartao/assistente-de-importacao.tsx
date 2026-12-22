@@ -13,6 +13,7 @@ import type {
 import { deCentavos, formatarValor, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useAutenticacao } from '@/auth/auth-context';
+import { pessoasEscolhiveis } from '@/features/pessoas/pessoas-escolhiveis';
 import { cn, formatarData, formatarMes, mesDeTrabalho, rotuloDaFatura } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
@@ -243,7 +244,7 @@ export function AssistenteDeImportacao({
     const arquivo = referenciaDoArquivo.current?.files?.[0];
 
     if (!arquivo) {
-      setErro('Escolha o arquivo CSV da fatura');
+      setErro('Escolha o arquivo da fatura (CSV ou OFX)');
       return;
     }
 
@@ -348,13 +349,15 @@ export function AssistenteDeImportacao({
               )}
             </Campo>
 
-            <Campo rotulo="Arquivo CSV" auxilio="O arquivo que você baixou do seu banco.">
+            <Campo rotulo="Arquivo da fatura" auxilio="O CSV ou OFX que você baixou do seu banco.">
               {(id) => (
                 <input
                   id={id}
                   ref={referenciaDoArquivo}
                   type="file"
-                  accept=".csv,text/csv"
+                  // O OFX não tem um tipo MIME de fato: cada banco e cada sistema manda um
+                  // diferente, ou nenhum. A extensão é o que o seletor de arquivo respeita.
+                  accept=".csv,text/csv,.ofx"
                   required
                   className="min-h-11 w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-sm text-texto transition-colors hover:bg-superficie-2 file:mr-3 file:rounded-md file:border-0 file:bg-superficie-2 file:px-3 file:py-1.5 file:text-sm file:text-texto"
                 />
@@ -677,7 +680,7 @@ export function AssistenteDeImportacao({
 
       <PainelDeRateio
         lancamento={rateando}
-        pessoas={pessoas.data?.filter((pessoa) => pessoa.editavel) ?? []}
+        pessoas={pessoasEscolhiveis(pessoas.data, usuario?.id)}
         propria={pessoas.data?.find((pessoa) => pessoa.usuarioId === usuario?.id) ?? null}
         erro={null}
         salvando={false}
@@ -1275,7 +1278,7 @@ function LinhaClassificavel({
               // mesmo ruído que o "+" existe para evitar.
               if (!observacao) setEscrevendo(false);
             }}
-            className="w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-sm text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave"
+            className="w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-base text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave md:text-sm"
           />
         </label>
       )}

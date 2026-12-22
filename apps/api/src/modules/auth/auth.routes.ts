@@ -9,8 +9,12 @@ import {
 import { z } from 'zod';
 import { NOME_DO_COOKIE, opcoesDoCookie } from '../../plugins/auth.js';
 import * as service from './auth.service.js';
+import { rotasDaPessoa } from '../../lib/contexto.js';
 
 export async function authRoutes(app: FastifyInstance) {
+  // Rotas da conta da pessoa, e não da casa: qualquer papel no espaço as usa.
+  rotasDaPessoa(app);
+
   const rotas = app.withTypeProvider<ZodTypeProvider>();
 
   const dadosDaRequisicao = (request: { ip: string; headers: Record<string, unknown> }) => ({
@@ -52,14 +56,20 @@ export async function authRoutes(app: FastifyInstance) {
   rotas.get(
     '/auth/eu',
     { preHandler: app.requireAuth, schema: { response: { 200: usuarioAutenticadoSchema } } },
-    async (request) => service.obterSessao(app.prisma, request.usuario!.id),
+    async (request) =>
+      service.obterSessao(app.prisma, request.usuario!.id, request.contexto?.espacoId),
   );
 
   rotas.post(
     '/auth/aceitar-termos',
     { preHandler: app.requireAuth, schema: { response: { 200: usuarioAutenticadoSchema } } },
     async (request) =>
-      service.aceitarTermos(app.prisma, request.usuario!.id, dadosDaRequisicao(request)),
+      service.aceitarTermos(
+        app.prisma,
+        request.usuario!.id,
+        dadosDaRequisicao(request),
+        request.contexto?.espacoId,
+      ),
   );
 
   rotas.patch(
@@ -71,7 +81,13 @@ export async function authRoutes(app: FastifyInstance) {
         response: { 200: usuarioAutenticadoSchema },
       },
     },
-    async (request) => service.atualizarCor(app.prisma, request.usuario!.id, request.body.cor),
+    async (request) =>
+      service.atualizarCor(
+        app.prisma,
+        request.usuario!.id,
+        request.body.cor,
+        request.contexto?.espacoId,
+      ),
   );
 
   rotas.post(

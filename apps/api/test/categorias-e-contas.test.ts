@@ -4,11 +4,12 @@ import { criarApp, criarUsuario, logar, type App } from './helpers.js';
 
 let app: App;
 let cookie: string;
+let espacoDaAna: string;
 
 beforeEach(async () => {
   await limparBanco();
   app = await criarApp();
-  await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
+  espacoDaAna = (await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' })).espaco.id;
   cookie = await logar(app, 'ana@exemplo.com');
 });
 
@@ -85,9 +86,9 @@ describe('categorias', () => {
   });
 
   it('recusa categoria de outro usuário no lançamento', async () => {
-    const { usuario: outro } = await criarUsuario(app, { email: 'outro@exemplo.com' });
+    const { usuario: outro, espaco } = await criarUsuario(app, { email: 'outro@exemplo.com' });
     const alheia = await app.prisma.category.create({
-      data: { ownerId: outro.id, name: 'Alheia' },
+      data: { ownerId: outro.id, spaceId: espaco.id, name: 'Alheia' },
     });
 
     const resposta = await lancar({ descricao: 'Teste', valor: '10.00', categoriaId: alheia.id });
@@ -201,7 +202,7 @@ describe('contas bancárias', () => {
     const ana = await app.prisma.user.findFirstOrThrow({ where: { email: 'ana@exemplo.com' } });
 
     const ficha = await app.prisma.person.create({
-      data: { name: 'Bruno', ownerId: ana.id, userId: bruno.id },
+      data: { name: 'Bruno', ownerId: ana.id, spaceId: espacoDaAna, userId: bruno.id },
     });
 
     const divida = await post('/lancamentos', {
@@ -239,9 +240,9 @@ describe('contas bancárias', () => {
   });
 
   it('recusa conta de outro usuário na baixa', async () => {
-    const { usuario: outro } = await criarUsuario(app, { email: 'outro@exemplo.com' });
+    const { usuario: outro, espaco } = await criarUsuario(app, { email: 'outro@exemplo.com' });
     const alheia = await app.prisma.bankAccount.create({
-      data: { ownerId: outro.id, name: 'Alheia' },
+      data: { ownerId: outro.id, spaceId: espaco.id, name: 'Alheia' },
     });
     const conta = await lancar({ descricao: 'Aluguel', valor: '300.00' });
 
@@ -261,6 +262,7 @@ describe('busca', () => {
         name: 'Bruno Silva',
         ownerId: (await app.prisma.user.findFirstOrThrow({ where: { email: 'ana@exemplo.com' } }))
           .id,
+        spaceId: espacoDaAna,
       },
     });
 
@@ -286,8 +288,10 @@ describe('busca', () => {
   });
 
   it('não acha o que é de outro usuário', async () => {
-    const { usuario: outro } = await criarUsuario(app, { email: 'outro@exemplo.com' });
-    await app.prisma.person.create({ data: { name: 'Segredo', ownerId: outro.id } });
+    const { usuario: outro, espaco } = await criarUsuario(app, { email: 'outro@exemplo.com' });
+    await app.prisma.person.create({
+      data: { name: 'Segredo', ownerId: outro.id, spaceId: espaco.id },
+    });
 
     expect((await get('/busca?q=segredo')).json().itens).toHaveLength(0);
   });
@@ -462,7 +466,7 @@ describe('classificação em lote', () => {
 
   it('ignora lançamento de outro usuário', async () => {
     const transporte = await criarCategoria('Transporte');
-    // `criarUsuario` já cria a ficha espelho; criar outra violaria o unique (dono, conta).
+    // `criarUsuario` já cria a ficha espelho; criar outra violaria o unique (espaço, conta).
     const { pessoa: fichaAlheia } = await criarUsuario(app, { email: 'outro@exemplo.com' });
     const alheio = await app.prisma.obligation.create({
       data: {
@@ -491,9 +495,9 @@ describe('classificação em lote', () => {
   });
 
   it('recusa categoria de outro usuário', async () => {
-    const { usuario: outro } = await criarUsuario(app, { email: 'outro@exemplo.com' });
+    const { usuario: outro, espaco } = await criarUsuario(app, { email: 'outro@exemplo.com' });
     const alheia = await app.prisma.category.create({
-      data: { ownerId: outro.id, name: 'Alheia' },
+      data: { ownerId: outro.id, spaceId: espaco.id, name: 'Alheia' },
     });
     const conta = await lancar({ descricao: 'Uber', valor: '25.00' });
 
@@ -503,5 +507,162 @@ describe('classificação em lote', () => {
     });
 
     expect(resposta.statusCode).toBe(404);
+  });
+});
+
+/**
+ * Põe um usuário dentro do espaço da Ana, com papel e ficha própria. É o que o aceite do
+ * convite da família fará; aqui vai direto ao banco para o teste verificar o escopo.
+ */
+async function entrarNoEspacoDaAna(
+  email: string,
+  nome: string,
+  papel: 'EDITOR' | 'COLLABORATOR' | 'VIEWER',
+) {
+  const { usuario } = await criarUsuario(app, { email, nome });
+  await app.prisma.member.create({
+    data: { spaceId: espacoDaAna, userId: usuario.id, role: papel },
+  });
+  await app.prisma.person.create({
+    data: { name: nome, spaceId: espacoDaAna, ownerId: usuario.id, userId: usuario.id },
+  });
+
+  return { usuario, headers: { cookie: await logar(app, email), 'x-espaco': espacoDaAna } };
+}
+
+describe('cadastros da casa no espaço', () => {
+  it('outro espaço não vê categorias nem contas', async () => {
+    await criarCategoria('Mercado');
+    await post('/contas', { nome: 'Conjunta', saldoInicial: '100.00' });
+
+    await criarUsuario(app, { email: 'outro@exemplo.com' });
+    const deFora = { cookie: await logar(app, 'outro@exemplo.com') };
+
+    const categorias = await app.inject({ method: 'GET', url: '/categorias', headers: deFora });
+    const contas = await app.inject({ method: 'GET', url: '/contas', headers: deFora });
+
+    expect(categorias.json()).toHaveLength(0);
+    expect(contas.json().contas).toHaveLength(0);
+
+    // E pedir o espaço da Ana pelo cabeçalho não abre a porta: quem não é membro é recusado.
+    const intruso = await app.inject({
+      method: 'GET',
+      url: '/categorias',
+      headers: { ...deFora, 'x-espaco': espacoDaAna },
+    });
+    expect(intruso.statusCode).toBe(403);
+  });
+
+  it('um editor vê e cria as categorias e contas da casa', async () => {
+    await criarCategoria('Mercado');
+    const { headers } = await entrarNoEspacoDaAna('bruno@exemplo.com', 'Bruno', 'EDITOR');
+
+    const lista = await app.inject({ method: 'GET', url: '/categorias', headers });
+    expect(lista.json().map((categoria: { nome: string }) => categoria.nome)).toEqual(['Mercado']);
+
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers,
+      payload: { nome: 'Farmácia' },
+    });
+    expect(criada.statusCode).toBe(201);
+
+    // O nome é único na casa, e não por autor: duas "Mercado" partiriam o relatório.
+    const repetida = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers,
+      payload: { nome: 'Mercado' },
+    });
+    expect(repetida.statusCode).toBe(422);
+
+    await app.inject({
+      method: 'POST',
+      url: '/contas',
+      headers,
+      payload: { nome: 'Conjunta', saldoInicial: '0.00' },
+    });
+
+    const daAna = (await get('/categorias')).json().map((c: { nome: string }) => c.nome);
+    expect(daAna).toEqual(['Farmácia', 'Mercado']);
+    expect((await get('/contas')).json().contas.map((c: { nome: string }) => c.nome)).toEqual([
+      'Conjunta',
+    ]);
+  });
+
+  it('o leitor vê as categorias, mas recebe 403 ao criar', async () => {
+    await criarCategoria('Mercado');
+    const { headers } = await entrarNoEspacoDaAna('vovo@exemplo.com', 'Vovó', 'VIEWER');
+
+    const lista = await app.inject({ method: 'GET', url: '/categorias', headers });
+    expect(lista.statusCode).toBe(200);
+    expect(lista.json()).toHaveLength(1);
+
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers,
+      payload: { nome: 'Doces' },
+    });
+    expect(criada.statusCode).toBe(403);
+  });
+
+  it('a classificação não mostra a compra do cartão de outro membro', async () => {
+    const { usuario: bruno, headers } = await entrarNoEspacoDaAna(
+      'bruno@exemplo.com',
+      'Bruno',
+      'EDITOR',
+    );
+
+    // A categoria é da casa, mas a compra no cartão tem autor: sem liberação de visão, a
+    // Ana não vê nem classifica o que o Bruno gastou no cartão dele.
+    const cartao = await app.prisma.creditCard.create({
+      data: {
+        ownerUserId: bruno.id,
+        spaceId: espacoDaAna,
+        name: 'Cartão do Bruno',
+        closingDay: 1,
+        dueDay: 10,
+      },
+    });
+    const fatura = await app.prisma.invoice.create({
+      data: {
+        cardId: cartao.id,
+        referenceMonth: '2026-08',
+        closingDate: new Date('2026-08-01'),
+        dueDate: new Date('2026-08-10'),
+      },
+    });
+    const compra = await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: fatura.id,
+        date: new Date('2026-07-20'),
+        description: 'Presente surpresa',
+        amount: '200.00',
+        dedupeHash: 'presente',
+      },
+    });
+
+    expect((await get('/classificar')).json().totalDeLancamentos).toBe(0);
+
+    const mercado = await criarCategoria('Mercado');
+    const tentativa = await post('/classificar', {
+      categoriaId: mercado.id,
+      lancamentosIds: [compra.id],
+    });
+    expect(tentativa.json().classificados).toBe(0);
+
+    // O próprio Bruno vê e classifica, com a categoria que a Ana criou.
+    const doBruno = await app.inject({ method: 'GET', url: '/classificar', headers });
+    expect(doBruno.json().totalDeLancamentos).toBe(1);
+
+    const classificado = await app.inject({
+      method: 'POST',
+      url: '/classificar',
+      headers,
+      payload: { categoriaId: mercado.id, lancamentosIds: [compra.id] },
+    });
+    expect(classificado.json().classificados).toBe(1);
   });
 });

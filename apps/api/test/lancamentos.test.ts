@@ -107,6 +107,153 @@ describe('lançamento avulso', () => {
   });
 });
 
+/**
+ * Dois membros na mesma casa: o lançamento é privado de quem lançou.
+ *
+ * O dono do espaço não é exceção — papel decide o que se pode fazer, e a privacidade decide
+ * o que se vê. Só a liberação de visão (`ViewGrant`) abre os lançamentos de um para o outro.
+ */
+describe('privacidade entre membros do mesmo espaço', () => {
+  let espacoDaAna: string;
+  let carlaId: string;
+  let anaId: string;
+  let cookieDaCarla: string;
+
+  /** Põe a conta no espaço da Ana com um papel, junto da ficha dela naquela casa. */
+  async function entrarNaCasaDaAna(email: string, nome: string, papel: 'EDITOR' | 'VIEWER') {
+    const { usuario } = await criarUsuario(app, { email, nome });
+
+    await app.prisma.member.create({
+      data: { spaceId: espacoDaAna, userId: usuario.id, role: papel },
+    });
+    await app.prisma.person.create({
+      data: { name: nome, ownerId: anaId, spaceId: espacoDaAna, userId: usuario.id },
+    });
+
+    return { id: usuario.id, cookie: await logar(app, email) };
+  }
+
+  const naCasa = (cookieDeQuem: string) => ({ cookie: cookieDeQuem, 'x-espaco': espacoDaAna });
+
+  beforeEach(async () => {
+    const ana = await app.prisma.user.findFirstOrThrow({ where: { email: 'ana@exemplo.com' } });
+    anaId = ana.id;
+    espacoDaAna = ana.defaultSpaceId!;
+
+    const carla = await entrarNaCasaDaAna('carla@exemplo.com', 'Carla', 'EDITOR');
+    carlaId = carla.id;
+    cookieDaCarla = carla.cookie;
+  });
+
+  async function lancarComoCarla() {
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/lancamentos',
+      headers: naCasa(cookieDaCarla),
+      payload: { ...ALUGUEL, descricao: 'Presente surpresa' },
+    });
+    expect(resposta.statusCode).toBe(201);
+
+    return resposta.json().id as string;
+  }
+
+  it('o lançamento de um membro não aparece para o outro, nem para o dono do espaço', async () => {
+    const daCarla = await lancarComoCarla();
+    await lancar(SALARIO);
+
+    // A Ana é dona do espaço e não vê o que a Carla lançou.
+    const daAna = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie },
+    });
+    expect(daAna.json()).toHaveLength(0);
+
+    // E também não altera: ninguém edita o que não vê.
+    const tentativa = await app.inject({
+      method: 'PATCH',
+      url: `/lancamentos/${daCarla}`,
+      headers: { cookie },
+      payload: { valor: '1.00' },
+    });
+    expect(tentativa.statusCode).toBe(404);
+
+    // O contrário vale igual: a Carla não vê o salário da Ana.
+    const vistoPelaCarla = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=RECEIVABLE&situacao=TODAS',
+      headers: naCasa(cookieDaCarla),
+    });
+    expect(vistoPelaCarla.json()).toHaveLength(0);
+  });
+
+  it('a liberação de visão abre os lançamentos de quem liberou', async () => {
+    const daCarla = await lancarComoCarla();
+
+    await app.prisma.viewGrant.create({
+      data: { spaceId: espacoDaAna, fromUserId: carlaId, toUserId: anaId },
+    });
+
+    const daAna = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie },
+    });
+    expect(daAna.json().map((item: { id: string }) => item.id)).toEqual([daCarla]);
+
+    // A liberação é de mão única: a Carla continua sem ver o que é da Ana.
+    await lancar(SALARIO);
+    const vistoPelaCarla = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=RECEIVABLE&situacao=TODAS',
+      headers: naCasa(cookieDaCarla),
+    });
+    expect(vistoPelaCarla.json()).toHaveLength(0);
+  });
+
+  it('o que se lança na casa da família não aparece no espaço pessoal', async () => {
+    await lancarComoCarla();
+
+    const noPessoal = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie: cookieDaCarla },
+    });
+    expect(noPessoal.json()).toHaveLength(0);
+  });
+
+  it('o leitor vê a casa, mas recebe 403 ao tentar lançar', async () => {
+    const leitor = await entrarNaCasaDaAna('duda@exemplo.com', 'Duda', 'VIEWER');
+
+    const leitura = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE',
+      headers: naCasa(leitor.cookie),
+    });
+    expect(leitura.statusCode).toBe(200);
+
+    const tentativa = await app.inject({
+      method: 'POST',
+      url: '/lancamentos',
+      headers: naCasa(leitor.cookie),
+      payload: ALUGUEL,
+    });
+    expect(tentativa.statusCode).toBe(403);
+  });
+
+  it('recusa espaço do qual a pessoa não é membro', async () => {
+    await criarUsuario(app, { email: 'estranho@exemplo.com' });
+    const estranho = await logar(app, 'estranho@exemplo.com');
+
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE',
+      headers: naCasa(estranho),
+    });
+    expect(resposta.statusCode).toBe(403);
+  });
+});
+
 describe('baixa', () => {
   it('registra a data informada, e não a de hoje', async () => {
     const criado = await lancar(ALUGUEL);
@@ -459,11 +606,12 @@ describe('pagamento pendente de confirmação', () => {
 
     // A ficha do Bruno na agenda da Ana, ligada à conta dele: é o vínculo que faz o Bruno
     // enxergar, na conta dele, a dívida que a Ana lançou no nome dele.
+    const ana = await app.prisma.user.findFirstOrThrow({ where: { email: 'ana@exemplo.com' } });
     const ficha = await app.prisma.person.create({
       data: {
         name: 'Bruno',
-        ownerId: (await app.prisma.user.findFirstOrThrow({ where: { email: 'ana@exemplo.com' } }))
-          .id,
+        ownerId: ana.id,
+        spaceId: ana.defaultSpaceId!,
         userId: bruno.id,
       },
     });

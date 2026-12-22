@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { Input } from './campo';
 
@@ -62,9 +63,7 @@ describe('campo de dinheiro', () => {
     montar();
     await colar('  R$ 45,90 (total)  ');
 
-    // O zero à direita some porque o próprio campo numérico normaliza a leitura do valor:
-    // 45.9 e 45.90 são o mesmo número, e o schema aceita as duas escritas.
-    expect(campo().value).toBe('45.9');
+    expect(campo().value).toBe('45.90');
   });
 
   it('corta o que passa de dois centavos', async () => {
@@ -78,7 +77,59 @@ describe('campo de dinheiro', () => {
     montar();
     await colar('1850.00');
 
-    expect(campo().value).toBe('1850');
+    expect(campo().value).toBe('1850.00');
+  });
+
+  it('entende o formato brasileiro digitado, ao sair do campo (INI-006)', async () => {
+    montar();
+    await userEvent.type(campo(), 'R$ 1.000,50');
+    await userEvent.tab();
+
+    // Com `type="number"`, isto virava 1.00: o navegador lia o ponto de milhar como decimal.
+    expect(campo().value).toBe('1000.50');
+  });
+
+  it('traduz ao apertar Enter, antes de o formulário ler o valor', async () => {
+    let enviado = '';
+    render(
+      <form
+        onSubmit={(evento) => {
+          evento.preventDefault();
+          enviado = String(new FormData(evento.currentTarget).get('valor'));
+        }}
+      >
+        <Input aria-label="Valor" name="valor" type="number" step="0.01" min="0.01" />
+        <button type="submit">Salvar</button>
+      </form>,
+    );
+
+    await userEvent.type(campo(), '1.000,50{Enter}');
+
+    expect(enviado).toBe('1000.50');
+  });
+
+  it('mantém o campo controlado em dia com a tradução', async () => {
+    function Controlado() {
+      const [valor, setValor] = useState('');
+      return (
+        <>
+          <Input
+            aria-label="Valor"
+            type="number"
+            step="0.01"
+            value={valor}
+            onChange={(evento) => setValor(evento.target.value)}
+          />
+          <output>{valor}</output>
+        </>
+      );
+    }
+
+    render(<Controlado />);
+    await userEvent.type(campo(), '2.500,75');
+    await userEvent.tab();
+
+    expect(screen.getByRole('status').textContent).toBe('2500.75');
   });
 
   it('não mexe no campo quando o texto colado não tem número', async () => {
@@ -86,7 +137,7 @@ describe('campo de dinheiro', () => {
     await userEvent.type(campo(), '12');
     await colar('nada de número aqui');
 
-    // Cair no comportamento nativo é melhor que limpar o campo de quem colou por engano.
+    // Limpar o campo de quem colou por engano seria pior que ignorar a colagem.
     expect(campo().value).toBe('12');
   });
 });

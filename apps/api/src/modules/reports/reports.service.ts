@@ -1,6 +1,7 @@
 import type { GrantScope, Prisma, PrismaClient } from '@prisma/client';
 import type { FiltroDoRelatorio } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
 
 const CAMPOS = {
   id: true,
@@ -12,13 +13,13 @@ const CAMPOS = {
   paymentMethod: true,
   originType: true,
   counterpartyLabel: true,
-  debtor: { select: { name: true } },
-  creditor: { select: { name: true } },
+  debtor: { select: CAMPOS_DO_NOME },
+  creditor: { select: CAMPOS_DO_NOME },
 } as const;
 
 type ObrigacaoDoBanco = Prisma.ObligationGetPayload<{ select: typeof CAMPOS }>;
 
-function paraItem(obrigacao: ObrigacaoDoBanco, lado: 'PAGAR' | 'RECEBER') {
+function paraItem(obrigacao: ObrigacaoDoBanco, lado: 'PAGAR' | 'RECEBER', donoId: string) {
   const valor = paraCentavos(obrigacao.amount.toString());
   const liquidado = paraCentavos(obrigacao.settledAmount.toString());
 
@@ -37,12 +38,13 @@ function paraItem(obrigacao: ObrigacaoDoBanco, lado: 'PAGAR' | 'RECEBER') {
     // Nulo em "a pagar" significa dívida com a instituição do cartão.
     contraparte:
       obrigacao.counterpartyLabel ??
-      (lado === 'PAGAR' ? (obrigacao.creditor?.name ?? null) : (obrigacao.debtor?.name ?? null)),
+      // A ficha "Eu" de outra conta aparece com o nome dela (EXP-019).
+      nomeDaFicha(lado === 'PAGAR' ? obrigacao.creditor : obrigacao.debtor, donoId),
   };
 }
 
-function montarBloco(obrigacoes: ObrigacaoDoBanco[], lado: 'PAGAR' | 'RECEBER') {
-  const itens = obrigacoes.map((obrigacao) => paraItem(obrigacao, lado));
+function montarBloco(obrigacoes: ObrigacaoDoBanco[], lado: 'PAGAR' | 'RECEBER', donoId: string) {
+  const itens = obrigacoes.map((obrigacao) => paraItem(obrigacao, lado, donoId));
 
   return {
     // O total é do que ainda falta, não do valor original: uma dívida de R$ 100 com R$ 60
@@ -116,8 +118,8 @@ export async function gerarRelatorio(
     querReceber ? buscar('RECEBER') : Promise.resolve(null),
   ]);
 
-  const aPagar = pagar ? montarBloco(pagar, 'PAGAR') : null;
-  const aReceber = receber ? montarBloco(receber, 'RECEBER') : null;
+  const aPagar = pagar ? montarBloco(pagar, 'PAGAR', donoId) : null;
+  const aReceber = receber ? montarBloco(receber, 'RECEBER', donoId) : null;
 
   return {
     donoId,

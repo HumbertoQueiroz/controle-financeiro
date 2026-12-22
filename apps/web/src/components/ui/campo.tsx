@@ -2,15 +2,19 @@ import type { ChangeEvent, InputHTMLAttributes, ReactNode, SelectHTMLAttributes 
 import { forwardRef, useId } from 'react';
 import { CODIGO_DO_PAIS, DIGITOS_DO_TELEFONE } from '@controle/shared';
 import { cn } from '@/lib/utils';
+import { paraValorCanonico } from '@/lib/valor';
 
 /**
  * Campo de formulário também reage ao ponteiro.
  *
  * Sem hover, um `select` parece texto até ser clicado — e numa tela de classificação com
  * dezenas deles, é o hover que diz onde dá para mexer.
+ *
+ * **16px no celular, 14px a partir de `md:`.** O Safari do iOS dá zoom na página ao focar um
+ * campo com fonte menor que 16px, e o zoom não volta sozinho quando o teclado fecha.
  */
 export const baseDoControle =
-  'min-h-11 w-full rounded-padrao border border-borda bg-superficie px-3 text-sm text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave disabled:pointer-events-none disabled:opacity-60';
+  'min-h-11 w-full rounded-padrao border border-borda bg-superficie px-3 text-base text-texto md:text-sm transition-colors placeholder:text-texto-suave hover:border-texto-suave disabled:pointer-events-none disabled:opacity-60';
 
 interface CampoProps {
   rotulo: string;
@@ -30,16 +34,18 @@ export function Campo({ rotulo, erro, auxilio, children }: CampoProps) {
   const id = useId();
 
   return (
-    <div className="flex flex-col gap-1.5">
+    // `min-w-0` e `wrap-anywhere`: a ajuda e o erro às vezes repetem o que a pessoa digitou
+    // ("Hoje é …"), e um nome comprido sem espaço passaria da borda do painel no celular.
+    <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="text-sm font-medium text-texto">
         {rotulo}
       </label>
 
       {children(id)}
 
-      {auxilio && !erro && <p className="text-xs text-texto-suave">{auxilio}</p>}
+      {auxilio && !erro && <p className="text-xs text-texto-suave wrap-anywhere">{auxilio}</p>}
       {erro && (
-        <p role="alert" className="text-xs text-negativo">
+        <p role="alert" className="text-xs text-negativo wrap-anywhere">
           {erro}
         </p>
       )}
@@ -47,84 +53,93 @@ export function Campo({ rotulo, erro, auxilio, children }: CampoProps) {
   );
 }
 
-/** Duas casas é o que existe em dinheiro; o resto é ruído que o backend arredondaria. */
-const CASAS_DECIMAIS = 2;
-
 /**
- * O texto colado, virado no número que o campo entende: ponto decimal, sem milhar.
+ * Escreve no campo como se a pessoa tivesse digitado, para o `onChange` do React disparar.
  *
- * Aceita o que se copia por aí — `R$ 1.909,26`, `1.909,26`, `1909,26`, `1909.26`, `1 909,26`
- * — porque quem cola um valor pegou de um extrato, de uma mensagem ou de outra tela, e
- * nenhuma delas escreve no formato do `input[type=number]`.
- *
- * **A ambiguidade do ponto** é o miolo disto. `1.909` são mil novecentos e nove, e `1909.26`
- * são mil novecentos e nove e vinte e seis centavos — o mesmo caractere nos dois papéis. A
- * regra que desempata: havendo vírgula, ela é o decimal e todo ponto é milhar; não havendo,
- * um último grupo de exatamente três dígitos é milhar, e qualquer outro tamanho é decimal.
- *
- * Devolve `null` quando não sobra número nenhum, para o `paste` cair no comportamento
- * nativo em vez de limpar o campo de quem colou um texto qualquer por engano.
+ * Atribuir `campo.value` direto funciona no campo não-controlado, mas o controlado (o valor
+ * pago da baixa, as cotas do rateio) guarda o texto num estado e voltaria a mostrar o texto
+ * antigo no render seguinte. O setter nativo mais o evento `input` é o caminho que o React
+ * escuta.
  */
-function paraValorCanonico(texto: string): string | null {
-  const limpo = texto.replace(/[^\d.,]/g, '');
+function escreverNoCampo(campo: HTMLInputElement, valor: string) {
+  if (campo.value === valor) return;
 
-  if (!/\d/.test(limpo)) return null;
-
-  let inteiro: string;
-  let decimais: string;
-
-  if (limpo.includes(',')) {
-    // A vírgula manda: o que vem depois dela é centavo, e todo ponto antes é milhar.
-    const [antes, ...depois] = limpo.split(',');
-    inteiro = antes!.replace(/\./g, '');
-    decimais = depois.join('').replace(/\./g, '');
-  } else {
-    const partes = limpo.split('.');
-    const ultima = partes.length > 1 ? partes[partes.length - 1]! : '';
-
-    // Três dígitos no último grupo é milhar (`1.909`); uma ou duas casas é centavo
-    // (`1909.26`). Um grupo de quatro ou mais não é nem um nem outro — junta tudo.
-    if (partes.length > 1 && ultima.length !== 3 && ultima.length <= CASAS_DECIMAIS) {
-      inteiro = partes.slice(0, -1).join('');
-      decimais = ultima;
-    } else {
-      inteiro = partes.join('');
-      decimais = '';
-    }
-  }
-
-  const parteInteira = inteiro.replace(/\D/g, '') || '0';
-  const centavos = decimais.replace(/\D/g, '').slice(0, CASAS_DECIMAIS);
-
-  return centavos ? `${parteInteira}.${centavos}` : parteInteira;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(campo, valor);
+  campo.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 /**
- * Campo de texto, com as correções que todo `type="number"` precisa.
+ * Campo de texto. Com `type="number"` e `step="0.01"`, vira o campo de dinheiro.
  *
- * O `number` nativo tem três defeitos que aparecem justo em tela de dinheiro:
+ * **O campo de dinheiro é de texto, e não `number`.** O `number` nativo faz o próprio parse
+ * antes de qualquer código nosso ver o campo, e erra justo no formato brasileiro: `1.000,50`
+ * digitado ou `R$ 1.909,26` colado viravam 1,00 e 1,90, sem sinal na tela (INI-006, rodada
+ * 4). Como texto com `inputMode="decimal"`, o teclado do celular continua o numérico, a
+ * pessoa escreve como escreveria num papel, e {@link paraValorCanonico} traduz ao sair do
+ * campo, ao apertar Enter e ao colar — antes de o formulário ler o valor.
  *
- * - **A roda do mouse altera o valor.** Basta o campo estar com foco e a pessoa rolar a
- *   página: o valor muda sem ninguém digitar nada, e ela só descobre ao conferir o extrato.
- *   É o pior dos três, porque não deixa rastro.
- * - **As setinhas** ocupam a lateral do campo e convidam a um clique que ninguém quer numa
- *   tela em que se digita o valor.
- * - **`e`, `E`, `+` e `-` passam**, porque o `number` aceita notação científica. "1e5" é um
- *   valor válido para o navegador e lixo para quem preencheu.
+ * O `number` que sobra (dia do mês, parcelas) mantém as correções de sempre: a roda do
+ * mouse não altera o valor, as setinhas somem e `e`, `E` e `+` (notação científica) não
+ * entram.
  */
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(
   function Input(
-    { className, type, step, onWheel, onKeyDown, onChange, onPaste, ...props },
+    { className, type, step, min, onWheel, onKeyDown, onBlur, onPaste, ...props },
     referencia,
   ) {
-    const numerico = type === 'number';
-    const dinheiro = numerico && String(step) === '0.01';
+    const dinheiro = type === 'number' && String(step) === '0.01';
+    const numerico = type === 'number' && !dinheiro;
+
+    if (dinheiro) {
+      const normalizar = (campo: HTMLInputElement) => {
+        const valor = paraValorCanonico(campo.value);
+        if (valor !== null) escreverNoCampo(campo, valor);
+      };
+
+      return (
+        <input
+          ref={referencia}
+          type="text"
+          inputMode="decimal"
+          autoComplete="off"
+          // O que sobra depois da tradução: número com até duas casas. Texto sem número
+          // nenhum fica como a pessoa deixou, e o navegador recusa no envio.
+          pattern={Number(min) >= 0 ? '\\d+(\\.\\d{1,2})?' : '-?\\d+(\\.\\d{1,2})?'}
+          title="Use só números, como 1.234,56"
+          className={cn(baseDoControle, 'tabular-nums', className)}
+          onKeyDown={(evento) => {
+            // O Enter envia o formulário antes do blur: traduz aqui para o envio já ler certo.
+            if (evento.key === 'Enter') normalizar(evento.currentTarget);
+            onKeyDown?.(evento);
+          }}
+          onBlur={(evento) => {
+            normalizar(evento.currentTarget);
+            onBlur?.(evento);
+          }}
+          onPaste={(evento) => {
+            const valor = paraValorCanonico(evento.clipboardData.getData('text'));
+
+            // Colar substitui o campo inteiro: quem cola um valor copiado quer aquele valor,
+            // e não ele grudado no que já estava escrito. Texto sem número nenhum não entra
+            // — e o que já estava escrito fica, em vez de ser limpo por um engano.
+            evento.preventDefault();
+            if (valor !== null) escreverNoCampo(evento.currentTarget, valor);
+
+            onPaste?.(evento);
+          }}
+          onWheel={onWheel}
+          {...props}
+        />
+      );
+    }
 
     return (
       <input
         ref={referencia}
         type={type}
         step={step}
+        min={min}
         className={cn(baseDoControle, numerico && 'sem-setinhas tabular-nums', className)}
         onWheel={
           numerico
@@ -144,45 +159,8 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
               }
             : onKeyDown
         }
-        onChange={
-          dinheiro
-            ? (evento) => {
-                const [inteiro, decimais] = evento.target.value.split('.');
-
-                // Escrever de volta no elemento, e não guardar em estado: os formulários
-                // daqui são não-controlados, e um `useState` quebraria o `form.reset()`.
-                if (decimais && decimais.length > CASAS_DECIMAIS) {
-                  evento.target.value = `${inteiro}.${decimais.slice(0, CASAS_DECIMAIS)}`;
-                }
-
-                onChange?.(evento);
-              }
-            : onChange
-        }
-        /*
-         * Colar um valor copiado de outro lugar, no formato em que ele vive por aqui.
-         *
-         * Precisa ser no `paste`, e não no `change`: com `type="number"`, o navegador já
-         * fez o próprio parse antes de qualquer código nosso ver o campo, e o que chega no
-         * `change` é o estrago pronto. Em pt-BR, `R$ 1.909,26` colado vira **1,90** — ele lê
-         * o ponto de milhar como separador decimal e para na vírgula. O valor entra errado
-         * por duas ordens de grandeza, e o campo não mostra sinal de que algo se perdeu.
-         */
-        onPaste={
-          dinheiro
-            ? (evento) => {
-                const colado = evento.clipboardData.getData('text');
-                const valor = paraValorCanonico(colado);
-
-                if (valor !== null) {
-                  evento.preventDefault();
-                  evento.currentTarget.value = valor;
-                }
-
-                onPaste?.(evento);
-              }
-            : onPaste
-        }
+        onBlur={onBlur}
+        onPaste={onPaste}
         {...props}
       />
     );

@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { MENSAGEM_DE_VALOR_MAXIMO, valorCabeNoBanco } from '../dinheiro.js';
+import { dataSchema, textoLimpo } from '../texto.js';
 import { formaDePagamentoSchema, mesDeReferenciaSchema } from './cartao.js';
 
 export const direcaoSchema = z.enum(['RECEIVABLE', 'PAYABLE']);
@@ -11,17 +13,20 @@ export const ROTULO_DA_DIRECAO: Record<z.infer<typeof direcaoSchema>, string> = 
 const valorSchema = z
   .string()
   .regex(/^\d+(\.\d{1,2})?$/, 'Valor inválido')
-  .refine((valor) => Number(valor) > 0, 'O valor precisa ser maior que zero');
+  .refine((valor) => Number(valor) > 0, 'O valor precisa ser maior que zero')
+  .refine(valorCabeNoBanco, MENSAGEM_DE_VALOR_MAXIMO);
 
 export const criarLancamentoSchema = z.object({
   direcao: direcaoSchema,
-  descricao: z.string().trim().min(2, 'Descreva o lançamento'),
+  descricao: textoLimpo(
+    z.string().min(2, 'Descreva o lançamento').max(120, 'Use até 120 caracteres'),
+  ),
   valor: valorSchema,
   /** Quando vence. A outra data — a baixa — só existe quando o dinheiro se move. */
-  vencimento: z.coerce.date(),
+  vencimento: dataSchema,
   formaDePagamento: formaDePagamentoSchema,
   /** De quem se recebe, ou a quem se paga, quando não é pessoa cadastrada. */
-  contraparte: z.string().trim().max(80).optional(),
+  contraparte: textoLimpo(z.string().max(80)).optional(),
   /** Pessoa da agenda, quando a contraparte é alguém do sistema. */
   pessoaId: z.string().uuid().optional(),
   /** Classificação. Opcional: exigir travaria o lançamento rápido. */
@@ -33,7 +38,7 @@ export const criarLancamentoSchema = z.object({
    * lista, busca e relatório; enfiar o contexto nela faria a coluna crescer e a busca casar
    * com o texto errado.
    */
-  observacao: z.string().trim().max(500).optional(),
+  observacao: textoLimpo(z.string().max(500)).optional(),
 });
 
 export const atualizarLancamentoSchema = criarLancamentoSchema
@@ -60,7 +65,7 @@ export const atualizarLancamentoSchema = criarLancamentoSchema
  * guarda a própria observação.
  */
 export const darBaixaSchema = z.object({
-  dataDaBaixa: z.coerce.date(),
+  dataDaBaixa: dataSchema,
   /** Ausente significa quitar o que falta. Pode ser maior que o título: são juros ou multa. */
   valorPago: valorSchema.optional(),
   /**
@@ -71,7 +76,7 @@ export const darBaixaSchema = z.object({
    * qual das duas foi, e por isso é uma escolha, não uma dedução do valor digitado.
    */
   quitar: z.boolean().default(false),
-  observacao: z.string().trim().max(200).optional(),
+  observacao: textoLimpo(z.string().max(200)).optional(),
   /** Por onde o dinheiro passou. Ausente mantém a baixa possível sem conta cadastrada. */
   contaId: z.string().uuid().optional(),
 });
@@ -89,6 +94,13 @@ export const pagamentoSchema = z.object({
    * `valorLiquidado` e `restante` ignoram o que não está confirmado.
    */
   confirmado: z.boolean(),
+  /**
+   * Se você pode remover este pagamento. Quem recebe (ou quem está no título pela própria
+   * ficha, quando não há confirmação em jogo) remove qualquer um; quem deve e declarou o
+   * pagamento, inclusive de fora da casa, remove só a própria declaração ainda pendente —
+   * depois de confirmada, só quem recebe estorna.
+   */
+  podeRemover: z.boolean().default(false),
 });
 
 export const lancamentoSchema = z.object({
@@ -181,6 +193,25 @@ export const lancamentoSchema = z.object({
    * viva: o mês seguinte volta a ser projetado.
    */
   removivel: z.boolean().default(false),
+  /**
+   * Verdadeiro quando você só **vê** este título: chegou a ele pela liberação de visão de
+   * outro membro, ou ele é de uma casa da qual você não participa. Visão é só visão — editar,
+   * excluir, adiar, dar baixa e confirmar pagamento ficam com quem está no lançamento pela
+   * própria ficha nesta casa. Pedir alteração continua possível para o colaborador.
+   */
+  somenteLeitura: z.boolean().default(false),
+  /**
+   * Se dá para **declarar** um pagamento. Igual a `!somenteLeitura`, com uma exceção: quem
+   * deve, vendo de fora da casa (a dívida que o amigo lançou na casa dele), declara que pagou
+   * e o pagamento fica pendente até quem recebe confirmar.
+   */
+  podeDeclararPagamento: z.boolean().default(true),
+  /**
+   * Se dá para pedir alteração: há, na casa ativa, outro membro com papel de editar que está
+   * no lançamento pela própria ficha — é ele quem decide. Sem ninguém assim (a dívida
+   * lançada na casa de outra pessoa, ou um lançamento só seu), o pedido seria recusado.
+   */
+  podePedirAlteracao: z.boolean().default(false),
   /** Vencido e ainda sem baixa. */
   atrasado: z.boolean(),
   /** O histórico de pagamentos do título, do mais antigo ao mais recente. */
@@ -239,7 +270,7 @@ export const adiarLancamentoSchema = z.object({
    */
   para: mesDeReferenciaSchema.optional(),
   /** Por que foi adiado. Vira observação do título, somada à que já existia. */
-  motivo: z.string().trim().max(200).optional(),
+  motivo: textoLimpo(z.string().max(200)).optional(),
 });
 
 export type Pagamento = z.infer<typeof pagamentoSchema>;
@@ -301,11 +332,13 @@ export const filtroDeLancamentosSchema = z.object({
 
 export const criarRecorrenciaSchema = z.object({
   direcao: direcaoSchema,
-  descricao: z.string().trim().min(2, 'Descreva a recorrência'),
+  descricao: textoLimpo(
+    z.string().min(2, 'Descreva a recorrência').max(120, 'Use até 120 caracteres'),
+  ),
   valor: valorSchema,
   diaDoVencimento: z.coerce.number().int().min(1).max(31),
   formaDePagamento: formaDePagamentoSchema,
-  contraparte: z.string().trim().max(80).optional(),
+  contraparte: textoLimpo(z.string().max(80)).optional(),
   inicioEm: mesDeReferenciaSchema,
   fimEm: mesDeReferenciaSchema.optional(),
   /** Herdada por toda parcela gerada. */

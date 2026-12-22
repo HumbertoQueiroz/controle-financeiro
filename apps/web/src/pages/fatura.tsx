@@ -3,6 +3,7 @@ import { PencilSimple, Plus, Trash } from '@phosphor-icons/react';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useAutenticacao } from '@/auth/auth-context';
+import { pessoasEscolhiveis } from '@/features/pessoas/pessoas-escolhiveis';
 import type {
   DetalheDaFatura as Cabecalho,
   LancamentoDaFatura,
@@ -345,7 +346,7 @@ export function DetalheDaFatura() {
       {lancamentos.data?.length === 0 && (
         <Vazio
           titulo="Fatura sem lançamentos"
-          descricao="Importe o CSV para preencher esta fatura."
+          descricao="Importe o CSV ou OFX do banco para preencher esta fatura."
         />
       )}
 
@@ -499,7 +500,7 @@ export function DetalheDaFatura() {
 
       <PainelDeRateio
         lancamento={rateando}
-        pessoas={pessoas.data?.filter((pessoa) => pessoa.editavel) ?? []}
+        pessoas={pessoasEscolhiveis(pessoas.data, usuario?.id)}
         propria={propria ?? null}
         erro={erro}
         salvando={ratear.isPending}
@@ -664,7 +665,7 @@ function ObservacaoEditavel({
         aria-label={`Observação de ${rotulo}`}
         value={texto}
         onChange={(evento) => setTexto(evento.target.value)}
-        className="w-full rounded-padrao border border-borda bg-superficie px-2 py-1 text-xs font-normal text-texto"
+        className="w-full rounded-padrao border border-borda bg-superficie px-2 py-1 text-base font-normal text-texto md:text-xs"
       />
 
       <span className="flex gap-2">

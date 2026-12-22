@@ -8,7 +8,7 @@
 
 ## 1. O que é este serviço
 
-O Controle Financeiro é uma ferramenta de organização financeira pessoal. Ele registra
+O Peculium é uma ferramenta de organização financeira pessoal. Ele registra
 contas a pagar e a receber, importa faturas de cartão de crédito a partir de arquivos que
 você mesmo envia, e divide despesas entre participantes de um grupo.
 

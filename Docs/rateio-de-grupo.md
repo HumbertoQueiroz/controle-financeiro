@@ -32,6 +32,11 @@ não vira obrigação: ninguém deve a si mesmo, e o banco recusaria a linha.
 A obrigação aponta para a **cota** (`ExpenseShare`), não para a despesa, então cada uma fica
 rastreável até a linha exata que a originou — o que importa quando só uma delas é acertada.
 
+**Quem lança precisa estar na despesa** — como pagante ou entre quem divide — pela própria
+ficha na casa ativa; senão, 422. O grupo é da casa, mas as obrigações caem no extrato privado
+de quem está nelas, e um membro não cria dívida no nome de outro. A despesa guarda o autor
+(`createdByUserId`, migration `20261221130000_autor_da_despesa_de_grupo`).
+
 ## Centavos
 
 Toda a aritmética acontece em **centavos inteiros** (`packages/shared/src/rateio.ts`).
@@ -83,19 +88,109 @@ Fechamento que muda de resultado a cada execução é impossível de conferir.
 
 ### O que o fechamento grava
 
-Tudo numa transação: o `Settlement`, as transferências, e a liquidação das obrigações do
-período. Um fechamento pela metade — transferências gravadas, obrigações ainda abertas —
-faria o mês seguinte cobrar de novo o que já foi acertado.
+Tudo numa transação: o `Settlement`, as transferências, e a liquidação das obrigações de quem
+fecha. Um fechamento pela metade — transferências gravadas, obrigações de quem fechou ainda
+abertas — faria o mês seguinte cobrar de novo o que já foi acertado.
 
-As obrigações individuais são marcadas como liquidadas porque foram **absorvidas** pelas
-transferências. Mantê-las abertas cobraria duas vezes.
+As obrigações individuais são liquidadas porque foram **absorvidas** pelas transferências.
+Mantê-las abertas cobraria duas vezes.
+
+**Cada um quita o que é seu** (`ehDeQuemFecha` em `fechamento.service.ts`). Fechar liquida:
+
+- as obrigações em que a ficha própria de quem fecha, na casa ativa, é devedora ou credora;
+- as obrigações entre duas fichas **sem conta** (o amigo que deve a outro amigo), das
+  despesas que quem fecha lançou — ou de qualquer despesa sem autor gravado.
+
+As de outros membros ficam abertas: quitá-las seria escrever no extrato privado deles, em
+lançamentos que quem fecha nem enxerga. O `Settlement` fica `OPEN` (com o plano gravado e
+`closedAt` nulo) enquanto sobrar obrigação aberta no período, e outro membro pode fechar a
+parte dele; vira `CLOSED` quando não sobra nenhuma. O plano sai das despesas, e não das
+obrigações abertas, então é o mesmo em todo fechamento parcial. Quem fecha sem nada seu em
+aberto recebe 422.
+
+**Fechamentos simultâneos não quitam em dobro.** `fecharPeriodo` trava a linha do grupo
+(`travarGrupo` em `groups/periodo.ts`, `SELECT … FOR UPDATE`) e depois as obrigações abertas do
+período, e só então apura — tudo o que decide vem depois da trava. Dois fechamentos ao mesmo
+tempo (duplo clique, dois membros) ficam em fila: o segundo apura com o acerto do primeiro já
+gravado e recebe 422 quando não sobra nada seu, ou confirma o que o primeiro deixou pendente.
+Lançar e excluir despesa entram na mesma fila, e também todo caminho que mexe em pagamento de
+obrigação de grupo (baixa, remover/estornar/confirmar pagamento, quitação por participante):
+ver a ordem das travas abaixo.
+
+### A ordem das travas
+
+Todo caminho que mexe em pagamento trava as linhas na **mesma ordem** (`apps/api/src/lib/travas.ts`),
+e só nela:
+
+1. **Grupo** (`Group`), em ordem de id — quando alguma obrigação envolvida veio de despesa de
+   grupo, ou quando o caminho é do próprio grupo (lançar, excluir despesa, fechar o período).
+2. **Obrigações** (`Obligation`), em ordem de id (`ORDER BY id FOR UPDATE`).
+3. Só então o resto: o `Settlement` do período (`sincronizarPeriodo`) e o contador de
+   fechamento do `Space` (quitação por participante).
+
+| Caminho                                     | Trava                                               |
+| ------------------------------------------- | --------------------------------------------------- |
+| Baixa, remover/estornar/confirmar pagamento | `travarParaPagamento`: grupo do título → título     |
+| Quitação por participante                   | `travarParaPagamento`: grupos dos títulos → títulos |
+| Fechar o período do grupo                   | grupo → obrigações abertas do período               |
+| Lançar despesa                              | grupo                                               |
+| Excluir despesa                             | grupo → obrigações da despesa                       |
+
+Dois caminhos que travam as mesmas linhas na mesma ordem fazem fila; em ordens diferentes,
+cada um seguraria o que o outro espera e o Postgres derrubaria um deles com deadlock. Tudo o
+que decide — o "já declarado" da baixa, os pagamentos contados pela exclusão, o status do
+período — é relido **depois** das travas, dentro da mesma transação. Assim:
+
+- dois cliques em "Registrar baixa" gravam um pagamento; o segundo recebe 422 "Já existe
+  pagamento declarado para o valor todo deste lançamento" (EXP-022);
+- a baixa durante o fechamento do grupo espera o fechamento e recebe 422 em vez de somar ao
+  acerto;
+- excluir a despesa enquanto alguém dá baixa termina em 422 na exclusão (a baixa venceu) ou em
+  404 "Lançamento não encontrado" na baixa (a exclusão venceu) — nunca os dois com sucesso, e
+  nunca 500 (EXP-023);
+- o status gravado do período é decidido por um caminho de cada vez, lendo o estado final
+  (EXP-024). `sincronizarPeriodo` repete a trava do grupo por garantia; para quem já a tem, não
+  custa nada.
+
+**O status gravado acompanha as obrigações** (`sincronizarPeriodo` em `groups/periodo.ts`,
+chamado por `recalcularSituacao` e ao lançar ou excluir despesa). Estornar o acerto ou lançar
+despesa num período `CLOSED` o devolve a `OPEN` (`closedAt` nulo); confirmar o último acerto
+pendente fecha o período `OPEN`. Por isso "Este período já foi fechado" (422) só aparece
+quando de fato não sobra obrigação aberta — com obrigação sua aberta, a prévia oferece fechar
+e o fechamento funciona.
+
+A prévia conta em `obrigacoesSuas` só o que fechar de fato mexeria (`fecharMexeria`): a
+obrigação em que quem pede já deixou o acerto pendente (devedor que fechou a parte dele) não
+conta para ele, mas conta para quem recebe, que ainda tem a confirmar.
+
+A liquidação é um **pagamento** de acerto (`Payment` com `adjustment: true`, observação
+"Fechamento do grupo (AAAA-MM)"), pelo mesmo `registrarPagamento` da baixa, e não um
+`settledAmount` gravado direto: assim `recalcularSituacao` continua sendo a fonte da verdade
+e **Estornar baixa** desfaz o fechamento daquela obrigação. A confirmação segue
+`nasceConfirmado`: quem fecha do lado que **deve** a outra conta deixa o acerto pendente; quem
+fecha do lado que **recebe** confirma o que estava pendente e acerta o restante.
+
+A saída diz o que aconteceu, para a tela não anunciar como quitado o que ficou para os outros:
+
+| Campo                                      | O que é                                            |
+| ------------------------------------------ | -------------------------------------------------- |
+| `fechado`                                  | O período fechou por inteiro                       |
+| `obrigacoesQuitadas`                       | Quantas obrigações este fechamento liquidou        |
+| `obrigacoesEmAberto`                       | Quantas continuam abertas no período               |
+| `obrigacoesSuas` (só na prévia)            | Quantas fechar agora liquidaria                    |
+| `fechado` em `GET /grupos/:id/fechamentos` | Distingue o período fechado do fechado só em parte |
 
 ## Restrições
 
 - Não se remove do grupo quem já participou de despesa: apagaria a cota por cascata e o
   saldo de todo mundo mudaria retroativamente, sem ninguém ter pago nada.
-- Não se exclui despesa depois do fechamento: sumiria com o registro de um dinheiro que já
-  trocou de mãos.
-- Um período só fecha uma vez.
+- Só quem lançou exclui a despesa, e não depois que alguma obrigação dela tem **pagamento**,
+  confirmado ou pendente (o acerto de quem fechou a parte dele, a declaração do devedor): 422
+  "Esta despesa já tem pagamento registrado e não pode ser excluída. Estorne o pagamento
+  antes". Sumiria com o registro de um dinheiro que já trocou de mãos, e o fechamento ficaria
+  "Parcial" para sempre. Despesa sem autor gravado: exclui quem está nela e em toda obrigação
+  dela com a ficha de outra conta.
+- Um período fechado por inteiro não fecha de novo (422) — a não ser que volte a ter
+  obrigação aberta (estorno, despesa nova), quando ele reabre e fecha como qualquer outro.
 - O período é delimitado pela **data do rolê**, não pela data de cadastro da despesa —
   lançar hoje uma conta do mês passado a coloca no mês certo.

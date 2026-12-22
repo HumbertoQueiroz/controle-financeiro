@@ -2,11 +2,18 @@ import fp from 'fastify-plugin';
 import cookie from '@fastify/cookie';
 import jwt from '@fastify/jwt';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { GrantScope, Role } from '@prisma/client';
+import type { GrantScope, MemberRole, Role } from '@prisma/client';
 import { env } from '../env.js';
 import { ErroDeAcesso, ErroDeAutenticacao } from '../lib/erros.js';
+import { papelAlcanca, type Contexto } from '../lib/contexto.js';
+import { criarEspacoPessoal } from '../modules/spaces/espaco-pessoal.js';
 
 export const NOME_DO_COOKIE = 'controle_sessao';
+
+/** Cabeçalho com o espaço ativo. Ausente, vale o espaço padrão do usuário. */
+export const CABECALHO_DO_ESPACO = 'x-espaco';
+
+const METODOS_DE_LEITURA = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** Conteúdo do token. Só o essencial: o resto se lê do banco, que é a fonte da verdade. */
 interface Payload {
@@ -25,11 +32,21 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** Preenchido por `requireAuth`. */
     usuario?: { id: string; papel: Role };
+    /** Preenchido por `requireAuth`: o espaço ativo e o papel do usuário nele. */
+    contexto?: Contexto;
     /**
      * Preenchido por `requireReportAccess`: o escopo que o solicitante pode de fato ver.
      * A consulta do relatório precisa usar este valor, e não o que veio na query.
      */
     escopoDeRelatorio?: GrantScope;
+  }
+
+  /**
+   * `papel` é o papel mínimo **no espaço** para usar a rota. Sem ele, leitura pede leitor e
+   * escrita pede editor — o padrão é o restritivo, e a rota que aceita menos diz que aceita.
+   */
+  interface FastifyContextConfig {
+    papel?: MemberRole;
   }
 
   interface FastifyInstance {
@@ -92,7 +109,82 @@ export default fp(async (app) => {
     }
 
     request.usuario = { id: usuario.id, papel: usuario.role };
+    request.contexto = await resolverEspaco(request, usuario.id);
+
+    const minimo =
+      request.routeOptions.config?.papel ??
+      (METODOS_DE_LEITURA.has(request.method) ? 'VIEWER' : 'EDITOR');
+
+    if (!papelAlcanca(request.contexto.papel, minimo)) {
+      throw new ErroDeAcesso('Seu papel neste espaço não permite esta ação');
+    }
   });
+
+  /**
+   * Escolhe o espaço da requisição: o do cabeçalho, quando veio, ou o padrão do usuário.
+   *
+   * Pedir um espaço do qual não se é membro é 403, e não um silencioso "uso o padrão":
+   * cair no padrão faria a tela de uma casa mostrar os dados de outra sem ninguém notar.
+   */
+  async function resolverEspaco(request: FastifyRequest, userId: string): Promise<Contexto> {
+    const pedido = request.headers[CABECALHO_DO_ESPACO];
+    const espacoPedido = typeof pedido === 'string' && pedido ? pedido : undefined;
+
+    const usuario = await app.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { id: true, name: true, email: true, defaultSpaceId: true },
+    });
+
+    if (espacoPedido) {
+      const membro = await app.prisma.member.findUnique({
+        where: { spaceId_userId: { spaceId: espacoPedido, userId } },
+        select: { role: true },
+      });
+
+      if (!membro) {
+        throw new ErroDeAcesso('Você não participa deste espaço');
+      }
+
+      return {
+        userId,
+        espacoId: espacoPedido,
+        papel: membro.role,
+        padrao: espacoPedido === usuario.defaultSpaceId,
+      };
+    }
+
+    if (usuario.defaultSpaceId) {
+      const membro = await app.prisma.member.findUnique({
+        where: { spaceId_userId: { spaceId: usuario.defaultSpaceId, userId } },
+        select: { role: true },
+      });
+
+      if (membro) {
+        return { userId, espacoId: usuario.defaultSpaceId, papel: membro.role, padrao: true };
+      }
+    }
+
+    // Sem padrão válido — saiu do espaço que era o padrão, ou a conta é anterior aos
+    // espaços. Adota o primeiro espaço em que está, ou cria um próprio.
+    const primeiro = await app.prisma.member.findFirst({
+      where: { userId },
+      orderBy: { createdAt: 'asc' },
+      select: { spaceId: true, role: true },
+    });
+
+    if (primeiro) {
+      await app.prisma.user.update({
+        where: { id: userId },
+        data: { defaultSpaceId: primeiro.spaceId },
+      });
+
+      return { userId, espacoId: primeiro.spaceId, papel: primeiro.role, padrao: true };
+    }
+
+    const { espaco } = await app.prisma.$transaction((tx) => criarEspacoPessoal(tx, usuario));
+
+    return { userId, espacoId: espaco.id, papel: 'OWNER', padrao: true };
+  }
 
   app.decorate('requireAdmin', async (request: FastifyRequest, reply: FastifyReply) => {
     await app.requireAuth(request, reply);

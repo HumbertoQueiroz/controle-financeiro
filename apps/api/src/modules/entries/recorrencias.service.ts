@@ -1,9 +1,10 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AtualizarRecorrencia, CriarRecorrencia } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import { autoresPara, type Acesso, type Contexto } from '../../lib/contexto.js';
 import { calcularDedupeHash } from '../../lib/dedupe.js';
 import { obterOuCriarFatura, sincronizarFatura } from '../cards/faturas.service.js';
-import { fichaDoUsuario } from './entries.service.js';
+import { fichaDoUsuario, garantirCategoriaDoUsuario } from './entries.service.js';
 
 type Transacao = Prisma.TransactionClient;
 
@@ -94,14 +95,17 @@ export function vencimentoNoMes(mes: string, diaDoVencimento: number): Date {
 }
 
 /**
- * Confirma que o cartão é de quem pediu.
+ * Confirma que o cartão é de quem pediu, no espaço ativo.
+ *
+ * Do próprio usuário, e não de quem liberou a visão: a assinatura projetada vira dívida na
+ * fatura do cartão, e ver o cartão do outro não dá o direito de lançar cobrança nele.
  *
  * Devolve 404 e não 403 quando é de outro dono: responder "existe, mas não é seu" permite
  * varrer ids para descobrir os cartões que há no sistema.
  */
-async function garantirCartaoDoDono(prisma: PrismaClient, cartaoId: string, userId: string) {
+async function garantirCartaoDoDono(prisma: PrismaClient, cartaoId: string, ctx: Contexto) {
   const cartao = await prisma.creditCard.findFirst({
-    where: { id: cartaoId, ownerUserId: userId },
+    where: { id: cartaoId, spaceId: ctx.espacoId, ownerUserId: ctx.userId },
     select: { id: true },
   });
 
@@ -110,9 +114,15 @@ async function garantirCartaoDoDono(prisma: PrismaClient, cartaoId: string, user
   return cartao;
 }
 
-export async function listar(prisma: PrismaClient, userId: string) {
+/** A recorrência tem autor: no espaço, cada um vê as suas e as de quem liberou a visão. */
+async function filtroVisivel(prisma: PrismaClient | Transacao, ctx: Contexto, acesso: Acesso) {
+  // Visão é só visão: a recorrência de quem liberou aparece, mas só o autor a altera.
+  return { spaceId: ctx.espacoId, ownerUserId: { in: await autoresPara(prisma, ctx, acesso) } };
+}
+
+export async function listar(prisma: PrismaClient, ctx: Contexto) {
   const recorrencias = await prisma.recurrence.findMany({
-    where: { ownerUserId: userId },
+    where: await filtroVisivel(prisma, ctx, 'leitura'),
     include: {
       category: { select: { name: true } },
       card: { select: { name: true } },
@@ -124,18 +134,20 @@ export async function listar(prisma: PrismaClient, userId: string) {
   return recorrencias.map((recorrencia) => paraSaida(recorrencia));
 }
 
-export async function criar(prisma: PrismaClient, userId: string, dados: CriarRecorrencia) {
+export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarRecorrencia) {
   if (dados.fimEm && dados.fimEm < dados.inicioEm) {
     throw new ErroDeRegra('O fim da vigência não pode ser antes do início');
   }
 
-  const ficha = await fichaDoUsuario(prisma, userId);
+  const ficha = await fichaDoUsuario(prisma, ctx);
 
-  if (dados.cartaoId) await garantirCartaoDoDono(prisma, dados.cartaoId, userId);
+  if (dados.cartaoId) await garantirCartaoDoDono(prisma, dados.cartaoId, ctx);
+  if (dados.categoriaId) await garantirCategoriaDoUsuario(prisma, dados.categoriaId, ctx);
 
   const recorrencia = await prisma.recurrence.create({
     data: {
-      ownerUserId: userId,
+      ownerUserId: ctx.userId,
+      spaceId: ctx.espacoId,
       personId: ficha.id,
       direction: dados.direcao,
       description: dados.descricao,
@@ -164,11 +176,13 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarRe
 export async function atualizar(
   prisma: PrismaClient,
   id: string,
-  userId: string,
+  ctx: Contexto,
   dados: AtualizarRecorrencia,
 ) {
+  // Visão é só visão: quem tem a visão liberada vê a recorrência alheia, mas só o autor a
+  // edita — a mesma regra do lançamento.
   const existente = await prisma.recurrence.findFirst({
-    where: { id, ownerUserId: userId },
+    where: { id, ...(await filtroVisivel(prisma, ctx, 'escrita')) },
     select: { id: true, startsOn: true },
   });
 
@@ -180,7 +194,8 @@ export async function atualizar(
     throw new ErroDeRegra('O fim da vigência não pode ser antes do início');
   }
 
-  if (dados.cartaoId) await garantirCartaoDoDono(prisma, dados.cartaoId, userId);
+  if (dados.cartaoId) await garantirCartaoDoDono(prisma, dados.cartaoId, ctx);
+  if (dados.categoriaId) await garantirCategoriaDoUsuario(prisma, dados.categoriaId, ctx);
 
   const recorrencia = await prisma.recurrence.update({
     where: { id },
@@ -216,9 +231,9 @@ export async function atualizar(
  * As parcelas passadas são lançamentos de verdade, com baixa e histórico. Apagá-las
  * junto faria o caixa dos meses anteriores mudar retroativamente.
  */
-export async function excluir(prisma: PrismaClient, id: string, userId: string) {
+export async function excluir(prisma: PrismaClient, id: string, ctx: Contexto) {
   const existente = await prisma.recurrence.findFirst({
-    where: { id, ownerUserId: userId },
+    where: { id, ...(await filtroVisivel(prisma, ctx, 'escrita')) },
     select: { id: true },
   });
 
@@ -279,11 +294,15 @@ function estaVigente(recorrencia: { startsOn: string; endsOn: string | null }, m
  */
 export async function gerarParcelasDoMes(
   prisma: PrismaClient | Transacao,
-  userId: string,
+  ctx: Contexto,
   mes: string,
 ): Promise<number> {
+  // Só as recorrências do próprio usuário. Gerar a parcela é **escrever** no extrato do
+  // autor, e visão é só visão: com a liberação, abrir um mês (uma leitura) gravava parcelas
+  // no extrato de quem liberou, em qualquer mês que se pedisse. As parcelas que o outro já
+  // gerou continuam aparecendo pela leitura normal; as que faltam nascem quando ele abrir o mês.
   const recorrencias = await prisma.recurrence.findMany({
-    where: { ownerUserId: userId, active: true },
+    where: { ...(await filtroVisivel(prisma, ctx, 'escrita')), active: true },
     select: {
       id: true,
       personId: true,

@@ -4,6 +4,7 @@ apontarParaBancoDeTeste();
 
 const { buildApp } = await import('../src/app.js');
 const { hashPassword } = await import('../src/lib/hash.js');
+const { criarEspacoPessoal } = await import('../src/modules/spaces/espaco-pessoal.js');
 const { VERSAO_PRIVACIDADE, VERSAO_TERMOS } = await import('../src/lib/legal.js');
 
 export type App = Awaited<ReturnType<typeof buildApp>>;
@@ -40,9 +41,9 @@ export async function criarUsuario(
     },
   });
 
-  const pessoa = await app.prisma.person.create({
-    data: { name: nome, email: opcoes.email, ownerId: usuario.id, userId: usuario.id },
-  });
+  const { espaco, ficha: pessoa } = await app.prisma.$transaction((tx) =>
+    criarEspacoPessoal(tx, usuario, nome),
+  );
 
   if (opcoes.aceitouTermos !== false) {
     await app.prisma.termsAcceptance.createMany({
@@ -53,7 +54,7 @@ export async function criarUsuario(
     });
   }
 
-  return { usuario, pessoa };
+  return { usuario, pessoa, espaco };
 }
 
 /** Faz login e devolve o cookie de sessão, pronto para o header das próximas requisições. */
