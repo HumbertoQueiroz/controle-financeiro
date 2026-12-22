@@ -19,8 +19,8 @@ const paramsId = z.object({ id: z.string().uuid() });
 /**
  * Acerto de contas com um participante.
  *
- * O fechamento é sempre da agenda de quem pede — o `:id` é uma `Person` do próprio
- * usuário, e o serviço recusa a de outra pessoa. Não há visão de terceiro aqui: quem
+ * O fechamento é sempre de quem pede, no espaço ativo — o `:id` é uma `Person` da casa, e o
+ * serviço recusa a de outro espaço. Não há visão de terceiro aqui: quem
  * compartilhou relatório concedeu leitura, não o direito de quitar dívida alheia.
  */
 export async function participantesRoutes(app: FastifyInstance) {
@@ -37,7 +37,7 @@ export async function participantesRoutes(app: FastifyInstance) {
         response: { 200: saldosDosParticipantesSchema },
       },
     },
-    async (request) => service.listarSaldos(app.prisma, request.usuario!.id, request.query.mes),
+    async (request) => service.listarSaldos(app.prisma, request.contexto!, request.query.mes),
   );
 
   rotas.get(
@@ -52,7 +52,7 @@ export async function participantesRoutes(app: FastifyInstance) {
     async (request) =>
       service.obterDadosFechamento(
         app.prisma,
-        request.usuario!.id,
+        request.contexto!,
         request.params.id,
         request.query.mes,
       ),
@@ -68,7 +68,7 @@ export async function participantesRoutes(app: FastifyInstance) {
       },
     },
     async (request) =>
-      service.listarHistorico(app.prisma, request.usuario!.id, request.query.participanteId),
+      service.listarHistorico(app.prisma, request.contexto!, request.query.participanteId),
   );
 
   /** Liga ou desliga a repetição do fechamento com uma pessoa. */
@@ -82,7 +82,7 @@ export async function participantesRoutes(app: FastifyInstance) {
       },
     },
     async (request) =>
-      agenda.definirAgenda(app.prisma, request.usuario!.id, request.params.id, request.body),
+      agenda.definirAgenda(app.prisma, request.contexto!, request.params.id, request.body),
   );
 
   rotas.post(
@@ -95,6 +95,6 @@ export async function participantesRoutes(app: FastifyInstance) {
       },
     },
     async (request) =>
-      service.quitarFechamento(app.prisma, request.usuario!.id, request.params.id, request.body),
+      service.quitarFechamento(app.prisma, request.contexto!, request.params.id, request.body),
   );
 }

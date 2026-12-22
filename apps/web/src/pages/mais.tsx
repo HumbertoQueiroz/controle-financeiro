@@ -3,6 +3,8 @@ import {
   Bank,
   ChartPieSlice,
   CaretRight,
+  ChatCircleText,
+  HouseLine,
   CreditCard,
   Handshake,
   Receipt,
@@ -84,6 +86,18 @@ const SECOES: { para: string; titulo: string; descricao: string; Icone: Icon }[]
     titulo: 'Pessoas',
     descricao: 'Quem participa das suas contas',
     Icone: Users,
+  },
+  {
+    para: '/app/familia',
+    titulo: 'Família',
+    descricao: 'Quem participa desta casa, papéis e convites',
+    Icone: HouseLine,
+  },
+  {
+    para: '/app/solicitacoes',
+    titulo: 'Solicitações',
+    descricao: 'Pedidos de alteração em lançamentos',
+    Icone: ChatCircleText,
   },
   {
     para: '/app/compartilhar',

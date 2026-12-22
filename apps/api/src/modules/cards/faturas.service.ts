@@ -1,8 +1,10 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { ErroNaoEncontrado } from '../../lib/erros.js';
+import { autoresPara, type Acesso, type Contexto } from '../../lib/contexto.js';
 import { recalcularSituacao } from '../entries/pagamentos.service.js';
 
 type Transacao = Prisma.TransactionClient;
+type Cliente = PrismaClient | Prisma.TransactionClient;
 
 /**
  * Um dia dentro de um mês, sem estourar para o mês seguinte.
@@ -103,7 +105,7 @@ export async function sincronizarFatura(tx: Transacao, faturaId: string) {
       referenceMonth: true,
       dueDate: true,
       status: true,
-      card: { select: { name: true, ownerUserId: true } },
+      card: { select: { name: true, ownerUserId: true, spaceId: true } },
     },
   });
 
@@ -171,8 +173,10 @@ export async function sincronizarFatura(tx: Transacao, faturaId: string) {
   // não aceita valor negativo, e nem faria sentido: não se "deve menos que zero".
   const totalDevido = cobravel.isNegative() ? new Prisma.Decimal(0) : cobravel;
 
+  // A ficha do titular **no espaço do cartão**: o mesmo usuário tem uma ficha em cada casa
+  // de que participa, e a dívida da fatura é da casa onde o cartão está.
   const dono = await tx.person.findFirstOrThrow({
-    where: { userId: fatura.card.ownerUserId, ownerId: fatura.card.ownerUserId },
+    where: { userId: fatura.card.ownerUserId, spaceId: fatura.card.spaceId },
     select: { id: true },
   });
 
@@ -260,7 +264,7 @@ export async function sincronizarRateio(tx: Transacao, lancamentoId: string) {
       note: true,
       cotas: { select: { id: true, personId: true, amount: true } },
       invoice: {
-        select: { dueDate: true, card: { select: { ownerUserId: true } } },
+        select: { dueDate: true, card: { select: { ownerUserId: true, spaceId: true } } },
       },
     },
   });
@@ -268,7 +272,7 @@ export async function sincronizarRateio(tx: Transacao, lancamentoId: string) {
   const dono = await tx.person.findFirstOrThrow({
     where: {
       userId: lancamento.invoice.card.ownerUserId,
-      ownerId: lancamento.invoice.card.ownerUserId,
+      spaceId: lancamento.invoice.card.spaceId,
     },
     select: { id: true },
   });
@@ -346,9 +350,31 @@ export async function cancelarCota(tx: Transacao, cotaId: string) {
   });
 }
 
-export async function carregarCartaoDoDono(prisma: PrismaClient, cartaoId: string, donoId: string) {
+/**
+ * O filtro dos cartões que o pedinte enxerga: do espaço ativo e de um autor visível.
+ *
+ * Cartão é coisa **com autor**, e não cadastro da casa: estar no mesmo espaço não basta,
+ * nem para o dono do espaço. Sem a liberação do titular (`ViewGrant`), a fatura dele
+ * continua dele — e quem não vê também não edita.
+ */
+export async function filtroDeCartoesVisiveis(
+  prisma: Cliente,
+  ctx: Contexto,
+  acesso: Acesso,
+): Promise<Prisma.CreditCardWhereInput> {
+  // Visão é só visão: a liberação mostra a fatura do titular, mas só ele mexe no cartão,
+  // importa, rateia, categoriza, fecha ou apaga.
+  return { spaceId: ctx.espacoId, ownerUserId: { in: await autoresPara(prisma, ctx, acesso) } };
+}
+
+export async function carregarCartaoDoDono(
+  prisma: Cliente,
+  cartaoId: string,
+  ctx: Contexto,
+  acesso: Acesso,
+) {
   const cartao = await prisma.creditCard.findFirst({
-    where: { id: cartaoId, ownerUserId: donoId },
+    where: { id: cartaoId, ...(await filtroDeCartoesVisiveis(prisma, ctx, acesso)) },
   });
 
   if (!cartao) {

@@ -1,9 +1,10 @@
-import type { PrismaClient, Role } from '@prisma/client';
+import type { MemberRole, PrismaClient, Role } from '@prisma/client';
 import type { Cadastro, Credenciais, TrocaDeSenha } from '@controle/shared';
 import { hashPassword, verifyPassword } from '../../lib/hash.js';
 import { normalizarEmail } from '../../lib/email.js';
 import { VERSAO_PRIVACIDADE, VERSAO_TERMOS } from '../../lib/legal.js';
 import { ErroDeAutenticacao, ErroDeConflito, ErroDeRegra } from '../../lib/erros.js';
+import { criarEspacoPessoal } from '../spaces/espaco-pessoal.js';
 
 export interface DadosDaRequisicao {
   ip?: string;
@@ -18,6 +19,8 @@ export interface UsuarioDaSessao {
   precisaTrocarSenha: boolean;
   precisaAceitarTermos: boolean;
   cor: string | null;
+  espacos: { id: string; nome: string; papel: MemberRole; padrao: boolean }[];
+  espacoAtivoId: string | null;
 }
 
 /**
@@ -40,16 +43,53 @@ export async function precisaAceitarTermos(prisma: PrismaClient, userId: string)
   return aceites.length < 2;
 }
 
-async function montarSessao(prisma: PrismaClient, userId: string): Promise<UsuarioDaSessao> {
+/**
+ * Monta a sessão no espaço indicado — o da requisição, já validado pelo `requireAuth` — ou,
+ * sem indicação (login, cadastro, aceite de convite), no espaço padrão.
+ *
+ * A lista de espaços vem junto porque é o que a interface precisa para oferecer a troca de
+ * casa, e o papel em cada um decide o que ela mostra. Ela não decide o que é permitido: quem
+ * decide é o guard, relendo o papel do banco a cada requisição.
+ */
+async function montarSessao(
+  prisma: PrismaClient,
+  userId: string,
+  espacoPedido?: string,
+): Promise<UsuarioDaSessao> {
   const usuario = await prisma.user.findUniqueOrThrow({
     where: { id: userId },
-    select: { id: true, name: true, email: true, role: true, mustChangePassword: true },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      mustChangePassword: true,
+      defaultSpaceId: true,
+      memberships: {
+        select: { role: true, space: { select: { id: true, name: true } } },
+        orderBy: { createdAt: 'asc' },
+      },
+    },
   });
 
+  const espacos = usuario.memberships.map((membro) => ({
+    id: membro.space.id,
+    nome: membro.space.name,
+    papel: membro.role,
+    padrao: membro.space.id === usuario.defaultSpaceId,
+  }));
+
+  const espacoAtivoId =
+    [espacoPedido, usuario.defaultSpaceId].find(
+      (id) => id && espacos.some((espaco) => espaco.id === id),
+    ) ??
+    espacos[0]?.id ??
+    null;
+
   // A cor da pessoa que é você: na fatura, rateios e grupo, você aparece com a mesma cor
-  // do seu cadastro de participante. Sem isso você e os outros teriam visual diferente.
+  // do seu cadastro de participante. É a ficha do espaço ativo, porque cada casa tem a sua.
   const pessoa = await prisma.person.findFirst({
-    where: { userId },
+    where: { userId, ...(espacoAtivoId ? { spaceId: espacoAtivoId } : {}) },
     select: { color: true },
   });
 
@@ -61,6 +101,8 @@ async function montarSessao(prisma: PrismaClient, userId: string): Promise<Usuar
     precisaTrocarSenha: usuario.mustChangePassword,
     precisaAceitarTermos: await precisaAceitarTermos(prisma, usuario.id),
     cor: pessoa?.color ?? null,
+    espacos,
+    espacoAtivoId,
   };
 }
 
@@ -106,13 +148,9 @@ export async function cadastrar(
       data: { name: dados.nome, email, passwordHash, role: 'USER' },
     });
 
-    // A Person espelho nasce junto: sem ela o usuário autenticaria mas não poderia ser
-    // parte de uma obrigação, e metade do produto ficaria inacessível para ele. O nome
-    // nasce "Eu" e não o nome de cadastro — é o apelido que aparece no rateio e na fatura
-    // do próprio dono, e ele pode trocá-lo depois em Pessoas.
-    await tx.person.create({
-      data: { name: 'Eu', email, ownerId: criado.id, userId: criado.id },
-    });
+    // O espaço próprio e a Person espelho nascem junto: sem a ficha o usuário autenticaria
+    // mas não poderia ser parte de uma obrigação, e sem o espaço não teria onde lançar.
+    await criarEspacoPessoal(tx, criado);
 
     await registrarAceite(tx, criado.id, requisicao);
 
@@ -161,9 +199,10 @@ export async function aceitarTermos(
   prisma: PrismaClient,
   userId: string,
   requisicao: DadosDaRequisicao,
+  espacoAtivoId?: string,
 ): Promise<UsuarioDaSessao> {
   await prisma.$transaction((tx) => registrarAceite(tx, userId, requisicao));
-  return montarSessao(prisma, userId);
+  return montarSessao(prisma, userId, espacoAtivoId);
 }
 
 /**
@@ -179,13 +218,14 @@ export async function atualizarCor(
   prisma: PrismaClient,
   userId: string,
   cor: string | null,
+  espacoAtivoId?: string,
 ): Promise<UsuarioDaSessao> {
   await prisma.person.updateMany({
     where: { userId },
     data: { color: cor },
   });
 
-  return montarSessao(prisma, userId);
+  return montarSessao(prisma, userId, espacoAtivoId);
 }
 
 export async function trocarSenha(
@@ -212,6 +252,10 @@ export async function trocarSenha(
   });
 }
 
-export async function obterSessao(prisma: PrismaClient, userId: string): Promise<UsuarioDaSessao> {
-  return montarSessao(prisma, userId);
+export async function obterSessao(
+  prisma: PrismaClient,
+  userId: string,
+  espacoAtivoId?: string,
+): Promise<UsuarioDaSessao> {
+  return montarSessao(prisma, userId, espacoAtivoId);
 }

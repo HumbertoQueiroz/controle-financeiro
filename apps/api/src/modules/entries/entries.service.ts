@@ -7,15 +7,28 @@ import type {
   Direcao,
 } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
+import { hojeUTC } from '../../lib/datas.js';
 import { normalizarDescricao } from '../../lib/dedupe.js';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
-import { garantirContaDoUsuario } from '../accounts/accounts.service.js';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
+import {
+  autoresPara,
+  fichaNoEspaco,
+  fichasQueDecidemPedidos,
+  fichasPara,
+  fichasVisiveis,
+  type Acesso,
+  obrigacaoDasFichas,
+  papelAlcanca,
+  type Contexto,
+} from '../../lib/contexto.js';
 import {
   confirmarPagamento,
   paraSaidaDePagamento,
   recalcularSituacao,
   registrarPagamento,
 } from './pagamentos.service.js';
+import { travarParaPagamento } from '../../lib/travas.js';
 
 /** Exportado para o fechamento por participante montar a mesma saída de lançamento. */
 export const CAMPOS = {
@@ -40,8 +53,8 @@ export const CAMPOS = {
   // A recorrência e o mês da parcela: é por esse par que se marca um mês como pulado.
   recurrenceId: true,
   referenceMonth: true,
-  debtor: { select: { name: true, userId: true } },
-  creditor: { select: { name: true, userId: true } },
+  debtor: { select: CAMPOS_DO_NOME },
+  creditor: { select: CAMPOS_DO_NOME },
   category: { select: { name: true, color: true } },
   payments: {
     select: { id: true, amount: true, paidAt: true, note: true, confirmed: true },
@@ -51,22 +64,30 @@ export const CAMPOS = {
 
 type ObrigacaoDoBanco = Prisma.ObligationGetPayload<{ select: typeof CAMPOS }>;
 
-/** Ficha espelho do usuário: é ela que aparece como devedora ou credora do que ele lança. */
+/**
+ * Ficha do usuário **no espaço ativo**: é ela que aparece como devedora ou credora do que
+ * ele lança. A mesma conta tem uma ficha por espaço, e lançar na casa da família com a ficha
+ * da casa dos pais faria a conta aparecer no espaço errado.
+ */
 export async function fichaDoUsuario(
   prisma: PrismaClient | Prisma.TransactionClient,
-  userId: string,
+  ctx: Pick<Contexto, 'userId' | 'espacoId'>,
 ) {
-  return prisma.person.findFirstOrThrow({
-    where: { userId, ownerId: userId },
-    select: { id: true },
-  });
+  return fichaNoEspaco(prisma, ctx);
 }
 
-/** Todas as fichas que apontam para a conta — inclusive as criadas por terceiros. */
-export async function fichasDoUsuario(prisma: PrismaClient, userId: string): Promise<string[]> {
-  const fichas = await prisma.person.findMany({ where: { userId }, select: { id: true } });
-
-  return fichas.map((ficha) => ficha.id);
+/**
+ * As fichas cujas obrigações o usuário enxerga neste espaço: a dele, as de quem liberou a
+ * visão total para ele e, no espaço padrão, as fichas dele em casas de terceiros.
+ *
+ * Mantida com este nome porque é o ponto de entrada que os outros módulos já usam; a regra
+ * de privacidade mora em `fichasVisiveis`, num lugar só.
+ */
+export async function fichasDoUsuario(
+  prisma: PrismaClient | Prisma.TransactionClient,
+  ctx: Contexto,
+): Promise<string[]> {
+  return fichasVisiveis(prisma, ctx);
 }
 
 /**
@@ -159,7 +180,7 @@ export async function origensNoCartao(
                 invoice: {
                   select: {
                     referenceMonth: true,
-                    card: { select: { id: true, name: true, color: true, ownerUserId: true } },
+                    card: { select: { id: true, name: true, color: true, spaceId: true } },
                   },
                 },
               },
@@ -258,25 +279,27 @@ export async function origensNoCartao(
   if (faturas.length > 0) {
     const cartoes = await prisma.creditCard.findMany({
       where: { id: { in: faturas.map((fatura) => fatura.card.id) } },
-      select: { id: true, ownerUserId: true },
+      select: { id: true, ownerUserId: true, spaceId: true },
     });
 
+    // A ficha do dono **no espaço do cartão**: a mesma conta tem uma ficha por casa, e o
+    // nome que vale na divisão é o daquela casa.
     const fichas = await prisma.person.findMany({
       where: {
-        userId: { in: cartoes.map((cartao) => cartao.ownerUserId) },
-        ownerId: { in: cartoes.map((cartao) => cartao.ownerUserId) },
+        OR: cartoes.map((cartao) => ({ userId: cartao.ownerUserId, spaceId: cartao.spaceId })),
       },
-      select: { userId: true, ownerId: true, name: true, color: true },
+      select: { userId: true, spaceId: true, name: true, color: true },
     });
 
     const porUsuario = new Map(
-      fichas
-        .filter((ficha) => ficha.userId === ficha.ownerId)
-        .map((ficha) => [ficha.userId!, { nome: ficha.name, cor: ficha.color }]),
+      fichas.map((ficha) => [
+        `${ficha.userId}|${ficha.spaceId}`,
+        { nome: ficha.name, cor: ficha.color },
+      ]),
     );
 
     for (const cartao of cartoes) {
-      const dono = porUsuario.get(cartao.ownerUserId);
+      const dono = porUsuario.get(`${cartao.ownerUserId}|${cartao.spaceId}`);
 
       if (dono) donos.set(cartao.id, dono);
     }
@@ -289,24 +312,25 @@ export async function origensNoCartao(
     ]),
   );
 
-  // Os apelidos são do **dono do cartão**, e não de quem está olhando o fechamento: o
-  // fornecedor é dele, e a pessoa com quem se acerta vê a compra com o nome que ele deu.
+  // Os apelidos são **do espaço do cartão**, e não de quem está olhando o fechamento: o
+  // fornecedor é cadastro daquela casa, e a pessoa com quem se acerta vê a compra com o
+  // nome que a casa deu.
   const apelidos = new Map<string, string>();
 
   if (cotas.length > 0) {
     const fornecedores = await prisma.merchant.findMany({
       where: {
-        ownerId: { in: [...new Set(cotas.map((cota) => cota.entry.invoice.card.ownerUserId))] },
+        spaceId: { in: [...new Set(cotas.map((cota) => cota.entry.invoice.card.spaceId))] },
         descriptionKey: {
           in: [...new Set(cotas.map((cota) => normalizarDescricao(cota.entry.description)))],
         },
         nickname: { not: null },
       },
-      select: { ownerId: true, descriptionKey: true, nickname: true },
+      select: { spaceId: true, descriptionKey: true, nickname: true },
     });
 
     for (const fornecedor of fornecedores) {
-      apelidos.set(`${fornecedor.ownerId}|${fornecedor.descriptionKey}`, fornecedor.nickname!);
+      apelidos.set(`${fornecedor.spaceId}|${fornecedor.descriptionKey}`, fornecedor.nickname!);
     }
   }
 
@@ -320,7 +344,7 @@ export async function origensNoCartao(
       // `trim` porque a coluna é `CHAR(7)` e o Postgres devolve o texto preenchido à direita.
       mesDaFatura: cota.entry.invoice.referenceMonth.trim(),
       apelido:
-        apelidos.get(`${dono.ownerUserId}|${normalizarDescricao(cota.entry.description)}`) ?? null,
+        apelidos.get(`${dono.spaceId}|${normalizarDescricao(cota.entry.description)}`) ?? null,
       // A cota é de uma compra do extrato: não há estimativa a separar.
       previsto: null,
       previstoNoValor: false,
@@ -366,10 +390,30 @@ export function paraSaida(
   obrigacao: ObrigacaoDoBanco,
   idsDasFichas: string[],
   origens?: Map<string, OrigemNoCartao>,
+  /**
+   * As fichas com que o pedinte pode **escrever** (`fichasPara(..., 'escrita')`). Ausente
+   * quando a obrigação já passou pela guarda de escrita, e então ela é dele.
+   */
+  fichasDeEscrita?: string[],
+  /** Quem pede: com ele, a saída diz se um título só de leitura aceita declarar pagamento. */
+  userId?: string,
+  /**
+   * As fichas de quem decide um pedido de alteração (`fichasQueDecidemPedidos`), já vazias
+   * quando o papel de quem pede não alcança pedir. Ausente, `podePedirAlteracao` é falso.
+   */
+  decisoras?: ReadonlySet<string>,
 ) {
   const origem = obrigacao.originId ? origens?.get(obrigacao.originId) : undefined;
 
+  const somenteLeitura =
+    fichasDeEscrita !== undefined &&
+    !(
+      (obrigacao.debtorId !== null && fichasDeEscrita.includes(obrigacao.debtorId)) ||
+      (obrigacao.creditorId !== null && fichasDeEscrita.includes(obrigacao.creditorId))
+    );
+
   const ehReceber = obrigacao.creditorId !== null && idsDasFichas.includes(obrigacao.creditorId);
+  const declara = userId !== undefined && devedorQueDeclara(obrigacao, userId);
   const valor = paraCentavos(obrigacao.amount.toString());
   const liquidado = paraCentavos(obrigacao.settledAmount.toString());
 
@@ -418,7 +462,8 @@ export function paraSaida(
     origem: obrigacao.originType,
     contraparte:
       obrigacao.counterpartyLabel ??
-      (ehReceber ? (obrigacao.debtor?.name ?? null) : (obrigacao.creditor?.name ?? null)),
+      // A ficha "Eu" de outra conta aparece com o nome dela (EXP-019).
+      nomeDaFicha(ehReceber ? obrigacao.debtor : obrigacao.creditor, userId ?? ''),
     // A ficha do outro lado, quando há uma. É o que distingue "cobrar do Bruno" de "receber
     // da Empresa X": o segundo tem contraparte escrita e pessoa nenhuma.
     contraparteId: ehReceber ? obrigacao.debtorId : obrigacao.creditorId,
@@ -430,11 +475,27 @@ export function paraSaida(
       obrigacao.originType === 'MANUAL' ||
       obrigacao.originType === 'RECURRENCE' ||
       (obrigacao.originType === 'INVOICE' && (origem?.soProjecoes ?? false)),
-    atrasado: obrigacao.status !== 'SETTLED' && obrigacao.dueDate < new Date(),
-    pagamentos: obrigacao.payments.map(paraSaidaDePagamento),
+    somenteLeitura,
+    // A exceção de `carregarParaBaixa`: quem deve, vendo de fora da casa, declara que pagou,
+    // e o pagamento espera a confirmação de quem recebe.
+    podeDeclararPagamento: !somenteLeitura || declara,
+    // Só há quem decida se outro membro, com papel de editar, está nele pela própria ficha.
+    podePedirAlteracao: Boolean(
+      decisoras &&
+      ((obrigacao.debtorId && decisoras.has(obrigacao.debtorId)) ||
+        (obrigacao.creditorId && decisoras.has(obrigacao.creditorId))),
+    ),
+    // Por data de calendário: a conta que vence hoje ainda não está atrasada (INI-005).
+    atrasado: obrigacao.status !== 'SETTLED' && obrigacao.dueDate < hojeUTC(),
+    // Quem deve e declara remove só a própria declaração ainda pendente; depois de
+    // confirmada, quem estorna é quem recebe (`carregarParaRemover`).
+    pagamentos: obrigacao.payments.map((pagamento) => ({
+      ...paraSaidaDePagamento(pagamento),
+      podeRemover: declara ? !pagamento.confirmed : !somenteLeitura,
+    })),
     // Quem confirma é quem recebe, e "eu sou o credor" é exatamente o que `ehReceber` já
     // decidiu. A tela usa isto para mostrar o botão; a autorização de verdade está na rota.
-    podeConfirmarPagamentos: ehReceber,
+    podeConfirmarPagamentos: ehReceber && !somenteLeitura,
     categoriaId: obrigacao.categoryId,
     categoria: obrigacao.category?.name ?? null,
     categoriaCor: obrigacao.category?.color ?? null,
@@ -465,7 +526,10 @@ export function paraSaida(
  * travando um título que nunca mais quitaria.
  */
 export function nasceConfirmado(
-  obrigacao: Pick<ObrigacaoDoBanco, 'debtor' | 'creditor'>,
+  obrigacao: {
+    debtor: { userId: string | null } | null;
+    creditor: { userId: string | null } | null;
+  },
   userId: string,
 ): boolean {
   const souODevedor = obrigacao.debtor?.userId === userId;
@@ -476,14 +540,65 @@ export function nasceConfirmado(
   return !(souODevedor && credorEhOutraConta);
 }
 
-async function carregarDoUsuario(prisma: PrismaClient, id: string, userId: string) {
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+/**
+ * Quem deve e, para pagar, **declara**: o pagamento dele nasce pendente porque do outro lado
+ * há outra conta para confirmar. Vale de dentro ou de fora da casa. É esse devedor que remove
+ * a própria declaração enquanto pendente, e só ela.
+ */
+function devedorQueDeclara(
+  obrigacao: {
+    debtor: { userId: string | null } | null;
+    creditor: { userId: string | null } | null;
+  },
+  userId: string,
+): boolean {
+  return obrigacao.debtor?.userId === userId && !nasceConfirmado(obrigacao, userId);
+}
+
+/**
+ * A saída de um lançamento que acabou de ser alterado, com as mesmas permissões da lista —
+ * de fora da casa, quem declarou um pagamento continua só lendo o título.
+ */
+async function saidaParaQuemPede(
+  prisma: PrismaClient,
+  ctx: Contexto,
+  obrigacao: ObrigacaoDoBanco,
+  idsDasFichas: string[],
+) {
+  const [deEscrita, decisoras] = await Promise.all([
+    fichasPara(prisma, ctx, 'escrita'),
+    decisorasPara(prisma, ctx),
+  ]);
+
+  return paraSaida(obrigacao, idsDasFichas, undefined, deEscrita, ctx.userId, decisoras);
+}
+
+/** `fichasQueDecidemPedidos`, vazio para quem nem pode pedir (o leitor). */
+export async function decisorasPara(
+  prisma: PrismaClient | Prisma.TransactionClient,
+  ctx: Contexto,
+): Promise<Set<string>> {
+  return papelAlcanca(ctx.papel, 'COLLABORATOR')
+    ? fichasQueDecidemPedidos(prisma, ctx)
+    : new Set<string>();
+}
+
+/**
+ * Carrega o lançamento para **alterá-lo**: só passa quem está nele pela própria ficha na casa
+ * ativa. Visão é só visão — quem o enxerga pela liberação de outro membro, ou por ser de
+ * uma casa da qual não participa (ex-membro, amigo ligado a uma ficha), lê e não mexe. O
+ * 404 é o mesmo de um id que não existe, para não confirmar o que a pessoa não pode tocar.
+ */
+async function carregarDoUsuario(
+  prisma: PrismaClient,
+  id: string,
+  ctx: Contexto,
+  acesso: Acesso = 'escrita',
+) {
+  const idsDasFichas = await fichasPara(prisma, ctx, acesso);
 
   const obrigacao = await prisma.obligation.findFirst({
-    where: {
-      id,
-      OR: [{ debtorId: { in: idsDasFichas } }, { creditorId: { in: idsDasFichas } }],
-    },
+    where: { id, ...obrigacaoDasFichas(idsDasFichas) },
     select: CAMPOS,
   });
 
@@ -496,7 +611,7 @@ async function carregarDoUsuario(prisma: PrismaClient, id: string, userId: strin
 
 export async function listar(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   filtro: {
     direcao: Direcao;
     mes?: string;
@@ -506,7 +621,7 @@ export async function listar(
     incluirAtrasados?: boolean;
   },
 ) {
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+  const idsDasFichas = await fichasDoUsuario(prisma, ctx);
 
   const periodo = filtro.mes
     ? {
@@ -560,15 +675,22 @@ export async function listar(
 
   const origens = await origensNoCartao(prisma, obrigacoes);
 
-  return obrigacoes.map((obrigacao) => paraSaida(obrigacao, idsDasFichas, origens));
+  const [deEscrita, decisoras] = await Promise.all([
+    fichasPara(prisma, ctx, 'escrita'),
+    decisorasPara(prisma, ctx),
+  ]);
+
+  return obrigacoes.map((obrigacao) =>
+    paraSaida(obrigacao, idsDasFichas, origens, deEscrita, ctx.userId, decisoras),
+  );
 }
 
-export async function criar(prisma: PrismaClient, userId: string, dados: CriarLancamento) {
-  const ficha = await fichaDoUsuario(prisma, userId);
+export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarLancamento) {
+  const ficha = await fichaDoUsuario(prisma, ctx);
 
   if (dados.pessoaId) {
     const pessoa = await prisma.person.findFirst({
-      where: { id: dados.pessoaId, ownerId: userId },
+      where: { id: dados.pessoaId, spaceId: ctx.espacoId },
       select: { id: true },
     });
 
@@ -578,7 +700,7 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarLa
   }
 
   if (dados.categoriaId) {
-    await garantirCategoriaDoUsuario(prisma, dados.categoriaId, userId);
+    await garantirCategoriaDoUsuario(prisma, dados.categoriaId, ctx);
   }
 
   const contraparte = dados.pessoaId ?? null;
@@ -601,16 +723,16 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarLa
     select: CAMPOS,
   });
 
-  return paraSaida(obrigacao, await fichasDoUsuario(prisma, userId));
+  return saidaParaQuemPede(prisma, ctx, obrigacao, await fichasDoUsuario(prisma, ctx));
 }
 
 export async function atualizar(
   prisma: PrismaClient,
   id: string,
-  userId: string,
+  ctx: Contexto,
   dados: AtualizarLancamento,
 ) {
-  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, userId);
+  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, ctx);
 
   if (obrigacao.originType !== 'MANUAL' && obrigacao.originType !== 'RECURRENCE') {
     throw new ErroDeRegra('Este lançamento vem de outra tela e precisa ser corrigido lá');
@@ -624,13 +746,17 @@ export async function atualizar(
 
   if (dados.pessoaId) {
     const pessoa = await prisma.person.findFirst({
-      where: { id: dados.pessoaId, ownerId: userId },
+      where: { id: dados.pessoaId, spaceId: ctx.espacoId },
       select: { id: true },
     });
 
     if (!pessoa) {
       throw new ErroNaoEncontrado('Pessoa não encontrada');
     }
+  }
+
+  if (dados.categoriaId) {
+    await garantirCategoriaDoUsuario(prisma, dados.categoriaId, ctx);
   }
 
   /**
@@ -669,7 +795,7 @@ export async function atualizar(
     select: CAMPOS,
   });
 
-  return paraSaida(atualizada, idsDasFichas);
+  return saidaParaQuemPede(prisma, ctx, atualizada, idsDasFichas);
 }
 
 /**
@@ -689,10 +815,10 @@ export async function atualizar(
 export async function adiar(
   prisma: PrismaClient,
   id: string,
-  userId: string,
+  ctx: Contexto,
   dados: AdiarLancamento,
 ) {
-  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, userId);
+  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, ctx);
 
   if (obrigacao.status === 'SETTLED') {
     throw new ErroDeRegra('Este título já foi quitado');
@@ -734,7 +860,7 @@ export async function adiar(
     select: CAMPOS,
   });
 
-  return paraSaida(atualizada, idsDasFichas);
+  return saidaParaQuemPede(prisma, ctx, atualizada, idsDasFichas);
 }
 
 /** O mês YYYY-MM de uma data, em UTC — o mesmo fuso em que os vencimentos são gravados. */
@@ -763,8 +889,8 @@ function mesmoDiaNoMes(mes: string, dia: number): Date {
   return new Date(Date.UTC(ano!, numero! - 1, Math.min(dia, ultimoDia)));
 }
 
-export async function excluir(prisma: PrismaClient, id: string, userId: string) {
-  const { obrigacao } = await carregarDoUsuario(prisma, id, userId);
+export async function excluir(prisma: PrismaClient, id: string, ctx: Contexto) {
+  const { obrigacao } = await carregarDoUsuario(prisma, id, ctx);
 
   /**
    * A fatura feita **só de projeções** também sai daqui.
@@ -782,7 +908,13 @@ export async function excluir(prisma: PrismaClient, id: string, userId: string) 
     const faturaId = obrigacao.originId;
 
     const fatura = await prisma.invoice.findFirst({
-      where: { id: faturaId, card: { ownerUserId: userId } },
+      where: {
+        id: faturaId,
+        card: {
+          spaceId: ctx.espacoId,
+          ownerUserId: { in: await autoresPara(prisma, ctx, 'escrita') },
+        },
+      },
       select: { id: true, referenceMonth: true },
     });
 
@@ -888,45 +1020,53 @@ export async function excluir(prisma: PrismaClient, id: string, userId: string) 
  * A data vem de quem lança e não é assumida como hoje — quem registra no domingo o que
  * pagou na sexta precisa que o caixa mostre sexta, senão o fechamento erra na virada do mês.
  */
-export async function darBaixa(prisma: PrismaClient, id: string, userId: string, dados: DarBaixa) {
-  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, userId);
-
-  if (obrigacao.status === 'SETTLED') {
-    throw new ErroDeRegra('Este lançamento já teve baixa');
-  }
-
-  if (obrigacao.status === 'CANCELLED') {
-    throw new ErroDeRegra('Este lançamento está cancelado');
-  }
-
-  const valorTotal = paraCentavos(obrigacao.amount.toString());
-
-  // O teto é o que já foi **declarado**, e não só o que foi confirmado. Um pagamento
-  // pendente ainda não abate a dívida, mas já foi anunciado: sem contá-lo aqui, quem deve
-  // poderia declarar o valor cheio três vezes seguidas enquanto o credor não olha.
-  const jaDeclarado = somarCentavos(
-    obrigacao.payments.map((pagamento) => paraCentavos(pagamento.amount.toString())),
-  );
-  const restante = valorTotal - jaDeclarado;
-  const pago = dados.valorPago ? paraCentavos(dados.valorPago) : restante;
-
-  if (restante <= 0) {
-    throw new ErroDeRegra('Já existe pagamento declarado para o valor todo deste lançamento');
-  }
+export async function darBaixa(prisma: PrismaClient, id: string, ctx: Contexto, dados: DarBaixa) {
+  const { obrigacao: vista, idsDasFichas } = await carregarParaBaixa(prisma, id, ctx);
 
   // Pagar **mais** que o título é caso comum e não é erro: são juros e multa de quem pagou
   // atrasado. O valor entra inteiro, porque foi ele que saiu do banco; o `settledAmount`
   // continua limitado ao devido, que é o que o CHECK do banco exige.
   if (dados.contaId) {
-    await garantirContaDoUsuario(prisma, dados.contaId, userId);
+    await garantirContaDoEspaco(prisma, dados.contaId, ctx);
   }
 
+  const confirmed = nasceConfirmado(vista, ctx.userId);
+
   const atualizada = await prisma.$transaction(async (tx) => {
+    // Tudo o que decide vem depois da trava (EXP-022, INI-001, EXP-023). Lido fora dela, o
+    // "já declarado" de dois cliques era o mesmo, e cada um gravava o valor todo; a baixa
+    // durante o fechamento do grupo somava ao acerto; e a baixa durante a exclusão da
+    // despesa gravava num título que sumia em seguida, levando o pagamento junto.
+    const obrigacao = await travarParaAlterarPagamento(tx, id);
+
+    if (obrigacao.status === 'SETTLED') {
+      throw new ErroDeRegra('Este lançamento já teve baixa');
+    }
+
+    if (obrigacao.status === 'CANCELLED') {
+      throw new ErroDeRegra('Este lançamento está cancelado');
+    }
+
+    const valorTotal = paraCentavos(obrigacao.amount.toString());
+
+    // O teto é o que já foi **declarado**, e não só o que foi confirmado. Um pagamento
+    // pendente ainda não abate a dívida, mas já foi anunciado: sem contá-lo aqui, quem deve
+    // poderia declarar o valor cheio três vezes seguidas enquanto o credor não olha.
+    const jaDeclarado = somarCentavos(
+      obrigacao.payments.map((pagamento) => paraCentavos(pagamento.amount.toString())),
+    );
+    const restante = valorTotal - jaDeclarado;
+    const pago = dados.valorPago ? paraCentavos(dados.valorPago) : restante;
+
+    if (restante <= 0) {
+      throw new ErroDeRegra('Já existe pagamento declarado para o valor todo deste lançamento');
+    }
+
     await registrarPagamento(tx, id, {
       valor: deCentavos(pago),
       pagoEm: dados.dataDaBaixa,
       observacao: dados.observacao ?? null,
-      confirmed: nasceConfirmado(obrigacao, userId),
+      confirmed,
       accountId: dados.contaId ?? null,
     });
 
@@ -940,7 +1080,7 @@ export async function darBaixa(prisma: PrismaClient, id: string, userId: string,
         valor: deCentavos(desconto),
         pagoEm: dados.dataDaBaixa,
         observacao: 'Desconto',
-        confirmed: nasceConfirmado(obrigacao, userId),
+        confirmed,
         adjustment: true,
       });
     }
@@ -948,7 +1088,50 @@ export async function darBaixa(prisma: PrismaClient, id: string, userId: string,
     return tx.obligation.findUniqueOrThrow({ where: { id }, select: CAMPOS });
   });
 
-  return paraSaida(atualizada, idsDasFichas);
+  return saidaParaQuemPede(prisma, ctx, atualizada, idsDasFichas);
+}
+
+/**
+ * Trava o título para mexer nos pagamentos dele, na ordem do sistema (`lib/travas.ts`): o
+ * grupo, se o título vem de despesa de grupo, e depois o título. Devolve o título relido
+ * **depois** da trava — é com ele, e não com o lido antes, que se decide.
+ *
+ * O título que sumiu enquanto se esperava a trava (a despesa foi excluída) responde 404, e
+ * não 500 adiante.
+ */
+async function travarParaAlterarPagamento(tx: Prisma.TransactionClient, id: string) {
+  const travadas = await travarParaPagamento(tx, [id]);
+
+  if (!travadas.has(id)) {
+    throw new ErroNaoEncontrado('Lançamento não encontrado');
+  }
+
+  return tx.obligation.findUniqueOrThrow({ where: { id }, select: CAMPOS });
+}
+
+/**
+ * A guarda da baixa: a de escrita, com **uma** exceção — quem deve, olhando de fora da casa,
+ * pode **declarar** que pagou.
+ *
+ * É o caso do amigo: a dívida foi lançada na casa de quem emprestou, e o devedor a vê na
+ * própria casa pela ficha ligada à conta dele. Declarar não altera nada do credor: o
+ * pagamento nasce pendente (`nasceConfirmado` falso) e só abate quando quem recebe confirma
+ * — e quem recebe pode estornar o que não reconhece. Qualquer baixa que nasceria confirmada
+ * continua exigindo a ficha própria na casa ativa.
+ */
+async function carregarParaBaixa(prisma: PrismaClient, id: string, ctx: Contexto) {
+  try {
+    return await carregarDoUsuario(prisma, id, ctx);
+  } catch (erro) {
+    if (!(erro instanceof ErroNaoEncontrado)) throw erro;
+
+    const visto = await carregarDoUsuario(prisma, id, ctx, 'leitura');
+    const souODevedor = visto.obrigacao.debtor?.userId === ctx.userId;
+
+    if (!souODevedor || nasceConfirmado(visto.obrigacao, ctx.userId)) throw erro;
+
+    return visto;
+  }
 }
 
 /** Apaga um pagamento específico, mantendo os demais. */
@@ -956,27 +1139,35 @@ export async function removerPagamentoDoLancamento(
   prisma: PrismaClient,
   id: string,
   pagamentoId: string,
-  userId: string,
+  ctx: Contexto,
 ) {
-  const { idsDasFichas } = await carregarDoUsuario(prisma, id, userId);
+  // A mesma guarda da baixa: quem declarou de fora da casa remove a própria declaração.
+  const { obrigacao, idsDasFichas } = await carregarParaBaixa(prisma, id, ctx);
 
-  const pagamento = await prisma.payment.findFirst({
-    where: { id: pagamentoId, obligationId: id },
-    select: { id: true },
-  });
-
-  if (!pagamento) {
-    throw new ErroNaoEncontrado('Pagamento não encontrado');
-  }
+  const declara = devedorQueDeclara(obrigacao, ctx.userId);
 
   const atualizada = await prisma.$transaction(async (tx) => {
+    // Relido depois da trava: o pagamento pode ter sido confirmado ou estornado no meio.
+    const atual = await travarParaAlterarPagamento(tx, id);
+    const pagamento = atual.payments.find((item) => item.id === pagamentoId);
+
+    if (!pagamento) {
+      throw new ErroNaoEncontrado('Pagamento não encontrado');
+    }
+
+    // Quem deve só desfaz o que declarou e ainda espera confirmação. O confirmado já é a
+    // palavra de quem recebe, e desfazê-lo é estorno — de quem recebe.
+    if (declara && pagamento.confirmed) {
+      throw new ErroDeRegra('Este pagamento já foi confirmado. Só quem recebe pode estorná-lo');
+    }
+
     await tx.payment.delete({ where: { id: pagamentoId } });
     await recalcularSituacao(tx, id);
 
     return tx.obligation.findUniqueOrThrow({ where: { id }, select: CAMPOS });
   });
 
-  return paraSaida(atualizada, idsDasFichas);
+  return saidaParaQuemPede(prisma, ctx, atualizada, idsDasFichas);
 }
 
 /**
@@ -989,53 +1180,70 @@ export async function confirmarPagamentoDoLancamento(
   prisma: PrismaClient,
   id: string,
   pagamentoId: string,
-  userId: string,
+  ctx: Contexto,
 ) {
-  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, userId);
+  // Carrega pela leitura para o devedor ouvir "só quem recebe confirma", e não um 404 sobre
+  // um lançamento que ele vê. A autorização de verdade é a linha seguinte: confirmar exige a
+  // ficha própria na casa ativa como credora.
+  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, ctx, 'leitura');
+  const deEscrita = await fichasPara(prisma, ctx, 'escrita');
 
-  if (!(obrigacao.creditorId && idsDasFichas.includes(obrigacao.creditorId))) {
+  if (!(obrigacao.creditorId && deEscrita.includes(obrigacao.creditorId))) {
     throw new ErroDeRegra('Só quem recebe pode confirmar o pagamento');
   }
 
-  const pagamento = obrigacao.payments.find((item) => item.id === pagamentoId);
-
-  if (!pagamento) {
-    throw new ErroNaoEncontrado('Pagamento não encontrado');
-  }
-
-  if (pagamento.confirmed) {
-    throw new ErroDeRegra('Este pagamento já está confirmado');
-  }
-
   const atualizada = await prisma.$transaction(async (tx) => {
+    const atual = await travarParaAlterarPagamento(tx, id);
+    const pagamento = atual.payments.find((item) => item.id === pagamentoId);
+
+    if (!pagamento) {
+      throw new ErroNaoEncontrado('Pagamento não encontrado');
+    }
+
+    if (pagamento.confirmed) {
+      throw new ErroDeRegra('Este pagamento já está confirmado');
+    }
+
     await confirmarPagamento(tx, pagamentoId, id);
 
     return tx.obligation.findUniqueOrThrow({ where: { id }, select: CAMPOS });
   });
 
-  return paraSaida(atualizada, idsDasFichas);
+  return saidaParaQuemPede(prisma, ctx, atualizada, idsDasFichas);
 }
 
-export async function estornarBaixa(prisma: PrismaClient, id: string, userId: string) {
-  const { obrigacao, idsDasFichas } = await carregarDoUsuario(prisma, id, userId);
+export async function estornarBaixa(prisma: PrismaClient, id: string, ctx: Contexto) {
+  // A guarda da baixa: quem declarou de fora da casa desfaz as próprias declarações.
+  const { obrigacao, idsDasFichas } = await carregarParaBaixa(prisma, id, ctx);
 
-  // A conta é pelos pagamentos, e não por `settledAmount`: um título com só uma baixa
-  // pendente de confirmação tem liquidado zero e mesmo assim tem o que estornar. Estornar
-  // ali é como o credor recusa um pagamento que não reconhece.
-  if (obrigacao.payments.length === 0) {
-    throw new ErroDeRegra('Este lançamento não tem baixa para estornar');
-  }
+  const declara = devedorQueDeclara(obrigacao, ctx.userId);
 
   // Estornar apaga todos os pagamentos e devolve o título ao previsto. Para desfazer só
   // um deles, existe a remoção individual.
   const atualizada = await prisma.$transaction(async (tx) => {
+    // Decide com o que está gravado depois da trava, e não com o que foi lido antes dela.
+    const atual = await travarParaAlterarPagamento(tx, id);
+
+    // A conta é pelos pagamentos, e não por `settledAmount`: um título com só uma baixa
+    // pendente de confirmação tem liquidado zero e mesmo assim tem o que estornar. Estornar
+    // ali é como o credor recusa um pagamento que não reconhece.
+    if (atual.payments.length === 0) {
+      throw new ErroDeRegra('Este lançamento não tem baixa para estornar');
+    }
+
+    // Quem deve e declara só desfaz as declarações pendentes; o que quem recebe já
+    // confirmou, só quem recebe estorna.
+    if (declara && atual.payments.some((pagamento) => pagamento.confirmed)) {
+      throw new ErroDeRegra('Há pagamento já confirmado. Só quem recebe pode estorná-lo');
+    }
+
     await tx.payment.deleteMany({ where: { obligationId: id } });
     await recalcularSituacao(tx, id);
 
     return tx.obligation.findUniqueOrThrow({ where: { id }, select: CAMPOS });
   });
 
-  return paraSaida(atualizada, idsDasFichas);
+  return saidaParaQuemPede(prisma, ctx, atualizada, idsDasFichas);
 }
 
 /** Direção do enum do banco a partir da direção do contrato. */
@@ -1043,14 +1251,14 @@ export function paraDirecaoDoBanco(direcao: Direcao): Direction {
   return direcao;
 }
 
-/** Recusa uma categoria que não é do usuário antes de gravá-la num lançamento. */
+/** Recusa uma categoria de fora do espaço antes de gravá-la num lançamento. */
 export async function garantirCategoriaDoUsuario(
   prisma: PrismaClient | Prisma.TransactionClient,
   categoriaId: string,
-  userId: string,
+  ctx: Pick<Contexto, 'espacoId'>,
 ) {
   const categoria = await prisma.category.findFirst({
-    where: { id: categoriaId, ownerId: userId },
+    where: { id: categoriaId, spaceId: ctx.espacoId },
     select: { id: true },
   });
 
@@ -1059,4 +1267,23 @@ export async function garantirCategoriaDoUsuario(
   }
 
   return categoria;
+}
+
+/**
+ * Recusa uma conta bancária de fora do espaço antes de amarrá-la a um pagamento.
+ *
+ * Feita aqui, e não importada do módulo de contas, para a baixa não depender da assinatura
+ * de um service que muda por outras razões: a regra é uma linha só — a conta é da casa.
+ */
+async function garantirContaDoEspaco(prisma: PrismaClient, contaId: string, ctx: Contexto) {
+  const conta = await prisma.bankAccount.findFirst({
+    where: { id: contaId, spaceId: ctx.espacoId },
+    select: { id: true },
+  });
+
+  if (!conta) {
+    throw new ErroNaoEncontrado('Conta não encontrada');
+  }
+
+  return conta;
 }

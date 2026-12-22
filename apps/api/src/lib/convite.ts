@@ -26,8 +26,18 @@ export function hashDoToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export function urlDoConvite(token: string): string {
-  return `${env.APP_URL}/convite/${token}`;
+/**
+ * Dois tipos de convite, dois caminhos: o de **relatório** (alguém de fora passa a ver as
+ * contas de quem convidou) e o de **espaço** (alguém entra na casa, com um papel). A tela de
+ * aceite de cada um explica coisas diferentes, e misturar os dois num link só obrigaria a
+ * página a descobrir o tipo antes de dizer qualquer coisa.
+ */
+export type TipoDeConvite = 'relatorio' | 'espaco';
+
+export function urlDoConvite(token: string, tipo: TipoDeConvite = 'relatorio'): string {
+  return tipo === 'espaco'
+    ? `${env.APP_URL}/convite-familia/${token}`
+    : `${env.APP_URL}/convite/${token}`;
 }
 
 /**
@@ -42,11 +52,15 @@ export function urlDoConvite(token: string): string {
  */
 export function urlDoWhatsApp(
   token: string,
-  opcoes: { telefone?: string | null; nomeDeQuemConvida: string },
+  opcoes: { telefone?: string | null; nomeDeQuemConvida: string; tipo?: TipoDeConvite },
 ): string {
+  const tipo = opcoes.tipo ?? 'relatorio';
   const mensagem =
-    `${opcoes.nomeDeQuemConvida} compartilhou o controle financeiro com você. ` +
-    `Acesse para ver: ${urlDoConvite(token)}`;
+    tipo === 'espaco'
+      ? `${opcoes.nomeDeQuemConvida} convidou você para as contas da família. ` +
+        `Acesse para entrar: ${urlDoConvite(token, tipo)}`
+      : `${opcoes.nomeDeQuemConvida} compartilhou o controle financeiro com você. ` +
+        `Acesse para ver: ${urlDoConvite(token, tipo)}`;
 
   const destino = numeroInternacional(opcoes.telefone);
 

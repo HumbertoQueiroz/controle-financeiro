@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AtualizarCartao, CriarCartao, RatearLancamento } from '@controle/shared';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
 import {
   corDaPaleta,
   deCentavos,
@@ -8,6 +9,7 @@ import {
   somarCentavos,
 } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import type { Acesso, Contexto } from '../../lib/contexto.js';
 import { normalizarDescricao } from '../../lib/dedupe.js';
 import { carregarFornecedores } from '../fornecedores/fornecedores.service.js';
 import {
@@ -15,6 +17,7 @@ import {
   calcularVencimento,
   cancelarCota,
   carregarCartaoDoDono,
+  filtroDeCartoesVisiveis,
   sincronizarFatura,
   sincronizarRateio,
 } from './faturas.service.js';
@@ -162,7 +165,9 @@ async function usoDosCartoes(
   // Ela é a conta de verdade — o que está nela vai ser cobrado, venha o extrato ou não.
   const atualDoCartao = new Map<string, string>();
 
-  for (const fatura of [...faturas].sort((a, b) => a.referenceMonth.localeCompare(b.referenceMonth))) {
+  for (const fatura of [...faturas].sort((a, b) =>
+    a.referenceMonth.localeCompare(b.referenceMonth),
+  )) {
     if (fatura.status !== 'PAID' && !atualDoCartao.has(fatura.cardId)) {
       atualDoCartao.set(fatura.cardId, fatura.id);
     }
@@ -230,13 +235,13 @@ async function usoDosCartoes(
   return uso;
 }
 
-export async function listar(prisma: PrismaClient, donoId: string) {
+export async function listar(prisma: PrismaClient, ctx: Contexto) {
   const cartoes = await prisma.creditCard.findMany({
-    where: { ownerUserId: donoId },
+    where: await filtroDeCartoesVisiveis(prisma, ctx, 'leitura'),
     orderBy: [{ active: 'desc' }, { name: 'asc' }],
   });
 
-  const [uso, dono] = await Promise.all([
+  const [uso, fichas] = await Promise.all([
     usoDosCartoes(
       prisma,
       cartoes.map((cartao) => cartao.id),
@@ -244,25 +249,42 @@ export async function listar(prisma: PrismaClient, donoId: string) {
     // A ficha espelho do dono: é dela que sai o nome da **sua** linha na divisão. Deixar a
     // tela inventar o rótulo faria a mesma pessoa aparecer com nomes diferentes em duas
     // telas do mesmo app.
-    prisma.person.findFirst({
-      where: { userId: donoId, ownerId: donoId },
-      select: { name: true, color: true },
+    //
+    // Com a liberação de outro membro, a lista mistura cartões de titulares diferentes:
+    // cada um leva a ficha do **seu** titular, e não a de quem está olhando.
+    prisma.person.findMany({
+      where: {
+        spaceId: ctx.espacoId,
+        userId: { in: [...new Set(cartoes.map((cartao) => cartao.ownerUserId))] },
+      },
+      select: { color: true, ...CAMPOS_DO_NOME },
     }),
   ]);
 
-  const ficha = dono ? { nome: dono.name, cor: dono.color } : null;
+  // O cartão de outro membro leva o nome dele, e não o "Eu" da ficha dele (EXP-019).
+  const fichaPorTitular = new Map(
+    fichas.map((ficha) => [
+      ficha.userId,
+      { nome: nomeDaFicha(ficha, ctx.userId), cor: ficha.color },
+    ]),
+  );
 
-  return cartoes.map((cartao) => paraSaida(cartao, uso.get(cartao.id), ficha));
+  return cartoes.map((cartao) =>
+    paraSaida(cartao, uso.get(cartao.id), fichaPorTitular.get(cartao.ownerUserId) ?? null),
+  );
 }
 
-export async function criar(prisma: PrismaClient, donoId: string, dados: CriarCartao) {
+export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarCartao) {
   // A cor gira a paleta pela ordem de cadastro, como a das pessoas: sortear faria dois
   // cartões cadastrados em seguida saírem iguais, e a cor existe para distingui-los.
-  const quantos = await prisma.creditCard.count({ where: { ownerUserId: donoId } });
+  const quantos = await prisma.creditCard.count({
+    where: { spaceId: ctx.espacoId, ownerUserId: ctx.userId },
+  });
 
   const cartao = await prisma.creditCard.create({
     data: {
-      ownerUserId: donoId,
+      ownerUserId: ctx.userId,
+      spaceId: ctx.espacoId,
       name: dados.nome,
       brand: dados.bandeira ?? null,
       lastFour: dados.finalDoCartao ?? null,
@@ -280,10 +302,10 @@ export async function criar(prisma: PrismaClient, donoId: string, dados: CriarCa
 export async function atualizar(
   prisma: PrismaClient,
   cartaoId: string,
-  donoId: string,
+  ctx: Contexto,
   dados: AtualizarCartao,
 ) {
-  const anterior = await carregarCartaoDoDono(prisma, cartaoId, donoId);
+  const anterior = await carregarCartaoDoDono(prisma, cartaoId, ctx, 'escrita');
 
   const cartao = await prisma.$transaction(async (tx) => {
     const atualizado = await tx.creditCard.update({
@@ -350,8 +372,8 @@ async function recalcularDatasDasFaturasAbertas(
   }
 }
 
-export async function listarFaturas(prisma: PrismaClient, cartaoId: string, donoId: string) {
-  await carregarCartaoDoDono(prisma, cartaoId, donoId);
+export async function listarFaturas(prisma: PrismaClient, cartaoId: string, ctx: Contexto) {
+  await carregarCartaoDoDono(prisma, cartaoId, ctx, 'leitura');
 
   const faturas = await prisma.invoice.findMany({
     where: { cardId: cartaoId },
@@ -462,9 +484,9 @@ export async function somasPorNatureza(
  * de `listarFaturas`: a obrigação é onde os pagamentos vivem, e ler de dois lugares
  * diferentes é como as duas telas passariam a mostrar números diferentes.
  */
-export async function buscarFatura(prisma: PrismaClient, faturaId: string, donoId: string) {
+export async function buscarFatura(prisma: PrismaClient, faturaId: string, ctx: Contexto) {
   const fatura = await prisma.invoice.findFirst({
-    where: { id: faturaId, card: { ownerUserId: donoId } },
+    where: { id: faturaId, card: await filtroDeCartoesVisiveis(prisma, ctx, 'leitura') },
     select: {
       id: true,
       cardId: true,
@@ -500,9 +522,14 @@ export async function buscarFatura(prisma: PrismaClient, faturaId: string, donoI
   };
 }
 
-async function carregarFaturaDoDono(prisma: PrismaClient, faturaId: string, donoId: string) {
+async function carregarFaturaDoDono(
+  prisma: PrismaClient,
+  faturaId: string,
+  ctx: Contexto,
+  acesso: Acesso,
+) {
   const fatura = await prisma.invoice.findFirst({
-    where: { id: faturaId, card: { ownerUserId: donoId } },
+    where: { id: faturaId, card: await filtroDeCartoesVisiveis(prisma, ctx, acesso) },
     select: { id: true, status: true },
   });
 
@@ -513,8 +540,8 @@ async function carregarFaturaDoDono(prisma: PrismaClient, faturaId: string, dono
   return fatura;
 }
 
-export async function listarLancamentos(prisma: PrismaClient, faturaId: string, donoId: string) {
-  await carregarFaturaDoDono(prisma, faturaId, donoId);
+export async function listarLancamentos(prisma: PrismaClient, faturaId: string, ctx: Contexto) {
+  await carregarFaturaDoDono(prisma, faturaId, ctx, 'leitura');
 
   const lancamentos = await prisma.invoiceEntry.findMany({
     where: { invoiceId: faturaId },
@@ -542,7 +569,7 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
     },
   });
 
-  const fornecedores = await carregarFornecedores(prisma, donoId);
+  const fornecedores = await carregarFornecedores(prisma, ctx);
 
   return lancamentos.map((lancamento) => ({
     id: lancamento.id,
@@ -587,11 +614,14 @@ export async function listarLancamentos(prisma: PrismaClient, faturaId: string, 
 export async function observarLancamento(
   prisma: PrismaClient,
   lancamentoId: string,
-  donoId: string,
+  ctx: Contexto,
   observacao: string | null,
 ) {
   const lancamento = await prisma.invoiceEntry.findFirst({
-    where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
+    where: {
+      id: lancamentoId,
+      invoice: { card: await filtroDeCartoesVisiveis(prisma, ctx, 'escrita') },
+    },
     select: { id: true, _count: { select: { cotas: true } } },
   });
 
@@ -621,11 +651,14 @@ export async function observarLancamento(
 export async function categorizarLancamento(
   prisma: PrismaClient,
   lancamentoId: string,
-  donoId: string,
+  ctx: Contexto,
   categoriaId: string | null,
 ) {
   const lancamento = await prisma.invoiceEntry.findFirst({
-    where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
+    where: {
+      id: lancamentoId,
+      invoice: { card: await filtroDeCartoesVisiveis(prisma, ctx, 'escrita') },
+    },
     select: { id: true },
   });
 
@@ -635,7 +668,7 @@ export async function categorizarLancamento(
 
   if (categoriaId) {
     const categoria = await prisma.category.findFirst({
-      where: { id: categoriaId, ownerId: donoId },
+      where: { id: categoriaId, spaceId: ctx.espacoId },
       select: { id: true },
     });
 
@@ -666,11 +699,14 @@ export async function categorizarLancamento(
 export async function ratearLancamento(
   prisma: PrismaClient,
   lancamentoId: string,
-  donoId: string,
+  ctx: Contexto,
   dados: RatearLancamento,
 ) {
   const lancamento = await prisma.invoiceEntry.findFirst({
-    where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
+    where: {
+      id: lancamentoId,
+      invoice: { card: await filtroDeCartoesVisiveis(prisma, ctx, 'escrita') },
+    },
     select: { id: true, amount: true, cotas: { select: { id: true, personId: true } } },
   });
 
@@ -678,7 +714,7 @@ export async function ratearLancamento(
     throw new ErroNaoEncontrado('Lançamento não encontrado');
   }
 
-  const cotas = await calcularCotas(prisma, lancamento.amount, donoId, dados);
+  const cotas = await calcularCotas(prisma, lancamento.amount, ctx, dados);
 
   // Estorno é crédito, não gasto: ratear um valor negativo criaria cobranças invertidas, em
   // que o outro passaria a ter a receber por uma compra que não fez.
@@ -729,7 +765,7 @@ export async function ratearLancamento(
 async function calcularCotas(
   prisma: PrismaClient,
   valorDaCompra: Prisma.Decimal,
-  donoId: string,
+  ctx: Contexto,
   dados: RatearLancamento,
 ): Promise<{ pessoaId: string; valor: number }[]> {
   const pessoaIds =
@@ -742,7 +778,7 @@ async function calcularCotas(
   }
 
   const daAgenda = await prisma.person.count({
-    where: { id: { in: pessoaIds }, ownerId: donoId },
+    where: { id: { in: pessoaIds }, spaceId: ctx.espacoId },
   });
 
   if (daAgenda !== pessoaIds.length) {
@@ -780,12 +816,8 @@ async function calcularCotas(
  * A fatura é sincronizada no fim porque o total e a obrigação do dono saem da soma das
  * linhas — sem isso a fatura continuaria cobrando um gasto que já não existe.
  */
-export async function excluirLancamento(
-  prisma: PrismaClient,
-  lancamentoId: string,
-  donoId: string,
-) {
-  await prisma.$transaction((tx) => apagarLancamento(tx, lancamentoId, donoId));
+export async function excluirLancamento(prisma: PrismaClient, lancamentoId: string, ctx: Contexto) {
+  await prisma.$transaction((tx) => apagarLancamento(tx, lancamentoId, ctx));
 
   return { ok: true };
 }
@@ -800,11 +832,14 @@ export async function excluirLancamento(
 export async function apagarLancamento(
   tx: Prisma.TransactionClient,
   lancamentoId: string,
-  donoId: string,
+  ctx: Contexto,
 ) {
   {
     const lancamento = await tx.invoiceEntry.findFirst({
-      where: { id: lancamentoId, invoice: { card: { ownerUserId: donoId } } },
+      where: {
+        id: lancamentoId,
+        invoice: { card: await filtroDeCartoesVisiveis(tx, ctx, 'escrita') },
+      },
       select: {
         id: true,
         invoiceId: true,
@@ -880,8 +915,8 @@ export async function apagarLancamento(
   }
 }
 
-export async function fecharFatura(prisma: PrismaClient, faturaId: string, donoId: string) {
-  const fatura = await carregarFaturaDoDono(prisma, faturaId, donoId);
+export async function fecharFatura(prisma: PrismaClient, faturaId: string, ctx: Contexto) {
+  const fatura = await carregarFaturaDoDono(prisma, faturaId, ctx, 'escrita');
 
   if (fatura.status !== 'OPEN') {
     throw new ErroDeRegra('Esta fatura não está aberta');

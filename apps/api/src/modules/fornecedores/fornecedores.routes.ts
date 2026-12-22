@@ -19,7 +19,7 @@ export async function fornecedoresRoutes(app: FastifyInstance) {
   rotas.get(
     '/fornecedores',
     { schema: { response: { 200: z.array(fornecedorSchema) } } },
-    async (request) => service.listar(app.prisma, request.usuario!.id),
+    async (request) => service.listar(app.prisma, request.contexto!),
   );
 
   rotas.put(
@@ -36,6 +36,6 @@ export async function fornecedoresRoutes(app: FastifyInstance) {
         },
       },
     },
-    async (request) => service.definir(app.prisma, request.usuario!.id, request.body),
+    async (request) => service.definir(app.prisma, request.contexto!, request.body),
   );
 }

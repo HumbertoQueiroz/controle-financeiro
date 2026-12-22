@@ -4,6 +4,14 @@ import { useState, type FormEvent } from 'react';
 import { useParams } from 'react-router-dom';
 import { ROTULO_DA_FORMA_DE_PAGAMENTO, type Despesa, type Membro } from '@controle/shared';
 import { api } from '@/lib/api';
+import {
+  erroDaFalha,
+  erroDoCampo,
+  erroGeral,
+  useEnvioUnico,
+  type ErroDeFormulario,
+} from '@/lib/erros';
+import { usePapel } from '@/features/espaco/use-espaco';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -12,12 +20,20 @@ import { Painel } from '@/components/ui/painel';
 import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { Valor } from '@/components/ui/valor';
 
+/** Os campos que o formulário mostra: erro de outro campo vai para o fim do formulário. */
+const CAMPOS_DA_DESPESA = ['descricao', 'valor', 'pagantePessoaId', 'formaDePagamento'];
+
 export function DetalheDoRole() {
   const { id = '' } = useParams();
   const clienteDeQuery = useQueryClient();
   const [aberto, setAberto] = useState(false);
   const [confirmando, setConfirmando] = useState<Despesa | null>(null);
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<ErroDeFormulario | null>(null);
+  // Colaborador e leitor não escrevem no grupo: a API recusa com 403, então nem oferecer.
+  const { podeEditar } = usePapel();
+  // O `disabled` chega um render atrasado; sem a trava, o clique duplo lançava duas despesas.
+  const enviarUmaVez = useEnvioUnico();
+  const excluirUmaVez = useEnvioUnico();
 
   const despesas = useQuery({
     queryKey: ['despesas', id],
@@ -41,7 +57,7 @@ export function DetalheDoRole() {
       await clienteDeQuery.invalidateQueries({ queryKey: ['despesas', id] });
       await clienteDeQuery.invalidateQueries({ queryKey: ['resumo'] });
     },
-    onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível'),
+    onError: (falha) => setErro(erroDaFalha(falha, 'Não foi possível lançar a despesa')),
   });
 
   const excluir = useMutation({
@@ -64,16 +80,24 @@ export function DetalheDoRole() {
       ? membros.data.map((membro) => ({ id: membro.pessoaId, nome: membro.nome }))
       : (despesas.data?.[0]?.cotas.map((cota) => ({ id: cota.pessoaId, nome: cota.nome })) ?? []);
 
+  const abrir = () => {
+    setErro(null);
+    setAberto(true);
+  };
+
   const aoEnviar = (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
     const dados = new FormData(evento.currentTarget);
 
-    criar.mutate({
+    const despesa = {
       descricao: String(dados.get('descricao')),
       valor: String(dados.get('valor')),
       formaDePagamento: String(dados.get('formaDePagamento')),
       pagantePessoaId: String(dados.get('pagantePessoaId')),
-    });
+    };
+
+    setErro(null);
+    enviarUmaVez(() => criar.mutateAsync(despesa));
   };
 
   return (
@@ -83,10 +107,12 @@ export function DetalheDoRole() {
         descricao="Sem escolher entre quem dividir, divide entre todos os participantes."
         voltar={{ para: '/app/grupos', rotulo: 'Grupos' }}
         acao={
-          <Button onClick={() => setAberto(true)}>
-            <Plus size={18} aria-hidden />
-            Nova despesa
-          </Button>
+          podeEditar && (
+            <Button onClick={abrir}>
+              <Plus size={18} aria-hidden />
+              Nova despesa
+            </Button>
+          )
         }
       />
 
@@ -98,8 +124,12 @@ export function DetalheDoRole() {
       {despesas.data?.length === 0 && (
         <Vazio
           titulo="Nenhuma despesa"
-          descricao="Lance o que foi gasto para o rateio ser calculado."
-          acao={<Button onClick={() => setAberto(true)}>Lançar despesa</Button>}
+          descricao={
+            podeEditar
+              ? 'Lance o que foi gasto para o rateio ser calculado.'
+              : 'Quando alguém lançar uma despesa, ela aparece aqui.'
+          }
+          acao={podeEditar ? <Button onClick={abrir}>Lançar despesa</Button> : undefined}
         />
       )}
 
@@ -110,8 +140,8 @@ export function DetalheDoRole() {
               <Cartao className="flex flex-col gap-3 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <p className="truncate font-medium text-texto">{despesa.descricao}</p>
-                    <p className="text-xs text-texto-suave">
+                    <p className="font-medium text-texto wrap-anywhere">{despesa.descricao}</p>
+                    <p className="text-xs text-texto-suave wrap-anywhere">
                       {despesa.pagante} pagou ·{' '}
                       {ROTULO_DA_FORMA_DE_PAGAMENTO[despesa.formaDePagamento]}
                     </p>
@@ -119,25 +149,29 @@ export function DetalheDoRole() {
 
                   <div className="flex shrink-0 items-center gap-2">
                     <Valor valor={despesa.valor} />
-                    <Button
-                      variante="fantasma"
-                      tamanho="icone"
-                      aria-label={`Excluir ${despesa.descricao}`}
-                      onClick={() => {
-                        excluir.reset();
-                        setConfirmando(despesa);
-                      }}
-                    >
-                      <Trash size={18} aria-hidden />
-                    </Button>
+                    {podeEditar && (
+                      <Button
+                        variante="fantasma"
+                        tamanho="icone"
+                        aria-label={`Excluir ${despesa.descricao}`}
+                        onClick={() => {
+                          excluir.reset();
+                          setConfirmando(despesa);
+                        }}
+                      >
+                        <Trash size={18} aria-hidden />
+                      </Button>
+                    )}
                   </div>
                 </div>
 
                 <dl className="flex flex-col gap-1 border-t border-borda pt-3">
                   {despesa.cotas.map((cota) => (
                     <div key={cota.pessoaId} className="flex items-center justify-between gap-3">
-                      <dt className="text-xs text-texto-suave">{cota.nome}</dt>
-                      <dd>
+                      <dt className="min-w-0 text-xs text-texto-suave wrap-anywhere">
+                        {cota.nome}
+                      </dt>
+                      <dd className="shrink-0">
                         <Valor valor={cota.valor} className="text-xs" />
                       </dd>
                     </div>
@@ -163,7 +197,7 @@ export function DetalheDoRole() {
               : 'Não foi possível excluir'
             : null
         }
-        aoConfirmar={() => excluir.mutate(confirmando!.id)}
+        aoConfirmar={() => excluirUmaVez(() => excluir.mutateAsync(confirmando!.id))}
       >
         <p className="text-sm text-texto">
           <strong>{confirmando?.descricao}</strong> —{' '}
@@ -181,13 +215,20 @@ export function DetalheDoRole() {
 
       <Painel aberto={aberto} aoFechar={() => setAberto(false)} titulo="Nova despesa">
         <form onSubmit={aoEnviar} className="flex flex-col gap-4">
-          <Campo rotulo="Descrição">
+          <Campo rotulo="Descrição" erro={erroDoCampo(erro, 'descricao')}>
             {(campoId) => (
-              <Input id={campoId} name="descricao" placeholder="Carne" required autoFocus />
+              <Input
+                id={campoId}
+                name="descricao"
+                placeholder="Carne"
+                maxLength={120}
+                required
+                autoFocus
+              />
             )}
           </Campo>
 
-          <Campo rotulo="Valor">
+          <Campo rotulo="Valor" erro={erroDoCampo(erro, 'valor')}>
             {(campoId) => (
               <Input
                 id={campoId}
@@ -201,7 +242,7 @@ export function DetalheDoRole() {
             )}
           </Campo>
 
-          <Campo rotulo="Quem pagou">
+          <Campo rotulo="Quem pagou" erro={erroDoCampo(erro, 'pagantePessoaId')}>
             {(campoId) => (
               <Select id={campoId} name="pagantePessoaId" required>
                 {participantes.map((pessoa) => (
@@ -213,7 +254,7 @@ export function DetalheDoRole() {
             )}
           </Campo>
 
-          <Campo rotulo="Forma de pagamento">
+          <Campo rotulo="Forma de pagamento" erro={erroDoCampo(erro, 'formaDePagamento')}>
             {(campoId) => (
               <Select id={campoId} name="formaDePagamento" defaultValue="CASH">
                 {Object.entries(ROTULO_DA_FORMA_DE_PAGAMENTO).map(([valor, rotulo]) => (
@@ -225,9 +266,9 @@ export function DetalheDoRole() {
             )}
           </Campo>
 
-          {erro && (
-            <p role="alert" className="text-sm text-negativo">
-              {erro}
+          {erroGeral(erro, ...CAMPOS_DA_DESPESA) && (
+            <p role="alert" className="text-sm text-negativo wrap-anywhere">
+              {erroGeral(erro, ...CAMPOS_DA_DESPESA)}
             </p>
           )}
 

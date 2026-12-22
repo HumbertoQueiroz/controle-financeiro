@@ -81,6 +81,152 @@ enum SettlementStatus {
   CLOSED
 }
 
+/// O que um membro pode **fazer** dentro do espaço. O que ele **vê** é outra regra: a da
+/// privacidade, que nenhum papel atravessa — nem o dono.
+enum MemberRole {
+  /// Tudo, e é o único que gerencia membros, convites e o próprio espaço.
+  OWNER
+  /// Lança, edita, importa, rateia e fecha contas.
+  EDITOR
+  /// Vê e pede alteração; quem lançou ou um dono decide.
+  COLLABORATOR
+  /// Só vê.
+  VIEWER
+}
+
+enum ChangeRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ---------------------------------------------------------------------------
+// Espaço: a casa
+// ---------------------------------------------------------------------------
+
+/// A casa. Cadastros e lançamentos pertencem ao espaço, e não a um usuário: é o que deixa a
+/// família inteira trabalhar sobre as mesmas pessoas, cartões e categorias.
+///
+/// Todo usuário nasce dono de um espaço só dele, e por isso quem usa o sistema sozinho não
+/// percebe que o espaço existe.
+model Space {
+  id   String @id @default(uuid())
+  name String
+
+  /// Próximo número de fechamento do espaço. Incrementado com `increment` na transação.
+  nextSettlementNumber Int @default(1)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members        Member[]
+  viewGrants     ViewGrant[]
+  invites        SpaceInvite[]
+  changeRequests ChangeRequest[]
+  people         Person[]
+  cards          CreditCard[]
+  groups         Group[]
+  recurrences    Recurrence[]
+  categories     Category[]
+  accounts       BankAccount[]
+  merchants      Merchant[]
+  settlements    ParticipantSettlement[]
+  schedules      SettlementSchedule[]
+  defaultOf      User[]                  @relation("EspacoPadrao")
+}
+
+/// Usuário dentro de um espaço, com papel. Um usuário pode estar em vários espaços.
+model Member {
+  id        String     @id @default(uuid())
+  spaceId   String
+  userId    String
+  role      MemberRole
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([spaceId, userId])
+  @@index([userId])
+}
+
+/// `fromUser` libera para `toUser` a visão total dos próprios lançamentos naquele espaço.
+///
+/// Só quem é dono dos lançamentos libera ou desfaz, e não há liberação parcial: uma regra
+/// por pedaço viraria uma tela de permissões que ninguém configuraria direito.
+model ViewGrant {
+  id         String   @id @default(uuid())
+  spaceId    String
+  fromUserId String
+  toUserId   String
+  createdAt  DateTime @default(now())
+
+  space Space @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  from  User  @relation("VisaoConcedida", fields: [fromUserId], references: [id], onDelete: Cascade)
+  to    User  @relation("VisaoRecebida", fields: [toUserId], references: [id], onDelete: Cascade)
+
+  @@unique([spaceId, fromUserId, toUserId])
+  @@index([spaceId, toUserId])
+}
+
+/// Convite para entrar no espaço com um papel. Do token guarda-se só o hash.
+///
+/// Quando aponta para uma pessoa já cadastrada, o aceite liga essa pessoa à conta nova e o
+/// histórico dela é preservado: o filho que ganha login já entra vendo o que gastou.
+model SpaceInvite {
+  id               String       @id @default(uuid())
+  spaceId          String
+  invitedById      String
+  email            String
+  phone            String?
+  personId         String?
+  role             MemberRole
+  tokenHash        String       @unique
+  status           InviteStatus @default(PENDING)
+  expiresAt        DateTime
+  acceptedByUserId String?
+  acceptedAt       DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  space      Space   @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  invitedBy  User    @relation("ConvitesDeEspacoEnviados", fields: [invitedById], references: [id], onDelete: Cascade)
+  acceptedBy User?   @relation("ConvitesDeEspacoAceitos", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+  person     Person? @relation(fields: [personId], references: [id], onDelete: SetNull)
+
+  @@index([spaceId, status])
+}
+
+/// Pedido de alteração de um lançamento, feito por quem não pode editar ("não fui eu, foi
+/// fulano"). Quem está no lançamento ou um dono aprova; aprovar aplica a mudança.
+///
+/// A proposta é guardada como JSON com os mesmos nomes de campo da edição de lançamento:
+/// assim a aprovação passa pela mesma validação e pela mesma regra de saldo da edição comum.
+model ChangeRequest {
+  id            String              @id @default(uuid())
+  spaceId       String
+  obligationId  String
+  requestedById String
+  message       String
+  changes       Json
+  status        ChangeRequestStatus @default(PENDING)
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  space       Space      @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  obligation  Obligation @relation(fields: [obligationId], references: [id], onDelete: Cascade)
+  requestedBy User       @relation("SolicitacoesFeitas", fields: [requestedById], references: [id], onDelete: Cascade)
+  decidedBy   User?      @relation("SolicitacoesDecididas", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([spaceId, status])
+  @@index([obligationId])
+}
+
 // ---------------------------------------------------------------------------
 // Identidade e permissão
 // ---------------------------------------------------------------------------
@@ -106,28 +252,41 @@ model User {
   /// daria o mesmo número a dois fechamentos simultâneos.
   nextSettlementNumber Int @default(1)
 
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  /// O espaço que abre quando não se escolhe outro: o próprio, criado no cadastro.
+  defaultSpaceId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  defaultSpace          Space?          @relation("EspacoPadrao", fields: [defaultSpaceId], references: [id], onDelete: SetNull)
+  memberships           Member[]
+  viewGrantsGiven       ViewGrant[]     @relation("VisaoConcedida")
+  viewGrantsReceived    ViewGrant[]     @relation("VisaoRecebida")
+  spaceInvitesSent      SpaceInvite[]   @relation("ConvitesDeEspacoEnviados")
+  spaceInvitesAccepted  SpaceInvite[]   @relation("ConvitesDeEspacoAceitos")
+  changeRequestsMade    ChangeRequest[] @relation("SolicitacoesFeitas")
+  changeRequestsDecided ChangeRequest[] @relation("SolicitacoesDecididas")
+  groupExpensesCreated  GroupExpense[]  @relation("DespesasDeGrupoLancadas")
 
   /// Todas as fichas que apontam para esta conta: a espelho (onde `ownerId` é o próprio
   /// usuário) e uma em cada agenda alheia que o registrou. O relatório de alguém é a
   /// união das obrigações de todas elas — é o que faz uma dívida lançada por outra pessoa
   /// aparecer para quem deve.
-  pessoasVinculadas Person[]         @relation("UsuarioDaPessoa")
+  pessoasVinculadas   Person[]                @relation("UsuarioDaPessoa")
   /// Pessoas que este usuário cadastrou (terceiros, que podem não ter conta).
-  people           Person[]          @relation("PessoasDoUsuario")
-  grantsGiven      ReportGrant[]     @relation("GrantsConcedidos")
-  grantsReceived   ReportGrant[]     @relation("GrantsRecebidos")
-  invitesSent      ReportInvite[]    @relation("ConvitesEnviados")
-  invitesAccepted  ReportInvite[]    @relation("ConvitesAceitos")
-  termsAcceptances TermsAcceptance[]
-  cards            CreditCard[]
-  groups           Group[]
-  importBatches    ImportBatch[]
-  recorrencias     Recurrence[]
-  categorias       Category[]
-  contas           BankAccount[]
-  fechamentos      ParticipantSettlement[]
+  people              Person[]                @relation("PessoasDoUsuario")
+  grantsGiven         ReportGrant[]           @relation("GrantsConcedidos")
+  grantsReceived      ReportGrant[]           @relation("GrantsRecebidos")
+  invitesSent         ReportInvite[]          @relation("ConvitesEnviados")
+  invitesAccepted     ReportInvite[]          @relation("ConvitesAceitos")
+  termsAcceptances    TermsAcceptance[]
+  cards               CreditCard[]
+  groups              Group[]
+  importBatches       ImportBatch[]
+  recorrencias        Recurrence[]
+  categorias          Category[]
+  contas              BankAccount[]
+  fechamentos         ParticipantSettlement[]
   agendasDeFechamento SettlementSchedule[]
   avisosLidos         NoticeRead[]
   fornecedores        Merchant[]
@@ -154,6 +313,8 @@ model Person {
   color        String?
   /// Quem cadastrou esta pessoa e responde pelos dados dela perante a LGPD.
   ownerId      String
+  /// O espaço onde a pessoa está cadastrada. É ele, e não `ownerId`, que define quem a vê.
+  spaceId      String
   /// Preenchido quando esta pessoa é (ou virou) usuária do sistema.
   ///
   /// NÃO é único global: a mesma conta aparece uma vez na agenda de cada dono que a
@@ -164,28 +325,30 @@ model Person {
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
-  owner User  @relation("PessoasDoUsuario", fields: [ownerId], references: [id], onDelete: Cascade)
-  user  User? @relation("UsuarioDaPessoa", fields: [userId], references: [id], onDelete: SetNull)
-
-  /// Uma ficha por conta dentro de cada agenda. Duas apontando para a mesma conta
-  /// duplicariam o que ela deve, e o saldo dela apareceria dobrado.
-  @@unique([ownerId, userId])
+  owner            User          @relation("PessoasDoUsuario", fields: [ownerId], references: [id], onDelete: Cascade)
+  user             User?         @relation("UsuarioDaPessoa", fields: [userId], references: [id], onDelete: SetNull)
+  space            Space         @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  convitesDeEspaco SpaceInvite[]
 
   convites              ReportInvite[]
   recorrencias          Recurrence[]
-  obligationsAsDebtor   Obligation[]         @relation("Devedor")
-  obligationsAsCreditor Obligation[]         @relation("Credor")
+  obligationsAsDebtor   Obligation[]            @relation("Devedor")
+  obligationsAsCreditor Obligation[]            @relation("Credor")
   cotasDeFatura         EntryShare[]
   parcelamentos         Installment[]
   groupMemberships      GroupMember[]
   expensesPaid          GroupExpense[]
   expenseShares         ExpenseShare[]
-  transfersFrom         SettlementTransfer[] @relation("TransferenciaOrigem")
-  transfersTo           SettlementTransfer[] @relation("TransferenciaDestino")
+  transfersFrom         SettlementTransfer[]    @relation("TransferenciaOrigem")
+  transfersTo           SettlementTransfer[]    @relation("TransferenciaDestino")
   fechamentos           ParticipantSettlement[]
   agendaDeFechamento    SettlementSchedule?
 
+  /// Uma ficha por conta dentro de cada espaço. Duas apontando para a mesma conta
+  /// duplicariam o que ela deve, e o saldo dela apareceria dobrado.
+  @@unique([spaceId, userId])
   @@index([ownerId])
+  @@index([spaceId])
   @@index([email])
 }
 
@@ -297,9 +460,9 @@ model Obligation {
   /// Nulo quando a origem do dinheiro não é uma pessoa cadastrada — o caso do salário,
   /// em que o pagador é o empregador e obrigar a cadastrá-lo como pessoa seria atrito
   /// sem ganho. Ao menos um dos dois lados precisa existir (CHECK na migration).
-  debtorId   String?
+  debtorId          String?
   /// Nulo quando a contraparte é a instituição do cartão, e não uma pessoa.
-  creditorId String?
+  creditorId        String?
   /// Nome da contraparte quando ela não é uma Person: "Salário", "Aluguel", "Nubank".
   counterpartyLabel String?
 
@@ -351,11 +514,12 @@ model Obligation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  debtor     Person?     @relation("Devedor", fields: [debtorId], references: [id], onDelete: Cascade)
-  creditor   Person?     @relation("Credor", fields: [creditorId], references: [id], onDelete: Cascade)
-  recurrence Recurrence? @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
-  category   Category?   @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  payments   Payment[]
+  debtor         Person?         @relation("Devedor", fields: [debtorId], references: [id], onDelete: Cascade)
+  creditor       Person?         @relation("Credor", fields: [creditorId], references: [id], onDelete: Cascade)
+  recurrence     Recurrence?     @relation(fields: [recurrenceId], references: [id], onDelete: SetNull)
+  category       Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  payments       Payment[]
+  changeRequests ChangeRequest[]
 
   @@unique([recurrenceId, referenceMonth])
   @@index([debtorId, status])
@@ -380,8 +544,9 @@ enum Direction {
 /// criadas mês a mês. Guardar só o molde e calcular na hora de exibir impediria dar baixa
 /// numa parcela, editar o valor de um mês específico, ou saber o que de fato aconteceu.
 model Recurrence {
-  id          String  @id @default(uuid())
+  id          String    @id @default(uuid())
   ownerUserId String
+  spaceId     String
   /// A ficha do dono, que é quem recebe ou deve nas parcelas geradas.
   personId    String
   direction   Direction
@@ -402,24 +567,26 @@ model Recurrence {
   /// vez de obrigação avulsa: a Netflix do mês que vem entra no orçamento sem esperar o
   /// extrato, e quando o extrato chega a linha real substitui a projeção. Sem cartão, a
   /// recorrência é um título avulso como antes — é o aluguel, não a assinatura.
-  cardId     String?
+  cardId   String?
   /// Vigência em YYYY-MM. Sem `endsOn`, a recorrência não tem prazo.
-  startsOn   String  @db.Char(7)
-  endsOn     String? @db.Char(7)
-  active     Boolean @default(true)
+  startsOn String  @db.Char(7)
+  endsOn   String? @db.Char(7)
+  active   Boolean @default(true)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  owner       User         @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  person      Person       @relation(fields: [personId], references: [id], onDelete: Cascade)
-  category    Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  card        CreditCard?  @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  owner       User             @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  space       Space            @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  person      Person           @relation(fields: [personId], references: [id], onDelete: Cascade)
+  category    Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  card        CreditCard?      @relation(fields: [cardId], references: [id], onDelete: SetNull)
   obligations Obligation[]
   entries     InvoiceEntry[]
   skips       RecurrenceSkip[]
 
   @@index([ownerUserId, active])
+  @@index([spaceId, active])
   @@index([cardId])
 }
 
@@ -430,12 +597,14 @@ model Recurrence {
 model CreditCard {
   id String @id @default(uuid())
 
+  /// O titular: quem lançou o cartão e de quem são as compras que ninguém repassou.
   ownerUserId String
+  spaceId     String
   name        String
   brand       String?
   /// Apenas os quatro últimos dígitos. Número completo, CVV e validade não entram no
   /// banco — minimização exigida pela LGPD e o que evita que um vazamento vire fraude.
-  lastFour    String? @db.Char(4)
+  lastFour    String?  @db.Char(4)
   closingDay  Int
   dueDay      Int
   /// Limite total do cartao, quando a pessoa sabe qual e.
@@ -444,7 +613,7 @@ model CreditCard {
   /// conferir um numero que nao muda o funcionamento de nada. Sem ele, a tela simplesmente
   /// nao fala de limite.
   creditLimit Decimal? @db.Decimal(14, 2)
-  active      Boolean @default(true)
+  active      Boolean  @default(true)
   /// Hex, para reconhecer o cartão de relance na home e na lista de faturas. Nulo usa a cor
   /// neutra do tema. Vem da mesma paleta das pessoas e das categorias, girando pela ordem
   /// de cadastro — sortear faria dois cartões cadastrados em seguida saírem iguais.
@@ -452,26 +621,28 @@ model CreditCard {
   /// Cartão usado por mais de uma pessoa. Não muda a regra — todo lançamento continua
   /// podendo ser repassado —, mas diz à tela de classificação que separar responsáveis é
   /// o caso comum ali, e não a exceção.
-  shared      Boolean @default(false)
+  shared      Boolean  @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   owner        User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  space        Space         @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   invoices     Invoice[]
   imports      ImportBatch[]
   installments Installment[]
   recurrences  Recurrence[]
 
   @@index([ownerUserId])
+  @@index([spaceId])
 }
 
 model Invoice {
-  id     String @id @default(uuid())
-  cardId String
+  id             String   @id @default(uuid())
+  cardId         String
   /// Mês de referência no formato YYYY-MM. String em vez de data para não depender de
   /// fuso: "a fatura de agosto" é a mesma em qualquer timezone, um DateTime não é.
-  referenceMonth String @db.Char(7)
+  referenceMonth String   @db.Char(7)
   /// Quando a fatura fecha: depois disso a compra vai para a fatura seguinte. É o que
   /// permite sugerir a fatura de destino de cada lançamento a partir da data da compra.
   closingDate    DateTime
@@ -499,16 +670,16 @@ model Installment {
   id     String @id @default(uuid())
   cardId String
 
-  description String
+  description         String
   /// Normalizada, e é por ela que a importação do mês seguinte reconhece o parcelamento.
-  descriptionKey String
+  descriptionKey      String
   /// Valor de cada parcela e quantidade total. O total da compra é o produto dos dois.
-  amount         Decimal @db.Decimal(14, 2)
-  installments   Int
+  amount              Decimal @db.Decimal(14, 2)
+  installments        Int
   /// Mês da primeira parcela lançada aqui — pode não ser a parcela 1, se o parcelamento
   /// já estava em curso quando o cartão entrou no sistema.
-  firstMonth     String  @db.Char(7)
-  firstNumber    Int
+  firstMonth          String  @db.Char(7)
+  firstNumber         Int
   /// Nulo significa "meu": a compra é do dono do cartão.
   responsiblePersonId String?
 
@@ -696,8 +867,8 @@ model ImportBatch {
 
   createdAt DateTime @default(now())
 
-  card     CreditCard       @relation(fields: [cardId], references: [id], onDelete: Cascade)
-  user     User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  card     CreditCard     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   entries  InvoiceEntry[]
   payments Payment[]
 
@@ -712,15 +883,18 @@ model Group {
   id          String   @id @default(uuid())
   name        String
   ownerUserId String
+  spaceId     String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   owner       User          @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  space       Space         @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   members     GroupMember[]
   events      GroupEvent[]
   settlements Settlement[]
 
   @@index([ownerUserId])
+  @@index([spaceId])
 }
 
 model GroupMember {
@@ -751,23 +925,30 @@ model GroupEvent {
 }
 
 model GroupExpense {
-  id            String        @id @default(uuid())
-  eventId       String
+  id              String        @id @default(uuid())
+  eventId         String
   /// Quem pagou pelos demais.
-  payerPersonId String
-  description   String
-  amount        Decimal       @db.Decimal(14, 2)
-  paymentMethod PaymentMethod
+  payerPersonId   String
+  description     String
+  amount          Decimal       @db.Decimal(14, 2)
+  paymentMethod   PaymentMethod
+  /// Quem lançou a despesa. É quem a exclui (enquanto nada foi acertado) e quem quita, no
+  /// fechamento, as cotas entre fichas sem conta, que nenhum membro tem como suas.
+  ///
+  /// Nulo nas despesas anteriores a este campo e quando a conta de quem lançou é excluída.
+  createdByUserId String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  event  GroupEvent     @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  payer  Person         @relation(fields: [payerPersonId], references: [id], onDelete: Cascade)
-  shares ExpenseShare[]
+  event     GroupEvent     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  payer     Person         @relation(fields: [payerPersonId], references: [id], onDelete: Cascade)
+  createdBy User?          @relation("DespesasDeGrupoLancadas", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  shares    ExpenseShare[]
 
   @@index([eventId])
   @@index([payerPersonId])
+  @@index([createdByUserId])
 }
 
 /// Quanto da despesa cabe a cada participante.
@@ -846,6 +1027,7 @@ enum AccountKind {
 model Merchant {
   id      String @id @default(uuid())
   ownerId String
+  spaceId String
 
   /// Descrição normalizada, como ela chega do banco. É a identidade do fornecedor.
   descriptionKey String
@@ -858,9 +1040,10 @@ model Merchant {
   updatedAt DateTime @updatedAt
 
   owner    User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  space    Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
 
-  @@unique([ownerId, descriptionKey])
+  @@unique([spaceId, descriptionKey])
   @@index([categoryId])
 }
 
@@ -872,10 +1055,11 @@ model Merchant {
 model Category {
   id      String @id @default(uuid())
   ownerId String
+  spaceId String
 
-  name String
+  name      String
   /// Hex, para o gráfico e a etiqueta. Nulo usa a cor neutra do tema.
-  color String?
+  color     String?
   /// Nulo quando serve aos dois lados — "Transporte" pode ser gasto e reembolso.
   direction Direction?
 
@@ -887,14 +1071,15 @@ model Category {
   updatedAt DateTime @updatedAt
 
   owner          User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  space          Space            @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   obligations    Obligation[]
   recurrences    Recurrence[]
   budgets        CategoryBudget[]
   invoiceEntries InvoiceEntry[]
   fornecedores   Merchant[]
 
-  @@unique([ownerId, name])
-  @@index([ownerId, archived])
+  @@unique([spaceId, name])
+  @@index([spaceId, archived])
 }
 
 /// Meta ou limite de uma categoria.
@@ -923,6 +1108,7 @@ model CategoryBudget {
 model BankAccount {
   id      String @id @default(uuid())
   ownerId String
+  spaceId String
 
   name           String
   kind           AccountKind @default(CHECKING)
@@ -934,10 +1120,11 @@ model BankAccount {
   updatedAt DateTime @updatedAt
 
   owner    User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  space    Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   payments Payment[]
 
-  @@unique([ownerId, name])
-  @@index([ownerId, archived])
+  @@unique([spaceId, name])
+  @@index([spaceId, archived])
 }
 
 // ---------------------------------------------------------------------------
@@ -952,9 +1139,10 @@ model BankAccount {
 model ParticipantSettlement {
   id       String @id @default(uuid())
   ownerId  String
+  spaceId  String
   personId String
 
-  /// Sequencial por usuário. É o número que aparece no papel.
+  /// Sequencial por espaço. É o número que aparece no papel.
   number Int
   month  String @db.Char(7)
 
@@ -970,11 +1158,12 @@ model ParticipantSettlement {
   createdAt DateTime @default(now())
 
   owner   User                         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  space   Space                        @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   person  Person                       @relation(fields: [personId], references: [id], onDelete: Cascade)
   entries ParticipantSettlementEntry[]
 
-  @@unique([ownerId, number])
-  @@index([ownerId, personId, month])
+  @@unique([spaceId, number])
+  @@index([spaceId, personId, month])
 }
 
 /// Um título que entrou num fechamento, com o valor que ele tinha ali.
@@ -1002,6 +1191,7 @@ model ParticipantSettlementEntry {
 model SettlementSchedule {
   id       String @id @default(uuid())
   ownerId  String
+  spaceId  String
   personId String @unique
 
   /// Dia do mês a partir do qual o acerto daquele mês é cobrado na tela.
@@ -1014,9 +1204,10 @@ model SettlementSchedule {
   updatedAt DateTime @updatedAt
 
   owner  User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  space  Space  @relation(fields: [spaceId], references: [id], onDelete: Cascade)
   person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
 
-  @@index([ownerId, active])
+  @@index([spaceId, active])
 }
 
 /// Confirmação de leitura de um aviso.
@@ -1030,8 +1221,8 @@ model SettlementSchedule {
 /// aviso volta a aparecer. Sem isso, marcar "Aluguel atrasado" como lido calaria aquele
 /// aluguel para sempre, inclusive quando ele voltasse a ser outra coisa.
 model NoticeRead {
-  id      String @id @default(uuid())
-  userId  String
+  id         String @id @default(uuid())
+  userId     String
   /// O id derivado do aviso: estável para a mesma causa (`venc-<id>`, `limite-<cat>-<mês>`).
   noticeId   String
   assinatura String

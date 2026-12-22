@@ -55,7 +55,7 @@ export function Landing() {
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
             <Recurso
               titulo="Importe a fatura quantas vezes quiser"
-              texto="Importe o CSV do seu banco no meio do mês e de novo no fim. Nada é duplicado: o sistema reconhece o que já entrou e acrescenta só o que é novo."
+              texto="Importe o CSV ou OFX do seu banco no meio do mês e de novo no fim. Nada é duplicado: o sistema reconhece o que já entrou e acrescenta só o que é novo."
             />
             <Recurso
               titulo="Gasto que não era seu vira conta a receber"

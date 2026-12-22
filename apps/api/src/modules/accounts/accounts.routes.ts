@@ -38,26 +38,26 @@ export async function accountsRoutes(app: FastifyInstance) {
         response: { 200: resumoDeContasSchema },
       },
     },
-    async (request) => service.listar(app.prisma, request.usuario!.id, request.query.arquivadas),
+    async (request) => service.listar(app.prisma, request.contexto!, request.query.arquivadas),
   );
 
   rotas.post(
     '/contas',
     { schema: { body: criarContaSchema, response: { 201: z.object({ id: z.string().uuid() }) } } },
     async (request, reply) =>
-      reply.status(201).send(await service.criar(app.prisma, request.usuario!.id, request.body)),
+      reply.status(201).send(await service.criar(app.prisma, request.contexto!, request.body)),
   );
 
   rotas.patch(
     '/contas/:id',
     { schema: { params: paramsId, body: atualizarContaSchema, response: { 200: ok } } },
     async (request) =>
-      service.atualizar(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.atualizar(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   /** Avisos derivados. Não há tabela de notificação — veja `avisos.service.ts`. */
   rotas.get('/avisos', { schema: { response: { 200: avisosSchema } } }, async (request) =>
-    avisos.listarAvisos(app.prisma, request.usuario!.id),
+    avisos.listarAvisos(app.prisma, request.contexto!),
   );
 
   /**
@@ -66,25 +66,30 @@ export async function accountsRoutes(app: FastifyInstance) {
    */
   rotas.post(
     '/avisos/leitura',
-    { schema: { body: confirmarLeituraSchema, response: { 200: resultadoDaLeituraSchema } } },
-    async (request) => avisos.confirmarLeitura(app.prisma, request.usuario!.id, request.body),
+    {
+      // Confirmar que leu é da pessoa, e não da casa: o leitor do espaço também lê avisos.
+      config: { papel: 'VIEWER' },
+      schema: { body: confirmarLeituraSchema, response: { 200: resultadoDaLeituraSchema } },
+    },
+    async (request) => avisos.confirmarLeitura(app.prisma, request.contexto!, request.body),
   );
 
   rotas.delete(
     '/avisos/leitura/:avisoId',
     {
+      config: { papel: 'VIEWER' },
       schema: {
         params: z.object({ avisoId: z.string().min(1) }),
         response: { 200: ok },
       },
     },
     async (request) =>
-      avisos.desfazerLeitura(app.prisma, request.usuario!.id, request.params.avisoId),
+      avisos.desfazerLeitura(app.prisma, request.contexto!, request.params.avisoId),
   );
 
   rotas.get(
     '/busca',
     { schema: { querystring: buscaSchema, response: { 200: resultadosDaBuscaSchema } } },
-    async (request) => busca.buscar(app.prisma, request.usuario!.id, request.query.q),
+    async (request) => busca.buscar(app.prisma, request.contexto!, request.query.q),
   );
 }

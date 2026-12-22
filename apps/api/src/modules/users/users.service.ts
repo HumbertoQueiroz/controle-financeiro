@@ -3,6 +3,7 @@ import type { AtualizarUsuario, CriarUsuario } from '@controle/shared';
 import { hashPassword } from '../../lib/hash.js';
 import { normalizarEmail } from '../../lib/email.js';
 import { ErroDeConflito, ErroDeRegra } from '../../lib/erros.js';
+import { criarEspacoPessoal } from '../spaces/espaco-pessoal.js';
 
 const CAMPOS_PUBLICOS = {
   id: true,
@@ -63,11 +64,7 @@ export async function criar(prisma: PrismaClient, dados: CriarUsuario) {
       select: CAMPOS_PUBLICOS,
     });
 
-    // Nome "Eu": é o apelido no rateio e na fatura do próprio usuário, e ele mesmo pode
-    // trocá-lo depois em Pessoas.
-    await tx.person.create({
-      data: { name: 'Eu', email, ownerId: criado.id, userId: criado.id },
-    });
+    await criarEspacoPessoal(tx, { id: criado.id, name: dados.nome, email });
 
     return criado;
   });

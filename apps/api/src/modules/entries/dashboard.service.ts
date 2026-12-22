@@ -7,6 +7,7 @@ import {
   somarCentavos,
 } from '@controle/shared';
 import { relatorioPorCategoria } from '../categories/categories.service.js';
+import type { Contexto } from '../../lib/contexto.js';
 import { gerarOrcamento } from './orcamento.service.js';
 import { listarSaldos } from './participantes.service.js';
 
@@ -123,12 +124,12 @@ function montarBloco(
  * lado do número que ele promete, e não numa tabela de rotas noutro arquivo que alguém
  * esquece de atualizar quando o recorte muda.
  */
-export async function gerarDashboard(prisma: PrismaClient, userId: string, mes: string) {
+export async function gerarDashboard(prisma: PrismaClient, ctx: Contexto, mes: string) {
   const [orcamento, despesas, entradas, saldos] = await Promise.all([
-    gerarOrcamento(prisma, userId, mes),
-    relatorioPorCategoria(prisma, userId, mes, 'PAYABLE'),
-    relatorioPorCategoria(prisma, userId, mes, 'RECEIVABLE'),
-    listarSaldos(prisma, userId, mes),
+    gerarOrcamento(prisma, ctx, mes),
+    relatorioPorCategoria(prisma, ctx, mes, 'PAYABLE'),
+    relatorioPorCategoria(prisma, ctx, mes, 'RECEIVABLE'),
+    listarSaldos(prisma, ctx, mes),
   ]);
 
   const emAberto = (item: Lancamento) => item.status === 'OPEN' || item.status === 'PARTIAL';

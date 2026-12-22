@@ -19,6 +19,13 @@ import { MetadadosDaRota } from '@/publico/metadados-da-rota';
  */
 const Cadastro = lazy(() => import('@/pages/cadastro').then((m) => ({ default: m.Cadastro })));
 const Convite = lazy(() => import('@/pages/convite').then((m) => ({ default: m.Convite })));
+const ConviteFamilia = lazy(() =>
+  import('@/pages/convite-familia').then((m) => ({ default: m.ConviteFamilia })),
+);
+const Familia = lazy(() => import('@/pages/familia').then((m) => ({ default: m.Familia })));
+const Solicitacoes = lazy(() =>
+  import('@/pages/solicitacoes').then((m) => ({ default: m.Solicitacoes })),
+);
 const Dashboard = lazy(() => import('@/pages/dashboard').then((m) => ({ default: m.Dashboard })));
 const Orcamento = lazy(() => import('@/pages/orcamento').then((m) => ({ default: m.Orcamento })));
 const ContasAReceber = lazy(() =>
@@ -122,6 +129,7 @@ export function App() {
                 <Route path="/entrar" element={<Entrar />} />
                 <Route path="/cadastro" element={<Cadastro />} />
                 <Route path="/convite/:token" element={<Convite />} />
+                <Route path="/convite-familia/:token" element={<ConviteFamilia />} />
 
                 <Route element={<RotaProtegida />}>
                   <Route path="/app/termos" element={<AceitarTermos />} />
@@ -148,6 +156,8 @@ export function App() {
                     <Route path="recorrentes" element={<Recorrencias />} />
                     <Route path="fechamentos" element={<HistoricoDeFechamentos />} />
                     <Route path="mais" element={<Mais />} />
+                    <Route path="familia" element={<Familia />} />
+                    <Route path="solicitacoes" element={<Solicitacoes />} />
                     <Route path="compartilhar" element={<Compartilhar />} />
                     <Route path="relatorios" element={<Relatorios />} />
                     <Route path="conta" element={<Conta />} />

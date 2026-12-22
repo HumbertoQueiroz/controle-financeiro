@@ -3,7 +3,7 @@ import { Plus } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
 import type { Usuario } from '@controle/shared';
 import { api } from '@/lib/api';
-import { formatarData } from '@/lib/utils';
+import { formatarMomento } from '@/lib/utils';
 import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
@@ -82,7 +82,7 @@ export function AdminUsuarios() {
       chave: 'criadoEm',
       titulo: 'Criado em',
       ocultarNoCelular: true,
-      render: (item) => formatarData(item.criadoEm),
+      render: (item) => formatarMomento(item.criadoEm),
     },
   ];
 
@@ -134,7 +134,9 @@ export function AdminUsuarios() {
         descricao="A pessoa será obrigada a trocar a senha no primeiro acesso."
       >
         <form onSubmit={aoEnviar} className="flex flex-col gap-4">
-          <Campo rotulo="Nome">{(id) => <Input id={id} name="nome" required autoFocus />}</Campo>
+          <Campo rotulo="Nome">
+            {(id) => <Input id={id} name="nome" maxLength={80} required autoFocus />}
+          </Campo>
           <Campo rotulo="E-mail">
             {(id) => <Input id={id} name="email" type="email" required />}
           </Campo>

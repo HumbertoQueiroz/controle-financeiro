@@ -1,18 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
+  criarSolicitacaoSchema,
   ROTULO_DA_FORMA_DE_PAGAMENTO,
   type Cartao,
   type Direcao,
   type Lancamento,
 } from '@controle/shared';
 import { api } from '@/lib/api';
+import {
+  erroDaFalha,
+  erroDoCampo,
+  erroGeral,
+  recusaDoSchema,
+  useEnvioUnico,
+  type ErroDeFormulario,
+} from '@/lib/erros';
 import { hoje, mesAtual } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Painel } from '@/components/ui/painel';
 import { SeletorDeCategoria } from '@/features/categorias/seletor-de-categoria';
 import { SeletorDePessoa } from '@/features/pessoas/seletor-de-pessoa';
+import { usePapel } from '@/features/espaco/use-espaco';
 
 interface Props {
   aberto: boolean;
@@ -30,11 +40,42 @@ interface Props {
    * lido na montagem.
    */
   lancamento?: Lancamento;
+  /**
+   * Abre a edição como **pedido** de alteração. Ausente, vale o papel: o colaborador pede.
+   * Quem edita também pede quando o lançamento é só de leitura para ele (visão liberada).
+   */
+  pedido?: boolean;
 }
 
 /** O `AAAA-MM-DD` que o campo de data espera, a partir do ISO que a API devolve. */
 function paraCampoDeData(vencimento: Lancamento['vencimento']): string {
   return String(vencimento).slice(0, 10);
+}
+
+/** Classe dos `textarea`: 16px no celular, pelo mesmo motivo de `baseDoControle`. */
+const CLASSE_DA_AREA_DE_TEXTO =
+  'w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-base text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave md:text-sm';
+
+/** Os campos que o formulário mostra, pelo nome do `input`. */
+const CAMPOS_DO_FORMULARIO = [
+  'mensagem',
+  'descricao',
+  'valor',
+  'formaDePagamento',
+  'observacao',
+  'vencimento',
+];
+
+/**
+ * O nome do campo do formulário a que um caminho de erro da API se refere.
+ *
+ * No pedido de alteração os campos vão dentro de `alteracoes` — `alteracoes.valor` é o campo
+ * `valor` da tela.
+ */
+function campoDoFormulario(erro: ErroDeFormulario): ErroDeFormulario {
+  const campo = erro.campo?.replace(/^alteracoes\./, '');
+
+  return { ...erro, campo };
 }
 
 /**
@@ -44,9 +85,16 @@ function paraCampoDeData(vencimento: Lancamento['vencimento']): string {
  * lança é a mesma tarefa. Separar em duas telas obrigaria a decidir antes de saber o que
  * muda, e o que muda é só o campo de vigência.
  */
-export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Props) {
+export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento, pedido }: Props) {
   const clienteDeQuery = useQueryClient();
   const editando = Boolean(lancamento);
+  /**
+   * Colaborador não edita: o mesmo formulário vira um **pedido** de alteração, que quem está
+   * no lançamento aprova. Reaproveitar o formulário é o que deixa o pedido dizer
+   * exatamente o que mudar, em vez de um texto livre que alguém teria de interpretar.
+   */
+  const { podePedirAlteracao } = usePapel();
+  const pedindo = editando && (pedido ?? podePedirAlteracao);
   const [recorrente, setRecorrente] = useState(false);
   const [categoria, setCategoria] = useState<string | null>(lancamento?.categoriaId ?? null);
   // A contraparte já escolhida vem preenchida na edição: o painel é para **corrigir** o
@@ -54,7 +102,9 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
   // sem tocar nele apagaria o vínculo que existia.
   const [pessoa, setPessoa] = useState<string | null>(lancamento?.contraparteId ?? null);
   const [cartao, setCartao] = useState<string>('');
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<ErroDeFormulario | null>(null);
+  const formulario = useRef<HTMLFormElement>(null);
+  const enviarUmaVez = useEnvioUnico();
 
   // Só as ativas: amarrar uma assinatura nova a um cartão aposentado projetaria a cobrança
   // numa fatura que ninguém vai conferir.
@@ -85,9 +135,11 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
 
   const salvar = useMutation({
     mutationFn: (dados: Record<string, unknown>) =>
-      editando
-        ? api.patch(`/lancamentos/${lancamento!.id}`, dados)
-        : api.post(recorrente ? '/recorrencias' : '/lancamentos', dados),
+      pedindo
+        ? api.post('/solicitacoes', dados)
+        : editando
+          ? api.patch(`/lancamentos/${lancamento!.id}`, dados)
+          : api.post(recorrente ? '/recorrencias' : '/lancamentos', dados),
     onSuccess: async () => {
       setErro(null);
 
@@ -98,18 +150,79 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
       }
 
       await invalidar();
+      await clienteDeQuery.invalidateQueries({ queryKey: ['solicitacoes'] });
       aoFechar();
     },
-    onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível salvar'),
+    onError: (falha) => {
+      const novo = campoDoFormulario(erroDaFalha(falha, 'Não foi possível salvar'));
+      setErro(novo);
+
+      // Leva a pessoa ao campo recusado: no celular o painel rola, e um aviso junto de um
+      // campo fora da tela é tão invisível quanto um aviso nenhum.
+      if (novo.campo && CAMPOS_DO_FORMULARIO.includes(novo.campo)) {
+        const campo = formulario.current?.elements.namedItem(novo.campo);
+        if (campo instanceof HTMLElement) campo.focus();
+      }
+    },
   });
+
+  const enviar = (dados: Record<string, unknown>) => enviarUmaVez(() => salvar.mutateAsync(dados));
 
   const aoEnviar = (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
     const dados = new FormData(evento.currentTarget);
     const observacao = String(dados.get('observacao') ?? '').trim();
 
+    if (pedindo) {
+      // O `required` do navegador aceita só espaços; a API apara e recusa. Conferir com a
+      // mesma regra aqui deixa o aviso junto do campo, sem ida ao servidor.
+      const mensagem = String(dados.get('mensagem') ?? '');
+      const recusa = recusaDoSchema(criarSolicitacaoSchema.shape.mensagem, mensagem);
+
+      if (recusa) {
+        setErro({ mensagem: recusa, campo: 'mensagem' });
+        const campo = evento.currentTarget.elements.namedItem('mensagem');
+        if (campo instanceof HTMLElement) campo.focus();
+
+        return;
+      }
+
+      // Só o que mudou vai no pedido: quem decide precisa ver a diferença, não o formulário
+      // inteiro repetido.
+      const original = lancamento!;
+      const alteracoes: Record<string, unknown> = {};
+      const descricao = String(dados.get('descricao'));
+      const vencimento = String(dados.get('vencimento'));
+      const formaDePagamento = String(dados.get('formaDePagamento'));
+
+      if (descricao !== original.descricao) alteracoes.descricao = descricao;
+      if (vencimento !== paraCampoDeData(original.vencimento)) alteracoes.vencimento = vencimento;
+      if (formaDePagamento !== original.formaDePagamento)
+        alteracoes.formaDePagamento = formaDePagamento;
+      if (observacao !== (original.observacao ?? '')) alteracoes.observacao = observacao;
+      if (!valorTravado && String(dados.get('valor')) !== original.valor) {
+        alteracoes.valor = String(dados.get('valor'));
+      }
+      if (categoria !== original.categoriaId) alteracoes.categoriaId = categoria;
+      if (pessoa && pessoa !== original.contraparteId) alteracoes.pessoaId = pessoa;
+
+      if (Object.keys(alteracoes).length === 0) {
+        setErro({ mensagem: 'Mude ao menos um campo para pedir a alteração.' });
+
+        return;
+      }
+
+      enviar({
+        lancamentoId: original.id,
+        mensagem: mensagem.trim(),
+        alteracoes,
+      });
+
+      return;
+    }
+
     if (editando) {
-      salvar.mutate({
+      enviar({
         descricao: String(dados.get('descricao')),
         vencimento: String(dados.get('vencimento')),
         formaDePagamento: String(dados.get('formaDePagamento')),
@@ -128,7 +241,7 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
       return;
     }
 
-    salvar.mutate({
+    enviar({
       direcao,
       descricao: String(dados.get('descricao')),
       valor: String(dados.get('valor')),
@@ -153,7 +266,15 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
     <Painel
       aberto={aberto}
       aoFechar={aoFechar}
-      titulo={editando ? 'Editar lançamento' : ehEntrada ? 'Nova entrada' : 'Nova saída'}
+      titulo={
+        pedindo
+          ? 'Pedir alteração'
+          : editando
+            ? 'Editar lançamento'
+            : ehEntrada
+              ? 'Nova entrada'
+              : 'Nova saída'
+      }
       descricao={
         editando
           ? lancamento!.descricao
@@ -162,7 +283,32 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
             : 'Aluguel, assinatura, conta — o que sai do seu caixa.'
       }
     >
-      <form onSubmit={aoEnviar} className="flex flex-col gap-4">
+      <form ref={formulario} onSubmit={aoEnviar} className="flex flex-col gap-4">
+        {pedindo && (
+          <Campo
+            rotulo="O que está errado"
+            auxilio="Corrija os campos abaixo. Quem está no lançamento aprova ou recusa."
+            erro={erroDoCampo(erro, 'mensagem')}
+          >
+            {(id) => (
+              <textarea
+                id={id}
+                name="mensagem"
+                rows={2}
+                minLength={3}
+                maxLength={500}
+                required
+                placeholder="Não fui eu, foi…"
+                aria-invalid={erroDoCampo(erro, 'mensagem') ? true : undefined}
+                onInput={() => {
+                  if (erro?.campo === 'mensagem') setErro(null);
+                }}
+                className={CLASSE_DA_AREA_DE_TEXTO}
+              />
+            )}
+          </Campo>
+        )}
+
         <Campo
           rotulo="Categoria"
           auxilio="Opcional. É o que faz o relatório por categoria existir."
@@ -179,13 +325,14 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
           )}
         </Campo>
 
-        <Campo rotulo="Descrição">
+        <Campo rotulo="Descrição" erro={erroDoCampo(erro, 'descricao')}>
           {(id) => (
             <Input
               id={id}
               name="descricao"
               placeholder={ehEntrada ? 'Salário' : 'Aluguel'}
               defaultValue={lancamento?.descricao}
+              maxLength={120}
               required
               autoFocus
             />
@@ -195,6 +342,7 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
         <Campo
           rotulo="Valor"
           auxilio={valorTravado ? 'Não muda mais: o título já recebeu pagamento.' : undefined}
+          erro={erroDoCampo(erro, 'valor')}
         >
           {(id) => (
             <Input
@@ -236,7 +384,7 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
           )}
         </Campo>
 
-        <Campo rotulo="Forma de pagamento">
+        <Campo rotulo="Forma de pagamento" erro={erroDoCampo(erro, 'formaDePagamento')}>
           {(id) => (
             <Select
               id={id}
@@ -255,6 +403,7 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
         <Campo
           rotulo="Observação (opcional)"
           auxilio="O que a descrição não conta: um combinado, um detalhe do acerto."
+          erro={erroDoCampo(erro, 'observacao')}
         >
           {(id) => (
             <textarea
@@ -263,7 +412,7 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
               rows={2}
               maxLength={500}
               defaultValue={lancamento?.observacao ?? ''}
-              className="w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-sm text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave"
+              className={CLASSE_DA_AREA_DE_TEXTO}
             />
           )}
         </Campo>
@@ -351,7 +500,7 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
             )}
           </>
         ) : (
-          <Campo rotulo="Vencimento">
+          <Campo rotulo="Vencimento" erro={erroDoCampo(erro, 'vencimento')}>
             {(id) => (
               <Input
                 id={id}
@@ -364,14 +513,20 @@ export function PainelDeLancamento({ aberto, aoFechar, direcao, lancamento }: Pr
           </Campo>
         )}
 
-        {erro && (
+        {erroGeral(erro, ...CAMPOS_DO_FORMULARIO) && (
           <p role="alert" className="text-sm text-negativo">
-            {erro}
+            {erroGeral(erro, ...CAMPOS_DO_FORMULARIO)}
           </p>
         )}
 
         <Button type="submit" largura="cheia" disabled={salvar.isPending}>
-          {salvar.isPending ? 'Salvando…' : editando ? 'Salvar alterações' : 'Salvar'}
+          {salvar.isPending
+            ? 'Salvando…'
+            : pedindo
+              ? 'Enviar pedido'
+              : editando
+                ? 'Salvar alterações'
+                : 'Salvar'}
         </Button>
       </form>
     </Painel>

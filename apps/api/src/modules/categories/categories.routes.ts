@@ -31,14 +31,14 @@ export async function categoriesRoutes(app: FastifyInstance) {
         response: { 200: z.array(categoriaSchema) },
       },
     },
-    async (request) => service.listar(app.prisma, request.usuario!.id, request.query.arquivadas),
+    async (request) => service.listar(app.prisma, request.contexto!, request.query.arquivadas),
   );
 
   rotas.post(
     '/categorias',
     { schema: { body: criarCategoriaSchema, response: { 201: categoriaSchema } } },
     async (request, reply) =>
-      reply.status(201).send(await service.criar(app.prisma, request.usuario!.id, request.body)),
+      reply.status(201).send(await service.criar(app.prisma, request.contexto!, request.body)),
   );
 
   rotas.patch(
@@ -51,21 +51,21 @@ export async function categoriesRoutes(app: FastifyInstance) {
       },
     },
     async (request) =>
-      service.atualizar(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.atualizar(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   /** Arquiva. Não há exclusão: apagar tiraria a categoria dos lançamentos antigos. */
   rotas.delete(
     '/categorias/:id',
     { schema: { params: paramsId, response: { 200: ok } } },
-    async (request) => service.arquivar(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.arquivar(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.put(
     '/categorias/:id/limite',
     { schema: { params: paramsId, body: definirLimiteSchema, response: { 200: ok } } },
     async (request) =>
-      service.definirLimite(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.definirLimite(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   /** Os lançamentos sem categoria, agrupados pela descrição. */
@@ -80,8 +80,7 @@ export async function categoriesRoutes(app: FastifyInstance) {
         response: { 200: paraClassificarSchema },
       },
     },
-    async (request) =>
-      service.listarParaClassificar(app.prisma, request.usuario!.id, request.query),
+    async (request) => service.listarParaClassificar(app.prisma, request.contexto!, request.query),
   );
 
   rotas.post(
@@ -92,7 +91,7 @@ export async function categoriesRoutes(app: FastifyInstance) {
         response: { 200: resultadoDaClassificacaoSchema },
       },
     },
-    async (request) => service.classificarEmLote(app.prisma, request.usuario!.id, request.body),
+    async (request) => service.classificarEmLote(app.prisma, request.contexto!, request.body),
   );
 
   rotas.get(
@@ -119,7 +118,7 @@ export async function categoriesRoutes(app: FastifyInstance) {
     async (request) =>
       service.relatorioPorCategoria(
         app.prisma,
-        request.usuario!.id,
+        request.contexto!,
         request.query.mes,
         request.query.direcao,
         request.query.apenasMinhas,

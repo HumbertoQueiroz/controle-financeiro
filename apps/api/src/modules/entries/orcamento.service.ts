@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { deCentavos, paraCentavos, somarCentavos, type Lancamento } from '@controle/shared';
+import { autoresVisiveis, type Contexto } from '../../lib/contexto.js';
 import { fichasDoUsuario, listar } from './entries.service.js';
 import { gerarParcelasDoMes } from './recorrencias.service.js';
 
@@ -111,12 +112,12 @@ function montarBloco(itens: Lancamento[], direcao: 'ENTRADA' | 'SAIDA') {
  * Antes de somar, as parcelas das recorrências vigentes são geradas. É o que faz o salário
  * aparecer no mês que ainda não chegou, sem ninguém precisar lançar nada.
  */
-export async function gerarOrcamento(prisma: PrismaClient, userId: string, mes: string) {
-  await gerarParcelasDoMes(prisma, userId, mes);
+export async function gerarOrcamento(prisma: PrismaClient, ctx: Contexto, mes: string) {
+  await gerarParcelasDoMes(prisma, ctx, mes);
 
   const [entradas, saidas] = await Promise.all([
-    listar(prisma, userId, { direcao: 'RECEIVABLE', mes, situacao: 'TODAS' }),
-    listar(prisma, userId, { direcao: 'PAYABLE', mes, situacao: 'TODAS' }),
+    listar(prisma, ctx, { direcao: 'RECEIVABLE', mes, situacao: 'TODAS' }),
+    listar(prisma, ctx, { direcao: 'PAYABLE', mes, situacao: 'TODAS' }),
   ]);
 
   const blocoDeEntradas = montarBloco(entradas, 'ENTRADA');
@@ -164,11 +165,11 @@ export async function gerarOrcamento(prisma: PrismaClient, userId: string, mes: 
  */
 export async function detalharSaldo(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   mes: string,
   leitura: Leitura,
 ) {
-  const orcamento = await gerarOrcamento(prisma, userId, mes);
+  const orcamento = await gerarOrcamento(prisma, ctx, mes);
 
   const linhaDe = (item: Lancamento, centavos: number) => ({
     id: item.id,
@@ -266,12 +267,16 @@ export async function detalharSaldo(
 }
 
 /** Números do painel: o mês corrente mais o que ficou para trás. */
-export async function gerarResumo(prisma: PrismaClient, userId: string, mes: string) {
-  const orcamento = await gerarOrcamento(prisma, userId, mes);
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+export async function gerarResumo(prisma: PrismaClient, ctx: Contexto, mes: string) {
+  const orcamento = await gerarOrcamento(prisma, ctx, mes);
+  const idsDasFichas = await fichasDoUsuario(prisma, ctx);
 
+  // Os cartões que o usuário enxerga no espaço: os dele e os de quem liberou a visão.
   const faturasEmAberto = await prisma.invoice.count({
-    where: { card: { ownerUserId: userId }, status: 'OPEN' },
+    where: {
+      card: { spaceId: ctx.espacoId, ownerUserId: { in: await autoresVisiveis(prisma, ctx) } },
+      status: 'OPEN',
+    },
   });
 
   const proximo = await prisma.obligation.findFirst({

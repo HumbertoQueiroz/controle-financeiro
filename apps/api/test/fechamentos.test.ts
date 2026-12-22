@@ -5,18 +5,20 @@ import { criarApp, criarUsuario, logar, type App } from './helpers.js';
 let app: App;
 let cookie: string;
 let anaId: string;
+let espacoId: string;
 let brunoFichaId: string;
 
 beforeEach(async () => {
   await limparBanco();
   app = await criarApp();
 
-  const { usuario } = await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
+  const { usuario, espaco } = await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
   anaId = usuario.id;
+  espacoId = espaco.id;
   cookie = await logar(app, 'ana@exemplo.com');
 
   const bruno = await app.prisma.person.create({
-    data: { name: 'Bruno', ownerId: anaId },
+    data: { name: 'Bruno', ownerId: anaId, spaceId: espacoId },
   });
   brunoFichaId = bruno.id;
 });
@@ -154,8 +156,10 @@ describe('fechamento por participante', () => {
     expect((await quitar({ lancamentosIds: [primeira.json().id] })).json().numero).toBe(1);
     expect((await quitar({ lancamentosIds: [segunda.json().id] })).json().numero).toBe(2);
 
-    const usuario = await app.prisma.user.findUniqueOrThrow({ where: { id: anaId } });
-    expect(usuario.nextSettlementNumber).toBe(3);
+    // A sequência é do espaço, e não mais da conta: dois membros fechando contas na mesma
+    // casa dividem a numeração.
+    const espaco = await app.prisma.space.findUniqueOrThrow({ where: { id: espacoId } });
+    expect(espaco.nextSettlementNumber).toBe(3);
   });
 
   it('lança o acerto da diferença como título novo', async () => {
@@ -218,7 +222,9 @@ describe('fechamento por participante', () => {
   });
 
   it('recusa lançamento que não é deste participante', async () => {
-    const carla = await app.prisma.person.create({ data: { name: 'Carla', ownerId: anaId } });
+    const carla = await app.prisma.person.create({
+      data: { name: 'Carla', ownerId: anaId, spaceId: espacoId },
+    });
     const daCarla = await lancar({
       direcao: 'RECEIVABLE',
       descricao: 'Da Carla',
@@ -234,9 +240,11 @@ describe('fechamento por participante', () => {
   });
 
   it('não expõe pessoa de outro usuário', async () => {
-    const { usuario: outro } = await criarUsuario(app, { email: 'outro@exemplo.com' });
+    const { usuario: outro, espaco: doOutro } = await criarUsuario(app, {
+      email: 'outro@exemplo.com',
+    });
     const pessoaAlheia = await app.prisma.person.create({
-      data: { name: 'Alheia', ownerId: outro.id },
+      data: { name: 'Alheia', ownerId: outro.id, spaceId: doOutro.id },
     });
 
     const resposta = await app.inject({
@@ -246,6 +254,63 @@ describe('fechamento por participante', () => {
     });
 
     expect(resposta.statusCode).toBe(404);
+  });
+
+  it('na mesma casa, a numeração é do espaço e o histórico é de quem fechou', async () => {
+    // A Carla entra na casa da Ana como editora, com a ficha dela naquele espaço.
+    const { usuario: carla } = await criarUsuario(app, {
+      email: 'carla@exemplo.com',
+      nome: 'Carla',
+    });
+    await app.prisma.member.create({
+      data: { spaceId: espacoId, userId: carla.id, role: 'EDITOR' },
+    });
+    await app.prisma.person.create({
+      data: { name: 'Carla', ownerId: anaId, spaceId: espacoId, userId: carla.id },
+    });
+    const daCarla = { cookie: await logar(app, 'carla@exemplo.com'), 'x-espaco': espacoId };
+
+    const daAna = await aReceber('Da Ana', '10.00', '2026-08-10');
+    expect((await quitar({ lancamentosIds: [daAna.json().id] })).json().numero).toBe(1);
+
+    const lancadoPelaCarla = await app.inject({
+      method: 'POST',
+      url: '/lancamentos',
+      headers: daCarla,
+      payload: {
+        direcao: 'RECEIVABLE',
+        descricao: 'Da Carla',
+        valor: '20.00',
+        vencimento: '2026-08-10',
+        formaDePagamento: 'CASH',
+        pessoaId: brunoFichaId,
+      },
+    });
+
+    // O fechamento da Carla com o Bruno só traz o que é dela, e continua a sequência da casa.
+    const visto = await app.inject({
+      method: 'GET',
+      url: `/participantes/${brunoFichaId}/fechamento?mes=2026-08`,
+      headers: daCarla,
+    });
+    expect(visto.json().aReceber).toHaveLength(1);
+    expect(visto.json().proximoNumero).toBe(2);
+
+    const quitado = await app.inject({
+      method: 'POST',
+      url: `/participantes/${brunoFichaId}/fechamento/quitar`,
+      headers: daCarla,
+      payload: {
+        mes: '2026-08',
+        dataDaQuitacao: '2026-08-31',
+        lancamentosIds: [lancadoPelaCarla.json().id],
+      },
+    });
+    expect(quitado.json().numero).toBe(2);
+
+    // O histórico da Ana não mostra o fechamento da Carla: ele tem autor, e é privado.
+    const historico = await app.inject({ method: 'GET', url: '/fechamentos', headers: { cookie } });
+    expect(historico.json().map((item: { numero: number }) => item.numero)).toEqual([1]);
   });
 
   it('exige sessão', async () => {
@@ -299,7 +364,9 @@ describe('saldo com cada participante', () => {
   }
 
   it('devolve o líquido de cada pessoa, do maior credor ao maior devedor', async () => {
-    const carla = await app.prisma.person.create({ data: { name: 'Carla', ownerId: anaId } });
+    const carla = await app.prisma.person.create({
+      data: { name: 'Carla', ownerId: anaId, spaceId: espacoId },
+    });
 
     await aReceber('Pizza', '300.00', '2026-08-10');
     await aPagar('Uber', '100.00', '2026-08-12');
@@ -593,5 +660,40 @@ describe('origem no cartão dentro do fechamento', () => {
 
     expect(dados.aReceber[0].dataDoLancamento).not.toBeNull();
     expect(dados.aReceber[0].vencimento).toContain('2026-08-10');
+  });
+});
+
+describe('achados do QA da família (rodada 3) — fechamento por participante', () => {
+  it('duplo "Confirmar fechamento" grava um fechamento só (INI-001)', async () => {
+    const conta = await aReceber('Churrasco', '70.00', '2026-08-10');
+    const id = conta.json().id as string;
+    const corpo = {
+      lancamentosIds: [id],
+      novoTitulo: { descricao: 'Acerto', vencimento: '2026-09-10', formaDePagamento: 'CASH' },
+    };
+
+    const respostas = await Promise.all([quitar(corpo), quitar(corpo)]);
+
+    expect(respostas.map((resposta) => resposta.statusCode).sort()).toEqual([200, 422]);
+    expect(await app.prisma.participantSettlement.count()).toBe(1);
+    expect(await app.prisma.payment.count({ where: { obligationId: id } })).toBe(1);
+    expect(await app.prisma.obligation.count({ where: { description: 'Acerto' } })).toBe(1);
+  });
+});
+
+describe('agenda do fechamento (INI-007)', () => {
+  it('dia do mês fora de 1–31 devolve 400 com o campo e a frase', async () => {
+    const resposta = await app.inject({
+      method: 'PUT',
+      url: `/participantes/${brunoFichaId}/fechamento/agenda`,
+      headers: { cookie },
+      payload: { ativa: true, diaDoMes: 45 },
+    });
+
+    expect(resposta.statusCode).toBe(400);
+    expect(resposta.json()).toMatchObject({
+      campo: 'diaDoMes',
+      mensagem: 'Use um dia entre 1 e 31',
+    });
   });
 });

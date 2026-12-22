@@ -1,11 +1,13 @@
 import { z } from 'zod';
+import { MENSAGEM_DE_VALOR_MAXIMO, valorCabeNoBanco } from '../dinheiro.js';
 import { direcaoSchema } from './lancamento.js';
 import { mesDeReferenciaSchema } from './cartao.js';
 
 const valorSchema = z
   .string()
   .regex(/^\d+(\.\d{1,2})?$/, 'Valor inválido')
-  .refine((valor) => Number(valor) > 0, 'O valor precisa ser maior que zero');
+  .refine((valor) => Number(valor) > 0, 'O valor precisa ser maior que zero')
+  .refine(valorCabeNoBanco, MENSAGEM_DE_VALOR_MAXIMO);
 
 /** Hex de seis dígitos. A tela oferece uma paleta, mas o campo aceita qualquer cor. */
 const corSchema = z

@@ -216,3 +216,91 @@ describe('acesso ao relatório de outra pessoa', () => {
     ).toBe(403);
   });
 });
+
+describe('papel no espaço', () => {
+  /** Ana dona da casa; Lia entra como leitora, com a ficha dela ali. */
+  async function casaComLeitora() {
+    const { usuario: ana, espaco: casa } = await criarUsuario(app, { email: 'ana@exemplo.com' });
+    const { usuario: lia } = await criarUsuario(app, { email: 'lia@exemplo.com', nome: 'Lia' });
+    await app.prisma.member.create({ data: { spaceId: casa.id, userId: lia.id, role: 'VIEWER' } });
+    await app.prisma.person.create({
+      data: { name: 'Lia', ownerId: ana.id, userId: lia.id, spaceId: casa.id },
+    });
+
+    const cookie = await logar(app, 'lia@exemplo.com');
+    return { ana, lia, casa, headers: { cookie, 'x-espaco': casa.id } };
+  }
+
+  it('a leitora usa as rotas da própria conta dentro da casa', async () => {
+    const { headers } = await casaComLeitora();
+
+    // Ser leitora da casa não tira dela a própria conta: senha, LGPD e consentimentos.
+    const senha = await app.inject({
+      method: 'POST',
+      url: '/auth/trocar-senha',
+      headers,
+      payload: { senhaAtual: 'Senha-De-Teste-123', novaSenha: 'Outra-Senha-Forte-456' },
+    });
+    expect(senha.statusCode).toBe(200);
+
+    expect((await app.inject({ method: 'GET', url: '/eu/dados', headers })).statusCode).toBe(200);
+
+    const compartilhou = await app.inject({
+      method: 'POST',
+      url: '/compartilhamentos',
+      headers,
+      payload: { email: 'bruno@exemplo.com', escopo: 'BOTH' },
+    });
+    expect(compartilhou.statusCode).toBe(201);
+
+    const convite = compartilhou.json().conviteId;
+    expect(
+      (await app.inject({ method: 'DELETE', url: `/convites/${convite}`, headers })).statusCode,
+    ).toBe(200);
+
+    expect(
+      (await app.inject({ method: 'POST', url: '/auth/aceitar-termos', headers })).statusCode,
+    ).toBe(200);
+  });
+
+  it('a leitora não cadastra pessoa na casa', async () => {
+    const { casa, headers } = await casaComLeitora();
+    const antes = await app.prisma.person.count({ where: { spaceId: casa.id } });
+
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers,
+      payload: { nome: 'Visita' },
+    });
+
+    expect(resposta.statusCode).toBe(403);
+    expect(await app.prisma.person.count({ where: { spaceId: casa.id } })).toBe(antes);
+  });
+
+  it('a leitora pode excluir a própria conta', async () => {
+    const { lia, headers } = await casaComLeitora();
+
+    expect((await app.inject({ method: 'DELETE', url: '/eu', headers })).statusCode).toBe(200);
+    expect(
+      (await app.prisma.user.findUniqueOrThrow({ where: { id: lia.id } })).anonymizedAt,
+    ).toBeTruthy();
+  });
+
+  it('recusa o cabeçalho de um espaço do qual não se é membro', async () => {
+    const { espaco: casaDaAna } = await criarUsuario(app, { email: 'ana@exemplo.com' });
+    await criarUsuario(app, { email: 'intruso@exemplo.com' });
+    const cookie = await logar(app, 'intruso@exemplo.com');
+    const headers = { cookie, 'x-espaco': casaDaAna.id };
+
+    // Nem leitura, nem rota pessoal: cair no espaço padrão em silêncio faria a tela de uma
+    // casa mostrar os dados de outra.
+    for (const pedido of [
+      { method: 'GET' as const, url: '/pessoas' },
+      { method: 'GET' as const, url: '/auth/eu' },
+      { method: 'GET' as const, url: '/eu/dados' },
+    ]) {
+      expect((await app.inject({ ...pedido, headers })).statusCode).toBe(403);
+    }
+  });
+});

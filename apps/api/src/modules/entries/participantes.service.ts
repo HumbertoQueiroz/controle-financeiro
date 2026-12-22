@@ -1,4 +1,4 @@
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import type { QuitarFechamento } from '@controle/shared';
 import {
   deCentavos,
@@ -8,28 +8,67 @@ import {
   somarCentavos,
 } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
+import { autoresVisiveis, fichaNoEspaco, fichasPara, type Contexto } from '../../lib/contexto.js';
 import {
   CAMPOS,
-  fichasDoUsuario,
+  decisorasPara,
   nasceConfirmado,
   origensNoCartao,
   paraSaida,
 } from './entries.service.js';
 import { paraSaidaDaAgenda } from './agenda.service.js';
-import { registrarPagamento } from './pagamentos.service.js';
+import { travarParaPagamento } from '../../lib/travas.js';
+import { confirmarPagamento, registrarPagamento } from './pagamentos.service.js';
+
+/**
+ * O que o título ainda soma a um acerto, descontado tudo o que já foi pago **ou declarado**
+ * (EXP-025). A régua é a da baixa avulsa e a do fechamento do grupo: o pagamento pendente
+ * ainda não abate a dívida, mas já foi anunciado — contá-lo de novo no acerto faria quem
+ * recebe gravar um segundo pagamento por cima da declaração, e o título ficaria pago em
+ * dobro quando a declaração fosse confirmada.
+ */
+function restanteNoAcertoEmCentavos(obrigacao: {
+  amount: Prisma.Decimal;
+  payments: { amount: Prisma.Decimal }[];
+}) {
+  const declarado = somarCentavos(
+    obrigacao.payments.map((pagamento) => paraCentavos(pagamento.amount.toString())),
+  );
+
+  return Math.max(0, paraCentavos(obrigacao.amount.toString()) - declarado);
+}
+
+/**
+ * Quem pede deve, declarou o valor todo e espera a confirmação de quem recebe: não há o que
+ * quitar ali. O título fica fora da seleção, e a quitação o ignora se ele vier mesmo assim.
+ */
+function aguardaConfirmacao(
+  obrigacao: Parameters<typeof nasceConfirmado>[0] & {
+    amount: Prisma.Decimal;
+    payments: { amount: Prisma.Decimal; confirmed: boolean }[];
+  },
+  userId: string,
+) {
+  return (
+    !nasceConfirmado(obrigacao, userId) &&
+    obrigacao.payments.some((pagamento) => !pagamento.confirmed) &&
+    restanteNoAcertoEmCentavos(obrigacao) === 0
+  );
+}
 
 /**
  * Todas as fichas que representam o participante.
  *
- * A ficha da minha agenda é uma; se ele também tem conta, as fichas que **outras** agendas
+ * O participante é uma pessoa **do espaço ativo**. A ficha da casa é uma; se ele também tem conta, as fichas que **outras** agendas
  * criaram para ele apontam para a mesma pessoa. Fechar contas olhando só a minha ficha
  * deixaria de fora a dívida que ele mesmo lançou no meu nome, e o acerto sairia errado
  * justamente no caso em que os dois lados usam o sistema.
  */
-async function fichasDoParticipante(prisma: PrismaClient, participanteId: string, donoId: string) {
+async function fichasDoParticipante(prisma: PrismaClient, participanteId: string, ctx: Contexto) {
   const participante = await prisma.person.findFirst({
-    where: { id: participanteId, ownerId: donoId },
-    select: { id: true, name: true, userId: true },
+    where: { id: participanteId, spaceId: ctx.espacoId },
+    select: { id: true, ...CAMPOS_DO_NOME },
   });
 
   if (!participante) {
@@ -48,6 +87,34 @@ async function fichasDoParticipante(prisma: PrismaClient, participanteId: string
   return { participante, ids: vinculadas.map((ficha) => ficha.id) };
 }
 
+/**
+ * As fichas **do próprio usuário** que entram num acerto: a dele no espaço e, no espaço
+ * padrão, as que terceiros criaram para ele nas casas deles.
+ *
+ * De propósito sem as fichas de quem liberou a visão (`fichasVisiveis` as inclui): ver as
+ * contas do cônjuge não faz de mim parte delas. Com elas aqui, o cônjuge sumiria da lista de
+ * participantes — a ficha dele contaria como minha — e eu poderia quitar em lote uma dívida
+ * que é dele com um terceiro.
+ */
+async function fichasProprias(prisma: PrismaClient, ctx: Contexto): Promise<string[]> {
+  const condicoes: Prisma.PersonWhereInput[] = [{ spaceId: ctx.espacoId, userId: ctx.userId }];
+
+  if (ctx.padrao) {
+    const membro = await prisma.member.findMany({
+      where: { userId: ctx.userId },
+      select: { spaceId: true },
+    });
+    condicoes.push({
+      userId: ctx.userId,
+      spaceId: { notIn: membro.map((item) => item.spaceId) },
+    });
+  }
+
+  const fichas = await prisma.person.findMany({ where: { OR: condicoes }, select: { id: true } });
+
+  return fichas.map((ficha) => ficha.id);
+}
+
 /** Primeiro instante do mês seguinte: o teto exclusivo do período. */
 function fimDoMes(mes: string): Date {
   return new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 1));
@@ -64,12 +131,14 @@ function fimDoMes(mes: string): Date {
  * junho que ninguém pagou continua devida em agosto, e ignorá-la mostraria saldo zero com
  * alguém que deve há três meses.
  */
-export async function listarSaldos(prisma: PrismaClient, userId: string, mes: string) {
-  const minhasFichas = await fichasDoUsuario(prisma, userId);
+export async function listarSaldos(prisma: PrismaClient, ctx: Contexto, mes: string) {
+  const minhasFichas = await fichasProprias(prisma, ctx);
 
+  // As pessoas do espaço, inclusive os outros membros da casa: acertar contas com o cônjuge
+  // é o mesmo gesto que acertar com o amigo do rolê.
   const pessoas = await prisma.person.findMany({
-    where: { ownerId: userId, id: { notIn: minhasFichas }, anonymizedAt: null },
-    select: { id: true, name: true, color: true, userId: true },
+    where: { spaceId: ctx.espacoId, id: { notIn: minhasFichas }, anonymizedAt: null },
+    select: { id: true, color: true, ...CAMPOS_DO_NOME },
     orderBy: { name: 'asc' },
   });
 
@@ -138,7 +207,7 @@ export async function listarSaldos(prisma: PrismaClient, userId: string, mes: st
 
       return {
         id: pessoa.id,
-        nome: pessoa.name,
+        nome: nomeDaFicha(pessoa, ctx.userId),
         cor: pessoa.color,
         temConta: pessoa.userId !== null,
         aReceber: deCentavos(total.aReceber),
@@ -166,21 +235,26 @@ export async function listarSaldos(prisma: PrismaClient, userId: string, mes: st
  */
 export async function obterDadosFechamento(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   participanteId: string,
   mes: string,
 ) {
-  const [{ participante, ids: idsDoParticipante }, minhasFichas, usuario] = await Promise.all([
-    fichasDoParticipante(prisma, participanteId, userId),
-    fichasDoUsuario(prisma, userId),
-    prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { nextSettlementNumber: true },
-    }),
-  ]);
+  // O número vem do espaço: dois membros fechando contas na mesma casa precisam de uma
+  // sequência só, senão a casa teria dois "fechamento nº 7".
+  const [{ participante, ids: idsDoParticipante }, minhasFichas, espaco, autores] =
+    await Promise.all([
+      fichasDoParticipante(prisma, participanteId, ctx),
+      fichasProprias(prisma, ctx),
+      prisma.space.findUniqueOrThrow({
+        where: { id: ctx.espacoId },
+        select: { nextSettlementNumber: true },
+      }),
+      autoresVisiveis(prisma, ctx),
+    ]);
 
-  const agenda = await prisma.settlementSchedule.findUnique({
-    where: { personId: participanteId },
+  // A agenda tem autor: a de outro membro, sem visão liberada, não aparece aqui.
+  const agenda = await prisma.settlementSchedule.findFirst({
+    where: { personId: participanteId, spaceId: ctx.espacoId, ownerId: { in: autores } },
     select: { active: true, dayOfMonth: true, lastMonth: true },
   });
 
@@ -199,23 +273,32 @@ export async function obterDadosFechamento(
   });
 
   const origens = await origensNoCartao(prisma, obrigacoes);
-  const lancamentos = obrigacoes.map((obrigacao) => paraSaida(obrigacao, minhasFichas, origens));
+  const [deEscrita, decisoras] = await Promise.all([
+    fichasPara(prisma, ctx, 'escrita'),
+    decisorasPara(prisma, ctx),
+  ]);
+  const lancamentos = obrigacoes.map((obrigacao) => ({
+    ...paraSaida(obrigacao, minhasFichas, origens, deEscrita, ctx.userId, decisoras),
+    aguardandoConfirmacao: aguardaConfirmacao(obrigacao, ctx.userId),
+    restanteNoAcerto: deCentavos(restanteNoAcertoEmCentavos(obrigacao)),
+  }));
   const aReceber = lancamentos.filter((item) => item.direcao === 'RECEIVABLE');
   const aPagar = lancamentos.filter((item) => item.direcao === 'PAYABLE');
 
   // O que conta é o **restante**, não o valor cheio: um título pago pela metade entra no
-  // acerto pela metade que falta, senão o saldo cobraria duas vezes o que já foi pago.
-  const totalAReceber = somarCentavos(aReceber.map((item) => paraCentavos(item.restante)));
-  const totalAPagar = somarCentavos(aPagar.map((item) => paraCentavos(item.restante)));
+  // acerto pela metade que falta, senão o saldo cobraria duas vezes o que já foi pago. E o
+  // restante desconta o que foi declarado e espera confirmação (EXP-025), como a quitação.
+  const totalAReceber = somarCentavos(aReceber.map((item) => paraCentavos(item.restanteNoAcerto)));
+  const totalAPagar = somarCentavos(aPagar.map((item) => paraCentavos(item.restanteNoAcerto)));
 
   return {
     participante: {
       id: participante.id,
-      nome: participante.name,
+      nome: nomeDaFicha(participante, ctx.userId),
       temConta: participante.userId !== null,
     },
     mes,
-    proximoNumero: usuario.nextSettlementNumber,
+    proximoNumero: espaco.nextSettlementNumber,
     aReceber,
     aPagar,
     totalAReceber: deCentavos(totalAReceber),
@@ -241,7 +324,7 @@ function totaisPorCartao(
     cartaoId: string | null;
     cartao: string | null;
     cartaoCor: string | null;
-    restante: string;
+    restanteNoAcerto: string;
   }[],
 ) {
   const porCartao = new Map<string, { nome: string; cor: string | null; valores: number[] }>();
@@ -255,7 +338,7 @@ function totaisPorCartao(
       valores: [],
     };
 
-    atual.valores.push(paraCentavos(lancamento.restante));
+    atual.valores.push(paraCentavos(lancamento.restanteNoAcerto));
     porCartao.set(lancamento.cartaoId, atual);
   }
 
@@ -277,17 +360,22 @@ function totaisPorCartao(
  */
 export async function listarHistorico(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   participanteId?: string,
 ) {
+  // O fechamento tem autor: cada membro vê os que fez e os de quem liberou a visão.
   const fechamentos = await prisma.participantSettlement.findMany({
-    where: { ownerId: userId, ...(participanteId ? { personId: participanteId } : {}) },
+    where: {
+      spaceId: ctx.espacoId,
+      ownerId: { in: await autoresVisiveis(prisma, ctx) },
+      ...(participanteId ? { personId: participanteId } : {}),
+    },
     select: {
       id: true,
       number: true,
       month: true,
       personId: true,
-      person: { select: { name: true } },
+      person: { select: CAMPOS_DO_NOME },
       totalReceivable: true,
       totalPayable: true,
       balance: true,
@@ -327,7 +415,7 @@ export async function listarHistorico(
     numero: fechamento.number,
     mes: fechamento.month.trim(),
     participanteId: fechamento.personId,
-    participante: fechamento.person.name,
+    participante: nomeDaFicha(fechamento.person, ctx.userId),
     totalAReceber: fechamento.totalReceivable.toString(),
     totalAPagar: fechamento.totalPayable.toString(),
     saldo: fechamento.balance.toString(),
@@ -351,12 +439,12 @@ export async function listarHistorico(
  */
 export async function quitarFechamento(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   participanteId: string,
   dados: QuitarFechamento,
 ) {
-  const { ids: idsDoParticipante } = await fichasDoParticipante(prisma, participanteId, userId);
-  const minhasFichas = await fichasDoUsuario(prisma, userId);
+  const { ids: idsDoParticipante } = await fichasDoParticipante(prisma, participanteId, ctx);
+  const minhasFichas = await fichasProprias(prisma, ctx);
 
   const selecionados = await prisma.obligation.findMany({
     where: {
@@ -377,11 +465,61 @@ export async function quitarFechamento(
     throw new ErroDeRegra('Algum lançamento selecionado mudou. Recarregue o fechamento');
   }
 
+  // Visão é só visão, e quem está fora da casa só lê: no espaço padrão o acerto mostra a
+  // dívida que o amigo lançou na casa dele, mas quitá-la é escrever numa casa da qual não
+  // participo. Quem quita lá é quem está lá.
+  const deEscrita = await fichasPara(prisma, ctx, 'escrita');
+  const deOutraCasa = selecionados.some(
+    (obrigacao) =>
+      !(
+        (obrigacao.debtorId !== null && deEscrita.includes(obrigacao.debtorId)) ||
+        (obrigacao.creditorId !== null && deEscrita.includes(obrigacao.creditorId))
+      ),
+  );
+
+  if (deOutraCasa) {
+    throw new ErroDeRegra(
+      'Há lançamento de outra casa na seleção. Ele só pode ser quitado por quem está nela',
+    );
+  }
+
   return prisma.$transaction(async (tx) => {
+    // Duplo clique em "Confirmar fechamento" (INI-001): os dois pedidos leram os mesmos
+    // títulos abertos fora da transação e cada um gravava o pagamento inteiro e o próprio
+    // acerto. Travar os títulos e relê-los aqui dentro faz o segundo esperar o primeiro e
+    // enxergar o que ele gravou. A trava segue a ordem do sistema (`lib/travas.ts`): o grupo
+    // dos títulos de despesa de grupo e depois os títulos, em ordem de id — a mesma da baixa
+    // e do fechamento do grupo, para os três fazerem fila sem deadlock.
+    await travarParaPagamento(tx, dados.lancamentosIds);
+
+    const relidos = await tx.obligation.findMany({
+      where: { id: { in: dados.lancamentosIds }, status: { in: ['OPEN', 'PARTIAL'] } },
+      select: CAMPOS,
+    });
+
+    // O título que o outro pedido quitou já não está aberto: a tela estava velha, e o saldo
+    // que a pessoa viu não é mais o que seria acertado.
+    if (relidos.length !== selecionados.length) {
+      throw new ErroDeRegra('Algum lançamento selecionado mudou. Recarregue o fechamento');
+    }
+
+    // A dívida minha com outra conta que eu já declarei por inteiro não tem o que quitar: só
+    // espera a confirmação de quem recebe (EXP-025). A tela não a oferece
+    // (`aguardandoConfirmacao`), e se vier mesmo assim fica de fora — recusar tudo por causa
+    // dela prendia a pessoa num "mudou" que voltava a cada recarga.
+    const atuais = relidos.filter((obrigacao) => !aguardaConfirmacao(obrigacao, ctx.userId));
+
+    if (atuais.length === 0) {
+      throw new ErroDeRegra(
+        'Os lançamentos selecionados já foram declarados como pagos e aguardam a confirmação de quem recebe',
+      );
+    }
+
     // `increment` e não ler-somar-gravar: dois fechamentos simultâneos receberiam o mesmo
-    // número, e dois papéis diferentes passariam a se chamar "fechamento nº 7".
-    const { nextSettlementNumber } = await tx.user.update({
-      where: { id: userId },
+    // número, e dois papéis diferentes passariam a se chamar "fechamento nº 7". A sequência
+    // é do espaço, como o único `(spaceId, number)` exige.
+    const { nextSettlementNumber } = await tx.space.update({
+      where: { id: ctx.espacoId },
       data: { nextSettlementNumber: { increment: 1 } },
       select: { nextSettlementNumber: true },
     });
@@ -389,10 +527,27 @@ export async function quitarFechamento(
     const numero = nextSettlementNumber - 1;
     const observacao = observacaoDaQuitacao(numero, dados.mes);
 
-    for (const obrigacao of selecionados) {
-      const restante =
-        paraCentavos(obrigacao.amount.toString()) -
-        paraCentavos(obrigacao.settledAmount.toString());
+    // Calculado antes de gravar: é o que cada título soma ao acerto, descontado o que já foi
+    // pago ou declarado. É também o valor que vai para o papel.
+    const restantes = new Map(
+      atuais.map((obrigacao) => [obrigacao.id, restanteNoAcertoEmCentavos(obrigacao)]),
+    );
+
+    for (const obrigacao of atuais) {
+      // A mesma regra da baixa avulsa: quitar uma dívida **minha** com quem tem conta
+      // continua dependendo da palavra de quem recebe. O fechamento organiza o acerto,
+      // não dá ao devedor um atalho para dar a própria dívida por paga.
+      const confirmado = nasceConfirmado(obrigacao, ctx.userId);
+
+      // Quem recebe confirma o que o devedor já declarou, em vez de gravar outro pagamento
+      // por cima (EXP-025) — o que `quitarNoFechamento` do grupo já fazia.
+      if (confirmado) {
+        for (const pagamento of obrigacao.payments.filter((item) => !item.confirmed)) {
+          await confirmarPagamento(tx, pagamento.id, obrigacao.id);
+        }
+      }
+
+      const restante = restantes.get(obrigacao.id)!;
 
       if (restante <= 0) continue;
 
@@ -400,22 +555,16 @@ export async function quitarFechamento(
         valor: deCentavos(restante),
         pagoEm: dados.dataDaQuitacao,
         observacao,
-        // A mesma regra da baixa avulsa: quitar uma dívida **minha** com quem tem conta
-        // continua dependendo da palavra de quem recebe. O fechamento organiza o acerto,
-        // não dá ao devedor um atalho para dar a própria dívida por paga.
-        confirmed: nasceConfirmado(obrigacao, userId),
+        confirmed: confirmado,
       });
     }
 
     // Os valores do dia, para o registro. Calculados uma vez só e reaproveitados no acerto:
     // recalcular no meio da transação abriria espaço para os dois números divergirem.
-    const itens = selecionados.map((obrigacao) => ({
+    const itens = atuais.map((obrigacao) => ({
       obligationId: obrigacao.id,
       description: obrigacao.description,
-      amount: deCentavos(
-        paraCentavos(obrigacao.amount.toString()) -
-          paraCentavos(obrigacao.settledAmount.toString()),
-      ),
+      amount: deCentavos(restantes.get(obrigacao.id)!),
       receivable: obrigacao.creditorId !== null && minhasFichas.includes(obrigacao.creditorId),
     }));
 
@@ -431,10 +580,7 @@ export async function quitarFechamento(
 
     if (dados.novoTitulo) {
       if (saldo !== 0) {
-        const minhaFicha = await tx.person.findFirstOrThrow({
-          where: { userId, ownerId: userId },
-          select: { id: true },
-        });
+        const minhaFicha = await fichaNoEspaco(tx, ctx);
 
         // O saldo positivo vira um a receber do participante; o negativo, um a pagar meu.
         // O valor é sempre absoluto: quem é devedor e quem é credor está nos dois campos,
@@ -462,7 +608,8 @@ export async function quitarFechamento(
     // assinado precisa continuar batendo com o que foi assinado.
     await tx.participantSettlement.create({
       data: {
-        ownerId: userId,
+        ownerId: ctx.userId,
+        spaceId: ctx.espacoId,
         personId: participanteId,
         number: numero,
         month: dados.mes,
@@ -478,10 +625,10 @@ export async function quitarFechamento(
     // A agenda avança para o mês fechado, e para de cobrar este acerto. `updateMany` para
     // não falhar quando não há agenda: a maioria dos fechamentos é avulsa.
     await tx.settlementSchedule.updateMany({
-      where: { personId: participanteId, ownerId: userId },
+      where: { personId: participanteId, spaceId: ctx.espacoId, ownerId: ctx.userId },
       data: { lastMonth: dados.mes },
     });
 
-    return { numero, quitados: selecionados.length, acertoId };
+    return { numero, quitados: atuais.length, acertoId };
   });
 }

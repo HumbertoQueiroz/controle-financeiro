@@ -27,8 +27,20 @@ justamente no caso em que os dois lados usam o sistema.
 
 ## O que entra na conta é o restante
 
-`amount − settledAmount`, nunca o valor cheio. Um título pago pela metade entra pela metade
+`amount − (tudo o que já foi pago ou declarado)`, nunca o valor cheio (`restanteNoAcerto` em
+cada título da prévia, e os totais saem dele). Um título pago pela metade entra pela metade
 que falta; pelo cheio, o acerto cobraria de novo o que já foi pago.
+
+O pagamento **declarado** e ainda pendente também sai da conta (EXP-025), como na baixa
+avulsa e no fechamento do grupo:
+
+- **Quem recebe** quita confirmando a declaração pendente e grava só o que falta. Gravar outro
+  pagamento por cima deixava o título pago em dobro quando a declaração fosse confirmada.
+- **Quem deve** e já declarou o valor todo não tem o que quitar ali: o título vem com
+  `aguardandoConfirmacao: true`, não é selecionável e não entra nos totais. Se vier na seleção
+  mesmo assim, a quitação o ignora (e responde 422 "Os lançamentos selecionados já foram
+  declarados como pagos e aguardam a confirmação de quem recebe" só quando não sobra nenhum
+  outro).
 
 ## Numeração
 
@@ -61,6 +73,11 @@ O corpo traz `lancamentosIds`, e o serviço **recusa** se algum id não for enco
 os títulos abertos daquele participante. Quitar só o que deu para achar mudaria o saldo, e o
 acerto sairia de um total que a pessoa não viu na tela — um id que já foi quitado noutra aba
 é exatamente esse caso.
+
+A quitação trava os títulos na ordem do sistema — o grupo dos que vêm de despesa de grupo e
+depois os títulos, em ordem de id (ver [a ordem das travas](rateio-de-grupo.md#a-ordem-das-travas))
+— e relê tudo depois da trava. Duplo clique, ou quitação ao mesmo tempo que a baixa avulsa ou
+o fechamento do grupo, fazem fila: o segundo vê o que o primeiro gravou.
 
 O que fica de fora continua em aberto, e é o que permite fechar o mês deixando de lado uma
 conta ainda em discussão.

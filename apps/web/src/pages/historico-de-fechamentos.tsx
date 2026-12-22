@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import type { FechamentoDoHistorico } from '@controle/shared';
 import { mesPorExtenso } from '@controle/shared';
 import { api } from '@/lib/api';
-import { formatarData } from '@/lib/utils';
+import { formatarMomento } from '@/lib/utils';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { Valor } from '@/components/ui/valor';
@@ -64,7 +64,7 @@ export function HistoricoDeFechamentos() {
                     </span>
                     <span className="text-xs text-texto-suave">
                       {mesPorExtenso(fechamento.mes)} · fechado em{' '}
-                      {formatarData(fechamento.fechadoEm)} · {fechamento.itens.length} título
+                      {formatarMomento(fechamento.fechadoEm)} · {fechamento.itens.length} título
                       {fechamento.itens.length === 1 ? '' : 's'}
                     </span>
                   </div>

@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { Pessoa, RatearLancamento } from '@controle/shared';
 import { deCentavos, formatarValor, paraCentavos, somarCentavos } from '@controle/shared';
 import { cn } from '@/lib/utils';
+import { paraValorCanonico } from '@/lib/valor';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/campo';
 import { Painel } from '@/components/ui/painel';
@@ -72,7 +73,8 @@ export function PainelDeRateio({
     if (modo === 'VALORES') {
       return escolhidas.map((pessoaId) => ({
         pessoaId,
-        valor: paraCentavos(valores[pessoaId] || '0'),
+        // O texto fica como a pessoa escreve (`1.000,50`) até ela sair do campo.
+        valor: paraCentavos(paraValorCanonico(valores[pessoaId] ?? '') ?? '0'),
       }));
     }
 

@@ -8,6 +8,11 @@ import { ErroDeRegra } from '../../lib/erros.js';
  * Devolve o que é da pessoa, não o que apenas a menciona: as obrigações em que ela é parte
  * entram, mas os dados de contato de terceiros que o outro lado cadastrou não — exportar
  * a agenda alheia junto seria vazar dado de quem não pediu nada.
+ *
+ * Os espaços entram como participação (qual casa, com que papel), e os cadastros que a
+ * pessoa criou entram pelo que ela registrou — nome da categoria, da conta, do grupo. A casa
+ * inteira não entra: o que os outros membros cadastraram é deles, mesmo morando no mesmo
+ * espaço.
  */
 export async function exportarDados(prisma: PrismaClient, userId: string) {
   const usuario = await prisma.user.findUniqueOrThrow({
@@ -18,11 +23,34 @@ export async function exportarDados(prisma: PrismaClient, userId: string) {
       email: true,
       role: true,
       createdAt: true,
+      defaultSpaceId: true,
+      memberships: {
+        select: { role: true, createdAt: true, space: { select: { id: true, name: true } } },
+        orderBy: { createdAt: 'asc' },
+      },
+      // Pessoas que ela cadastrou. Só o nome e a casa: o contato de terceiros fica de fora
+      // pelo mesmo motivo de cima — a exportação é dela, não da agenda dela.
+      people: {
+        // `OR` com nulo explícito: no SQL, `NOT (userId = x)` descarta as fichas sem conta.
+        where: { OR: [{ userId: null }, { userId: { not: userId } }] },
+        select: { name: true, space: { select: { name: true } } },
+      },
+      categorias: { select: { name: true, direction: true, archived: true } },
+      contas: { select: { name: true, kind: true, archived: true } },
+      groups: { select: { name: true, createdAt: true } },
+      fornecedores: { select: { descriptionKey: true, nickname: true } },
       // Todas as fichas que apontam para esta conta: a própria e as que outras pessoas
       // criaram na agenda delas. Exportar só a própria esconderia do titular metade dos
       // registros que existem sobre ele.
       pessoasVinculadas: {
-        select: { id: true, name: true, email: true, phone: true, ownerId: true },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          ownerId: true,
+          spaceId: true,
+        },
       },
       termsAcceptances: {
         select: { documentType: true, version: true, acceptedAt: true, ipAddress: true },
@@ -50,7 +78,10 @@ export async function exportarDados(prisma: PrismaClient, userId: string) {
   });
 
   const idsDasFichas = usuario.pessoasVinculadas.map((pessoa) => pessoa.id);
-  const propria = usuario.pessoasVinculadas.find((pessoa) => pessoa.ownerId === userId);
+  // A ficha "Eu" é a do espaço padrão; sem ela, a primeira que a própria pessoa criou.
+  const propria =
+    usuario.pessoasVinculadas.find((pessoa) => pessoa.spaceId === usuario.defaultSpaceId) ??
+    usuario.pessoasVinculadas.find((pessoa) => pessoa.ownerId === userId);
 
   const obrigacoes = idsDasFichas.length
     ? await prisma.obligation.findMany({
@@ -81,6 +112,19 @@ export async function exportarDados(prisma: PrismaClient, userId: string) {
     },
     pessoa: propria ?? null,
     fichasEmAgendasAlheias: usuario.pessoasVinculadas.filter((p) => p.ownerId !== userId).length,
+    espacos: usuario.memberships.map((membro) => ({
+      nome: membro.space.name,
+      papel: membro.role,
+      desde: membro.createdAt,
+      padrao: membro.space.id === usuario.defaultSpaceId,
+    })),
+    cadastrosCriados: {
+      pessoas: usuario.people.map((p) => ({ nome: p.name, espaco: p.space.name })),
+      categorias: usuario.categorias,
+      contas: usuario.contas,
+      grupos: usuario.groups,
+      fornecedores: usuario.fornecedores,
+    },
     aceitesDeTermos: usuario.termsAcceptances,
     cartoes: usuario.cards,
     compartilhamentosConcedidos: usuario.grantsGiven,
@@ -105,6 +149,11 @@ export async function exportarDados(prisma: PrismaClient, userId: string) {
  * identifica a pessoa e preserva os valores, que são dado de terceiros tanto quanto dela.
  *
  * Está documentado em Docs/lgpd.md porque é uma decisão que será questionada.
+ *
+ * Nenhum espaço é apagado. No espaço em que a pessoa é a única integrante nada muda além da
+ * anonimização — é a casa dela, e os valores ficam pelo mesmo motivo de cima. No espaço que
+ * ela divide com outros, ela deixa de ser membro, e se era a única dona, o integrante mais
+ * antigo herda a posse: uma casa sem dono não teria quem convidasse nem removesse ninguém.
  */
 export async function anonimizarConta(prisma: PrismaClient, userId: string) {
   const usuario = await prisma.user.findUniqueOrThrow({
@@ -155,6 +204,49 @@ export async function anonimizarConta(prisma: PrismaClient, userId: string) {
     await tx.person.updateMany({
       where: { userId, ownerId: { not: userId } },
       data: { userId: null },
+    });
+
+    // Sai das casas que divide com outros; as que só ela habita ficam como estão.
+    const participacoes = await tx.member.findMany({
+      where: { userId },
+      select: {
+        spaceId: true,
+        role: true,
+        space: {
+          select: {
+            members: {
+              where: { userId: { not: userId } },
+              select: { id: true, role: true },
+              orderBy: { createdAt: 'asc' },
+            },
+          },
+        },
+      },
+    });
+
+    for (const participacao of participacoes) {
+      const outros = participacao.space.members;
+
+      if (outros.length === 0) continue;
+
+      await tx.member.delete({
+        where: { spaceId_userId: { spaceId: participacao.spaceId, userId } },
+      });
+
+      if (participacao.role === 'OWNER' && !outros.some((membro) => membro.role === 'OWNER')) {
+        await tx.member.update({ where: { id: outros[0]!.id }, data: { role: 'OWNER' } });
+      }
+    }
+
+    // A visão total liberada entre membros e os convites de espaço pendentes seguem a mesma
+    // regra do consentimento de relatório, logo abaixo.
+    await tx.viewGrant.deleteMany({
+      where: { OR: [{ fromUserId: userId }, { toUserId: userId }] },
+    });
+
+    await tx.spaceInvite.updateMany({
+      where: { invitedById: userId, status: 'PENDING' },
+      data: { status: 'REVOKED', revokedAt: agora },
     });
 
     // Consentimento morre com a conta: quem tinha acesso ao relatório dela perde agora,
