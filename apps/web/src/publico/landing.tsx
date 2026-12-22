@@ -35,7 +35,7 @@ export function Landing() {
         <div className="relative mx-auto flex w-full max-w-3xl flex-col items-center gap-6 text-center">
           <span className="inline-flex items-center gap-2 rounded-full border border-borda bg-superficie px-3 py-1 text-xs font-medium text-texto-suave">
             <ShieldCheck size={14} weight="bold" aria-hidden />
-            Grátis, sem anúncio e sem acesso ao seu banco
+            Grátis e sem anúncio
           </span>
 
           <h1 className="text-4xl font-bold leading-tight tracking-tight text-texto sm:text-5xl">
