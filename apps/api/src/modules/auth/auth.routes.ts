@@ -25,7 +25,10 @@ export async function authRoutes(app: FastifyInstance) {
 
   rotas.post(
     '/auth/login',
-    { schema: { body: credenciaisSchema, response: { 200: usuarioAutenticadoSchema } } },
+    {
+      preHandler: app.limitarLogin,
+      schema: { body: credenciaisSchema, response: { 200: usuarioAutenticadoSchema } },
+    },
     async (request, reply) => {
       const usuario = await service.autenticar(app.prisma, request.body);
       const token = app.jwt.sign({ sub: usuario.id, papel: usuario.papel });
@@ -36,7 +39,10 @@ export async function authRoutes(app: FastifyInstance) {
 
   rotas.post(
     '/auth/cadastro',
-    { schema: { body: cadastroSchema, response: { 201: usuarioAutenticadoSchema } } },
+    {
+      preHandler: app.limitarCadastro,
+      schema: { body: cadastroSchema, response: { 201: usuarioAutenticadoSchema } },
+    },
     async (request, reply) => {
       const usuario = await service.cadastrar(app.prisma, request.body, dadosDaRequisicao(request));
       const token = app.jwt.sign({ sub: usuario.id, papel: usuario.papel });
@@ -93,7 +99,7 @@ export async function authRoutes(app: FastifyInstance) {
   rotas.post(
     '/auth/trocar-senha',
     {
-      preHandler: app.requireAuth,
+      preHandler: [app.requireAuth, app.limitarTrocaDeSenha],
       schema: { body: trocaDeSenhaSchema, response: { 200: z.object({ ok: z.boolean() }) } },
     },
     async (request) => {

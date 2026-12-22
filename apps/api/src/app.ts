@@ -11,6 +11,11 @@ import { env } from './env.js';
 import prismaPlugin from './plugins/prisma.js';
 import authPlugin from './plugins/auth.js';
 import errorHandler from './plugins/error-handler.js';
+import limiteDeTentativas, {
+  LIMITES_PADRAO,
+  LIMITES_SEM_TRAVA,
+  type LimitesDeTentativa,
+} from './plugins/limite-de-tentativas.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import { usersRoutes } from './modules/users/users.routes.js';
 import { privacyRoutes } from './modules/privacy/privacy.routes.js';
@@ -33,7 +38,10 @@ import { spacesRoutes } from './modules/spaces/spaces.routes.js';
  * `app.inject()` — a requisição atravessa rota, validação, guards e serviço sem abrir
  * socket, o que deixa a suíte rápida e sem porta ocupada em paralelo.
  */
-export async function buildApp() {
+export async function buildApp(opcoes: { limites?: LimitesDeTentativa } = {}) {
+  // Fora dos testes, o limite real; nos testes, sem trava, salvo quando o teste pede.
+  const limites = opcoes.limites ?? (env.NODE_ENV === 'test' ? LIMITES_SEM_TRAVA : LIMITES_PADRAO);
+
   const app = Fastify({
     logger: env.NODE_ENV !== 'test',
     // Atrás do proxy da plataforma (Railway), `request.ip` seria sempre o do proxy. O IP vai
@@ -54,6 +62,7 @@ export async function buildApp() {
   await app.register(cors, { origin: env.APP_URL, credentials: true });
   await app.register(prismaPlugin);
   await app.register(authPlugin);
+  await app.register(limiteDeTentativas, { limites });
   // `attachFieldsToBody: false` mantém o arquivo como stream: carregar o CSV inteiro na
   // memória antes de saber se o usuário pode importar seria trabalho jogado fora.
   await app.register(multipart, { limits: { files: 1, fileSize: 5 * 1024 * 1024 } });
