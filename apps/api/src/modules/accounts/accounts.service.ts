@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { AtualizarConta, CriarConta } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
-import { fichasDoUsuario } from '../entries/entries.service.js';
+import type { Contexto } from '../../lib/contexto.js';
 
 /**
  * Contas com saldo calculado.
@@ -15,12 +15,21 @@ import { fichasDoUsuario } from '../entries/entries.service.js';
  * Entram só pagamentos **confirmados**: um pagamento que o devedor declarou e ninguém
  * reconheceu não moveu dinheiro nenhum, e somá-lo ao saldo mostraria na conta um valor que
  * o banco não tem.
+ *
+ * A conta é cadastro da casa — a conta conjunta é de todos —, e por isso o sentido do
+ * pagamento é medido contra as fichas dos **membros** do espaço, e não só contra a minha:
+ * o salário que a esposa recebeu na conta conjunta é entrada nela, ainda que eu não seja o
+ * credor.
  */
-export async function listar(prisma: PrismaClient, userId: string, incluirArquivadas = false) {
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+export async function listar(prisma: PrismaClient, ctx: Contexto, incluirArquivadas = false) {
+  const fichasDaCasa = await prisma.person.findMany({
+    where: { spaceId: ctx.espacoId, userId: { not: null } },
+    select: { id: true },
+  });
+  const idsDasFichas = fichasDaCasa.map((ficha) => ficha.id);
 
   const contas = await prisma.bankAccount.findMany({
-    where: { ownerId: userId, ...(incluirArquivadas ? {} : { archived: false }) },
+    where: { spaceId: ctx.espacoId, ...(incluirArquivadas ? {} : { archived: false }) },
     orderBy: [{ archived: 'asc' }, { name: 'asc' }],
   });
 
@@ -90,9 +99,9 @@ export async function listar(prisma: PrismaClient, userId: string, incluirArquiv
   };
 }
 
-export async function criar(prisma: PrismaClient, userId: string, dados: CriarConta) {
+export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarConta) {
   const existente = await prisma.bankAccount.findFirst({
-    where: { ownerId: userId, name: dados.nome },
+    where: { spaceId: ctx.espacoId, name: dados.nome },
     select: { id: true },
   });
 
@@ -102,7 +111,8 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarCo
 
   const conta = await prisma.bankAccount.create({
     data: {
-      ownerId: userId,
+      ownerId: ctx.userId,
+      spaceId: ctx.espacoId,
       name: dados.nome,
       kind: dados.tipo,
       initialBalance: dados.saldoInicial,
@@ -115,11 +125,11 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarCo
 export async function atualizar(
   prisma: PrismaClient,
   id: string,
-  userId: string,
+  ctx: Contexto,
   dados: AtualizarConta,
 ) {
   const conta = await prisma.bankAccount.findFirst({
-    where: { id, ownerId: userId },
+    where: { id, spaceId: ctx.espacoId },
     select: { id: true },
   });
 
@@ -140,14 +150,14 @@ export async function atualizar(
   return { ok: true };
 }
 
-/** Verifica que a conta é do usuário antes de amarrá-la a um pagamento. */
+/** Verifica que a conta é do espaço ativo antes de amarrá-la a um pagamento. */
 export async function garantirContaDoUsuario(
   prisma: PrismaClient,
   contaId: string,
-  userId: string,
+  ctx: Pick<Contexto, 'espacoId'>,
 ) {
   const conta = await prisma.bankAccount.findFirst({
-    where: { id: contaId, ownerId: userId },
+    where: { id: contaId, spaceId: ctx.espacoId },
     select: { id: true },
   });
 

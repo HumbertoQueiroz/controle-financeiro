@@ -1,4 +1,4 @@
-# Manual do Controle Financeiro
+# Manual do Peculium
 
 Manual de uso do sistema. Cada capítulo explica uma tela: o que ela faz, como fazer cada
 operação e por que algumas coisas funcionam do jeito que funcionam.
@@ -19,11 +19,12 @@ operação e por que algumas coisas funcionam do jeito que funcionam.
 | [7. Pessoas](07-pessoas.md)                                         | Cadastrar quem participa das suas contas                            |
 | [8. Compartilhar relatórios](08-compartilhar.md)                    | Dar e tirar acesso, e convidar por WhatsApp                         |
 | [9. Relatórios](09-relatorios.md)                                   | Os três modos de ver suas contas                                    |
-| [10. Minha conta](10-minha-conta.md)                                | Senha, baixar seus dados e excluir a conta                          |
+| [10. Minha conta](10-minha-conta.md)                                | Instalar o app, senha, baixar seus dados e excluir a conta          |
 | [11. Administração](11-administracao.md)                            | Só para administradores: gerenciar usuários                         |
 | [12. Dúvidas comuns](12-duvidas.md)                                 | O que fazer quando algo não sai como esperado                       |
 | [13. Fechamento com um participante](13-fechamento.md)              | Acertar as contas com uma pessoa e imprimir o papel                 |
 | [14. Categorias, contas, avisos e busca](14-categorias-e-contas.md) | Em quê você gasta, quanto você tem e o que exige atenção            |
+| [15. Família](15-familia.md)                                        | Dividir a casa com a família: papéis, privacidade e pedidos         |
 
 ## Os dois conceitos que explicam o resto
 

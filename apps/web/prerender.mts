@@ -34,6 +34,11 @@ const { renderizar, metadadosDaRota, ROTAS_PUBLICAS, ROTAS_PRE_RENDERIZADAS } = 
 
 const modelo = readFileSync(join(dist, 'index.html'), 'utf8');
 
+// O HTML cru, sem landing dentro, vira a casca das rotas do app (`vercel.json` reescreve
+// para ele). Servir o index.html pré-renderizado ali fazia toda abertura do app pintar a
+// landing antes de o React montar a tela certa — e, no app instalado, abrir pela landing.
+writeFileSync(join(dist, 'app.html'), modelo.replace('<!--seo-->', ''), 'utf8');
+
 function montarCabecalho(caminho: string): string {
   const { titulo, descricao } = metadadosDaRota(caminho);
   const url = `${URL_DO_SITE}${caminho === '/' ? '/' : caminho}`;
@@ -45,7 +50,7 @@ function montarCabecalho(caminho: string): string {
       ? `<script type="application/ld+json">${JSON.stringify({
           '@context': 'https://schema.org',
           '@type': 'WebApplication',
-          name: 'Controle Financeiro',
+          name: 'Peculium',
           description: descricao,
           applicationCategory: 'FinanceApplication',
           operatingSystem: 'Web',
@@ -63,7 +68,7 @@ function montarCabecalho(caminho: string): string {
     // Open Graph pesa mais que o normal aqui: o link do produto circula no WhatsApp, e o
     // preview é o primeiro contato de boa parte das pessoas com ele.
     '<meta property="og:type" content="website" />',
-    '<meta property="og:site_name" content="Controle Financeiro" />',
+    '<meta property="og:site_name" content="Peculium" />',
     '<meta property="og:locale" content="pt_BR" />',
     `<meta property="og:title" content="${titulo}" />`,
     `<meta property="og:description" content="${descricao}" />`,

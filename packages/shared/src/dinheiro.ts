@@ -51,3 +51,19 @@ export function formatarValor(valor: string | number): string {
     typeof valor === 'string' ? Number(valor) : valor,
   );
 }
+
+/**
+ * O maior valor que cabe na coluna `Decimal(14,2)`: doze dígitos antes da vírgula.
+ *
+ * Acima disso o banco recusa a gravação, e o erro aparecia tarde e como erro interno — o
+ * pedido de alteração de 30 dígitos era aceito e a aprovação falhava para sempre.
+ */
+export const DIGITOS_INTEIROS_DO_VALOR = 12;
+export const MENSAGEM_DE_VALOR_MAXIMO = 'Use um valor de até R$ 999.999.999.999,99';
+
+/** Se o valor `"123.45"` cabe no `Decimal(14,2)` do banco. Zeros à esquerda não contam. */
+export function valorCabeNoBanco(valor: string): boolean {
+  const inteiro = (valor.split('.')[0] ?? '').replace(/^0+/, '');
+
+  return inteiro.length <= DIGITOS_INTEIROS_DO_VALOR;
+}

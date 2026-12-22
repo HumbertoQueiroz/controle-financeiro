@@ -26,20 +26,20 @@ export async function groupsRoutes(app: FastifyInstance) {
   rotas.addHook('preHandler', app.requireAuth);
 
   rotas.get('/grupos', { schema: { response: { 200: z.array(grupoSchema) } } }, async (request) =>
-    service.listar(app.prisma, request.usuario!.id),
+    service.listar(app.prisma, request.contexto!),
   );
 
   rotas.post(
     '/grupos',
     { schema: { body: criarGrupoSchema, response: { 201: grupoSchema } } },
     async (request, reply) =>
-      reply.status(201).send(await service.criar(app.prisma, request.usuario!.id, request.body)),
+      reply.status(201).send(await service.criar(app.prisma, request.contexto!, request.body)),
   );
 
   rotas.get(
     '/grupos/:id/membros',
     { schema: { params: paramsId, response: { 200: z.array(membroSchema) } } },
-    async (request) => service.listarMembros(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.listarMembros(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.post(
@@ -58,7 +58,7 @@ export async function groupsRoutes(app: FastifyInstance) {
           await service.adicionarMembro(
             app.prisma,
             request.params.id,
-            request.usuario!.id,
+            request.contexto!,
             request.body.pessoaId,
           ),
         ),
@@ -76,7 +76,7 @@ export async function groupsRoutes(app: FastifyInstance) {
       service.removerMembro(
         app.prisma,
         request.params.id,
-        request.usuario!.id,
+        request.contexto!,
         request.params.pessoaId,
       ),
   );
@@ -84,7 +84,7 @@ export async function groupsRoutes(app: FastifyInstance) {
   rotas.get(
     '/grupos/:id/roles',
     { schema: { params: paramsId, response: { 200: z.array(eventoSchema) } } },
-    async (request) => service.listarEventos(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.listarEventos(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.post(
@@ -94,12 +94,7 @@ export async function groupsRoutes(app: FastifyInstance) {
       reply
         .status(201)
         .send(
-          await service.criarEvento(
-            app.prisma,
-            request.params.id,
-            request.usuario!.id,
-            request.body,
-          ),
+          await service.criarEvento(app.prisma, request.params.id, request.contexto!, request.body),
         ),
   );
 
@@ -107,13 +102,13 @@ export async function groupsRoutes(app: FastifyInstance) {
     '/roles/:id/membros',
     { schema: { params: paramsId, response: { 200: z.array(membroSchema) } } },
     async (request) =>
-      service.listarMembrosDoEvento(app.prisma, request.params.id, request.usuario!.id),
+      service.listarMembrosDoEvento(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.get(
     '/roles/:id/despesas',
     { schema: { params: paramsId, response: { 200: z.array(despesaSchema) } } },
-    async (request) => service.listarDespesas(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.listarDespesas(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.post(
@@ -126,7 +121,7 @@ export async function groupsRoutes(app: FastifyInstance) {
           await service.criarDespesa(
             app.prisma,
             request.params.id,
-            request.usuario!.id,
+            request.contexto!,
             request.body,
           ),
         ),
@@ -135,7 +130,7 @@ export async function groupsRoutes(app: FastifyInstance) {
   rotas.delete(
     '/despesas/:id',
     { schema: { params: paramsId, response: { 200: ok } } },
-    async (request) => service.excluirDespesa(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.excluirDespesa(app.prisma, request.params.id, request.contexto!),
   );
 
   // Prévia antes de fechar: fechar liquida obrigações, e ninguém deve descobrir o
@@ -153,7 +148,7 @@ export async function groupsRoutes(app: FastifyInstance) {
       fechamento.preverFechamento(
         app.prisma,
         request.params.id,
-        request.usuario!.id,
+        request.contexto!,
         request.query.periodo,
       ),
   );
@@ -174,13 +169,13 @@ export async function groupsRoutes(app: FastifyInstance) {
           await fechamento.fecharPeriodo(
             app.prisma,
             request.params.id,
-            request.usuario!.id,
+            request.contexto!,
             request.body.periodo,
           ),
         ),
   );
 
   rotas.get('/grupos/:id/fechamentos', { schema: { params: paramsId } }, async (request) =>
-    fechamento.listarFechamentos(app.prisma, request.params.id, request.usuario!.id),
+    fechamento.listarFechamentos(app.prisma, request.params.id, request.contexto!),
   );
 }

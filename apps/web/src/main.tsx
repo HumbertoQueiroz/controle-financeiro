@@ -1,7 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { registrarServiceWorker } from './lib/instalacao';
 import './index.css';
+
+registrarServiceWorker();
 
 const container = document.getElementById('root');
 

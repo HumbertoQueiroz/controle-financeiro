@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nomeLimpo } from '../texto.js';
 import { senhaSchema } from './senha.js';
 
 export const emailSchema = z
@@ -26,7 +27,7 @@ export const aceiteDeTermosSchema = z.object({
 
 export const cadastroSchema = z
   .object({
-    nome: z.string().trim().min(2, 'Informe o nome'),
+    nome: nomeLimpo(z.string().min(2, 'Informe o nome').max(80, 'Use até 80 caracteres')),
     email: emailSchema,
     senha: senhaSchema,
   })
@@ -46,6 +47,23 @@ export const usuarioAutenticadoSchema = z.object({
   precisaAceitarTermos: z.boolean(),
   /** A cor da pessoa que é você, para reconhecê-lo na fatura e no rateio. */
   cor: z.string().nullable(),
+  /**
+   * Os espaços (casas) de que o usuário é membro, com o papel dele em cada um. `padrao`
+   * marca o que abre quando a requisição não manda o cabeçalho `x-espaco`.
+   */
+  espacos: z.array(
+    z.object({
+      id: z.string().uuid(),
+      nome: z.string(),
+      papel: z.enum(['OWNER', 'EDITOR', 'COLLABORATOR', 'VIEWER']),
+      padrao: z.boolean(),
+    }),
+  ),
+  /**
+   * O espaço em que esta resposta foi montada: o do cabeçalho `x-espaco`, quando veio, ou o
+   * padrão. Nulo só numa conta sem espaço nenhum, que ganha um na primeira requisição autenticada.
+   */
+  espacoAtivoId: z.string().uuid().nullable(),
 });
 
 export type Credenciais = z.infer<typeof credenciaisSchema>;

@@ -5,7 +5,12 @@ sistema resolve quem paga quem.
 
 ## Criar um grupo
 
-Em **Mais → Grupos**, toque em **Novo grupo** e dê um nome.
+Em **Mais → Grupos**, toque em **Novo grupo** e dê um nome (até 80 caracteres).
+
+Criar e mexer em grupos, rolês e despesas é para quem **edita** a casa (dono ou editor).
+Colaborador e leitor veem os grupos, os rolês, o saldo e os fechamentos, mas a tela não mostra
+**Novo grupo**, **Adicionar**, **Novo rolê**, **Nova despesa**, a lixeira nem o botão de
+fechar o mês.
 
 **Você já entra no grupo automaticamente.** Um grupo sem quem o criou faria a sua despesa
 não entrar no rateio, e o saldo fecharia errado na primeira conta.
@@ -28,11 +33,14 @@ Um rolê é o evento onde as despesas aconteceram: o churrasco, a viagem, o aniv
 
 | Campo    | Observação                                   |
 | -------- | -------------------------------------------- |
-| **Nome** | "Churrasco", "Praia"                         |
+| **Nome** | "Churrasco", "Praia" — até 80 caracteres     |
 | **Data** | **É ela que define em que mês o rolê entra** |
 
 Lançar hoje uma conta do mês passado é normal — coloque a data do rolê, e ele entra no mês
 certo.
+
+Se algo for recusado (nome curto demais, data inválida), o motivo aparece junto do campo e o
+painel continua aberto. Tocar duas vezes em **Criar** cria um rolê só.
 
 ## Lançar uma despesa
 
@@ -40,7 +48,7 @@ Dentro do rolê, toque em **Nova despesa**.
 
 | Campo                  | Observação                                    |
 | ---------------------- | --------------------------------------------- |
-| **Descrição**          | "Carne", "Bebidas"                            |
+| **Descrição**          | "Carne", "Bebidas" — até 120 caracteres       |
 | **Valor**              | O total gasto                                 |
 | **Quem pagou**         | Quem desembolsou na hora                      |
 | **Forma de pagamento** | Dinheiro, permuta, vale alimentação ou cartão |
@@ -48,6 +56,11 @@ Dentro do rolê, toque em **Nova despesa**.
 Sem informar mais nada, a despesa é dividida **entre todos os participantes** do grupo — o
 caso mais comum. Cada um passa a dever a sua parte a quem pagou; quem pagou não deve nada a
 si mesmo.
+
+**Você precisa estar na despesa**: ter pago, ou estar entre quem divide. O grupo é da casa,
+mas a dívida que a despesa cria vai para as contas de quem está nela — lançar uma despesa
+só entre outras pessoas criaria uma dívida no nome de alguém que nem ficou sabendo. A
+despesa paga por um amigo sem conta continua possível, desde que você esteja na divisão.
 
 ### Os centavos que não fecham
 
@@ -59,12 +72,19 @@ centavo a ninguém — para sempre, e crescendo a cada conta.
 
 ## Excluir uma despesa
 
-Toque no ícone de lixeira. Só é possível **antes** do fechamento do mês: depois, apagar
-sumiria com o registro de um dinheiro que já trocou de mãos.
+Toque no ícone de lixeira. Só **quem lançou** a despesa a exclui, e só **antes** de algo
+dela ter pagamento — inclusive o acerto pendente de quem já fechou a parte dele. Depois,
+apagar sumiria com o registro de um dinheiro que já trocou de mãos; o sistema avisa para
+**estornar o pagamento antes**.
+
+As despesas lançadas antes de o sistema guardar quem lançou podem ser excluídas por quem está
+nelas, desde que esteja também em todas as dívidas dela que envolvem outra pessoa com conta.
 
 ## Fechar o mês
 
-Na seção **Fechamento do mês**, escolha o mês. A tela mostra, **sem gravar nada**:
+Na seção **Fechamento do mês**, escolha o mês. Com o campo vazio, a tela pede **"Escolha um
+mês para ver o fechamento"**; mês sem despesa diz **"Nenhuma despesa em …"**. A tela mostra,
+**sem gravar nada**:
 
 ### O saldo de cada um
 
@@ -91,13 +111,41 @@ quatorze — e ninguém executa quatorze.
 
 ### Confirmar
 
-O botão **Fechar** pede confirmação, dizendo o que vai acontecer: as dívidas do mês são
-substituídas pelo plano acima. **Não pode ser desfeito.**
+Abaixo do plano, uma linha diz quantas contas fechar agora quita (as suas) e quantas ficam
+para os outros participantes. Quando há contas de outros em aberto, o botão vira **Fechar a
+minha parte de …**; quando tudo o que está aberto é seu, é só **Fechar …**. Se não houver nada
+seu em aberto no mês, o botão não aparece.
 
-Depois de fechado, as dívidas individuais daquele mês somem — foram absorvidas pelas
-transferências. Mantê-las abertas cobraria duas vezes.
+O botão pede confirmação, dizendo o que vai acontecer: as **suas** dívidas do mês são
+quitadas pelo plano acima. Tocar duas vezes em **Fechar mês** fecha uma vez só; se outro
+membro fechou antes ou algo mudou no mês, a confirmação mostra o motivo e o saldo da tela é
+recalculado.
 
-Um mês só fecha uma vez.
+**Cada um quita o que é seu.** Fechar quita só as contas do grupo em que você está — o que
+você deve e o que tem a receber — e as dívidas entre amigos sem conta nas despesas que você
+lançou. As contas entre outros membros da casa ficam abertas até cada um fechar a sua parte;
+a tela diz quantas foram quitadas e quantas continuam em aberto. O mês fica **fechado** quando
+não sobra nenhuma.
+
+A quitação é registrada como um pagamento de **acerto** em cada conta: aparece em
+**Pagamentos** e pode ser desfeita com **Estornar baixa**, como qualquer baixa. Se você
+**deve** a outro membro com conta, o acerto fica pendente até ele confirmar (ou fechar a parte
+dele, que confirma o que estava pendente).
+
+Depois de quitadas, as dívidas individuais daquele mês saem das listas de abertas — foram
+absorvidas pelas transferências. Mantê-las abertas cobraria duas vezes.
+
+Depois de fechado por inteiro, o mês não fecha de novo — a não ser que volte a ter conta em
+aberto: estornar um acerto ou lançar uma despesa nova num rolê daquele mês reabre o mês
+(ele passa a aparecer como **Parcial**), e quem está na conta aberta fecha de novo. Se você
+já fechou a sua parte e só espera o outro membro confirmar o acerto, o botão de fechar não
+aparece para você; quando ele confirma o último acerto, o mês fica fechado.
+
+### Fechamentos anteriores
+
+Logo abaixo, a lista dos meses já fechados no grupo. Cada um tem o selo **Fechado** (com a
+data) ou **Parcial**, quando alguém já fechou a própria parte e ainda falta a de outros
+participantes.
 
 ## O que acontece com as contas do grupo
 

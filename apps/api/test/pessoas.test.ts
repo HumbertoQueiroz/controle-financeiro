@@ -263,3 +263,125 @@ describe('cor da pessoa', () => {
     expect(resposta.statusCode).toBe(400);
   });
 });
+
+/**
+ * Põe um usuário dentro do espaço de outro, com papel e ficha própria naquele espaço.
+ * É o que o aceite do convite da família fará; aqui vai direto ao banco para o teste
+ * verificar o escopo, e não o convite.
+ */
+async function entrarNoEspaco(
+  app: App,
+  espacoId: string,
+  usuario: { id: string; name: string },
+  papel: 'EDITOR' | 'COLLABORATOR' | 'VIEWER',
+) {
+  await app.prisma.member.create({ data: { spaceId: espacoId, userId: usuario.id, role: papel } });
+  await app.prisma.person.create({
+    data: { name: usuario.name, spaceId: espacoId, ownerId: usuario.id, userId: usuario.id },
+  });
+}
+
+describe('pessoas no espaço da família', () => {
+  it('são da casa: um editor vê e cadastra no mesmo espaço do dono', async () => {
+    const { espaco } = await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
+    const { usuario: bruno } = await criarUsuario(app, {
+      email: 'bruno@exemplo.com',
+      nome: 'Bruno',
+    });
+    await entrarNoEspaco(app, espaco.id, bruno, 'EDITOR');
+
+    const ana = await logar(app, 'ana@exemplo.com');
+    const doBruno = { cookie: await logar(app, 'bruno@exemplo.com'), 'x-espaco': espaco.id };
+
+    await criarPessoa(app, ana, { nome: 'Carla' });
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: doBruno,
+      payload: { nome: 'Davi' },
+    });
+    expect(criada.statusCode).toBe(201);
+
+    const listaDoBruno = (
+      await app.inject({ method: 'GET', url: '/pessoas', headers: doBruno })
+    ).json() as { nome: string; editavel: boolean }[];
+    const nomes = listaDoBruno.map((pessoa) => pessoa.nome);
+
+    expect(nomes).toEqual(expect.arrayContaining(['Ana', 'Bruno', 'Carla', 'Davi']));
+    // A ficha de cada membro é a identidade dele nas obrigações da casa: ninguém a apaga
+    // pela lista de pessoas, nem a do outro membro.
+    expect(listaDoBruno.find((pessoa) => pessoa.nome === 'Ana')!.editavel).toBe(false);
+    expect(listaDoBruno.find((pessoa) => pessoa.nome === 'Carla')!.editavel).toBe(true);
+
+    const listaDaAna = (
+      await app.inject({ method: 'GET', url: '/pessoas', headers: { cookie: ana } })
+    ).json() as { nome: string }[];
+    expect(listaDaAna.map((pessoa) => pessoa.nome)).toContain('Davi');
+  });
+
+  it('impede excluir a ficha de outro membro do espaço', async () => {
+    const { espaco } = await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
+    const { usuario: bruno } = await criarUsuario(app, {
+      email: 'bruno@exemplo.com',
+      nome: 'Bruno',
+    });
+    await entrarNoEspaco(app, espaco.id, bruno, 'EDITOR');
+    const ana = await logar(app, 'ana@exemplo.com');
+
+    const fichaDoBruno = await app.prisma.person.findFirstOrThrow({
+      where: { spaceId: espaco.id, userId: bruno.id },
+    });
+
+    const resposta = await app.inject({
+      method: 'DELETE',
+      url: `/pessoas/${fichaDoBruno.id}`,
+      headers: { cookie: ana },
+    });
+
+    expect(resposta.statusCode).toBe(422);
+  });
+
+  it('o leitor vê as pessoas, mas não cadastra', async () => {
+    const { espaco } = await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
+    const { usuario: vovo } = await criarUsuario(app, { email: 'vovo@exemplo.com', nome: 'Vovó' });
+    await entrarNoEspaco(app, espaco.id, vovo, 'VIEWER');
+
+    const daVovo = { cookie: await logar(app, 'vovo@exemplo.com'), 'x-espaco': espaco.id };
+
+    const lista = await app.inject({ method: 'GET', url: '/pessoas', headers: daVovo });
+    expect(lista.statusCode).toBe(200);
+    expect(lista.json().map((pessoa: { nome: string }) => pessoa.nome)).toContain('Ana');
+
+    const criada = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: daVovo,
+      payload: { nome: 'Intrusa' },
+    });
+    expect(criada.statusCode).toBe(403);
+  });
+
+  it('a cor gira pela contagem do espaço, e não de quem cadastra', async () => {
+    const { espaco } = await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
+    const { usuario: bruno } = await criarUsuario(app, {
+      email: 'bruno@exemplo.com',
+      nome: 'Bruno',
+    });
+    await entrarNoEspaco(app, espaco.id, bruno, 'EDITOR');
+
+    const ana = await logar(app, 'ana@exemplo.com');
+    const doBruno = { cookie: await logar(app, 'bruno@exemplo.com'), 'x-espaco': espaco.id };
+
+    const daAna = await criarPessoa(app, ana, { nome: 'Carla' });
+    const doOutro = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: doBruno,
+      payload: { nome: 'Davi' },
+    });
+
+    // Contando por autor, as duas seriam a "segunda pessoa" de cada um e sairiam da mesma
+    // cor — justamente na mesma lista, onde a cor existe para distingui-las.
+    expect(daAna.json().cor).not.toBe(doOutro.json().cor);
+  });
+});

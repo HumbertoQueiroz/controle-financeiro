@@ -20,4 +20,11 @@ describe('telefone do whatsapp', () => {
   it('aceita o campo vazio, que é opcional', () => {
     expect(telefoneSchema.parse('')).toBe('');
   });
+
+  it('INI-009: recusa um WhatsApp só de pontuação', () => {
+    // Virava zero dígito, "sem telefone", e o link do convite saía sem número.
+    for (const valor of ['-()', '+++', ' ( ) - ', '...']) {
+      expect(telefoneSchema.safeParse(valor).success).toBe(false);
+    }
+  });
 });

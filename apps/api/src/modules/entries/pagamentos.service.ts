@@ -1,7 +1,12 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
+import { sincronizarPeriodoDaCota } from '../groups/periodo.js';
 
-type Cliente = PrismaClient | Prisma.TransactionClient;
+/**
+ * Sempre dentro de transação: quem chama já travou o grupo e a obrigação, na ordem de
+ * `lib/travas.ts`, e o recálculo lê o estado final depois das travas.
+ */
+type Cliente = Prisma.TransactionClient;
 
 /**
  * Recalcula a situação do título a partir dos pagamentos.
@@ -89,6 +94,12 @@ export async function recalcularSituacao(tx: Cliente, obligationId: string) {
         await tx.invoice.update({ where: { id: fatura.id }, data: { status: novoStatus } });
       }
     }
+  }
+
+  // O mesmo vale para o fechamento do grupo: o estorno do acerto reabre o período, e a
+  // confirmação do último acerto pendente o fecha (EXP-016).
+  if (obrigacao.originType === 'GROUP_EXPENSE' && obrigacao.originId) {
+    await sincronizarPeriodoDaCota(tx, obrigacao.originId);
   }
 }
 

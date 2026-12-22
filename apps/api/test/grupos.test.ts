@@ -483,3 +483,72 @@ describe('exclusão de despesa', () => {
     expect(resposta.statusCode).toBe(422);
   });
 });
+
+describe('grupos no espaço da família', () => {
+  it('são da casa: um editor do espaço vê o grupo e cria grupo próprio com a ficha dele', async () => {
+    const cenario = await montarGrupo(app);
+    const ana = await app.prisma.user.findFirstOrThrow({ where: { email: 'ana@exemplo.com' } });
+    const espacoId = ana.defaultSpaceId!;
+
+    const { usuario: davi } = await criarUsuario(app, { email: 'davi@exemplo.com', nome: 'Davi' });
+    await app.prisma.member.create({
+      data: { spaceId: espacoId, userId: davi.id, role: 'EDITOR' },
+    });
+    const fichaDoDavi = await app.prisma.person.create({
+      data: { name: 'Davi', spaceId: espacoId, ownerId: davi.id, userId: davi.id },
+    });
+    const headers = { cookie: await logar(app, 'davi@exemplo.com'), 'x-espaco': espacoId };
+
+    const grupos = await app.inject({ method: 'GET', url: '/grupos', headers });
+    expect(grupos.json().map((grupo: { id: string }) => grupo.id)).toContain(cenario.grupoId);
+
+    const membros = await app.inject({
+      method: 'GET',
+      url: `/grupos/${cenario.grupoId}/membros`,
+      headers,
+    });
+    expect(membros.statusCode).toBe(200);
+
+    const novo = await app.inject({
+      method: 'POST',
+      url: '/grupos',
+      headers,
+      payload: { nome: 'Futebol' },
+    });
+    expect(novo.statusCode).toBe(201);
+
+    const grupo = await app.prisma.group.findUniqueOrThrow({
+      where: { id: novo.json().id },
+      include: { members: true },
+    });
+
+    // O grupo nasce no espaço ativo, e quem criou entra com a ficha **daquele** espaço — e
+    // não com a do espaço pessoal dele, que a casa não conhece.
+    expect(grupo.spaceId).toBe(espacoId);
+    expect(grupo.members.map((membro) => membro.personId)).toEqual([fichaDoDavi.id]);
+  });
+
+  it('não aceita pessoa de outro espaço como membro', async () => {
+    const cenario = await montarGrupo(app);
+    const { pessoa: fichaDeFora } = await criarUsuario(app, { email: 'zeca@exemplo.com' });
+
+    const resposta = await app.inject({
+      method: 'POST',
+      url: `/grupos/${cenario.grupoId}/membros`,
+      headers: { cookie: cenario.cookie },
+      payload: { pessoaId: fichaDeFora.id },
+    });
+
+    expect(resposta.statusCode).toBe(404);
+  });
+
+  it('outro espaço não lista o grupo', async () => {
+    await montarGrupo(app);
+    await criarUsuario(app, { email: 'zeca@exemplo.com' });
+    const zeca = await logar(app, 'zeca@exemplo.com');
+
+    const resposta = await app.inject({ method: 'GET', url: '/grupos', headers: { cookie: zeca } });
+
+    expect(resposta.json()).toHaveLength(0);
+  });
+});

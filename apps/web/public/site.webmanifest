@@ -1,19 +1,44 @@
 {
-  "name": "Controle Financeiro",
-  "short_name": "Financeiro",
-  "description": "Fatura de cartão e divisão de contas entre amigos",
+  "id": "/app",
+  "name": "Peculium",
+  "short_name": "Peculium",
+  "description": "Fatura de cartão, contas da família e divisão de contas entre amigos",
   "lang": "pt-BR",
+  "dir": "ltr",
   "start_url": "/app",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
   "background_color": "#ffffff",
-  "theme_color": "#4f46e5",
+  "theme_color": "#4338ca",
+  "categories": ["finance", "productivity"],
   "icons": [
+    { "src": "/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
     {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
+      "src": "/icone-mascaravel-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    {
+      "name": "A pagar",
+      "url": "/app/a-pagar",
+      "icons": [{ "src": "/icone-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Cartões",
+      "url": "/app/cartoes",
+      "icons": [{ "src": "/icone-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Grupos",
+      "url": "/app/grupos",
+      "icons": [{ "src": "/icone-192.png", "sizes": "192x192" }]
     }
   ]
 }

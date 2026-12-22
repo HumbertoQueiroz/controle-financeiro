@@ -3,8 +3,12 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { atualizarUsuarioSchema, criarUsuarioSchema, usuarioSchema } from '@controle/shared';
 import { z } from 'zod';
 import * as service from './users.service.js';
+import { rotasDaPessoa } from '../../lib/contexto.js';
 
 export async function usersRoutes(app: FastifyInstance) {
+  // Rotas da conta da pessoa, e não da casa: qualquer papel no espaço as usa.
+  rotasDaPessoa(app);
+
   const rotas = app.withTypeProvider<ZodTypeProvider>();
 
   // O guard fica no escopo inteiro: rota nova nasce protegida em vez de depender de

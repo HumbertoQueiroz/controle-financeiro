@@ -8,7 +8,14 @@ import {
   formatarValor,
   formaDePagamentoSchema,
 } from '@controle/shared';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import {
+  erroDaFalha,
+  erroDoCampo,
+  erroGeral,
+  useEnvioUnico,
+  type ErroDeFormulario,
+} from '@/lib/erros';
 import { hoje } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
@@ -26,6 +33,17 @@ interface Props {
   saldoEmCentavos: number;
   aoConcluir: () => Promise<unknown>;
 }
+
+/** Os campos que o painel mostra: erro de outro campo vai para o fim do formulário. */
+const CAMPOS_DO_PAINEL = [
+  'dataDaQuitacao',
+  'novoTitulo.descricao',
+  'descricao',
+  'novoTitulo.vencimento',
+  'vencimento',
+  'novoTitulo.formaDePagamento',
+  'formaDePagamento',
+];
 
 /**
  * Confirmação da quitação em lote.
@@ -46,7 +64,10 @@ export function PainelDeQuitacao({
   aoConcluir,
 }: Props) {
   const clienteDeQuery = useQueryClient();
-  const [erro, setErro] = useState<string | null>(null);
+  const [erro, setErro] = useState<ErroDeFormulario | null>(null);
+  // O `disabled` chega um render atrasado: o clique duplo gravava dois fechamentos e dois
+  // títulos de acerto. A trava por `ref` barra o segundo na hora.
+  const enviarUmaVez = useEnvioUnico();
   const [lancarAcerto, setLancarAcerto] = useState(true);
 
   const temSaldo = saldoEmCentavos !== 0;
@@ -65,27 +86,38 @@ export function PainelDeQuitacao({
       await aoConcluir();
       aoFechar();
     },
-    onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível'),
+    // A frase da API, como veio: um 409/422 ("algum lançamento selecionado mudou") diz o que
+    // aconteceu. Só nesses a tela atrás recarrega: num 400 de campo, recarregar desfaria as
+    // contas que a pessoa desmarcou.
+    onError: async (falha) => {
+      setErro(erroDaFalha(falha, 'Não foi possível fechar'));
+      if (falha instanceof ApiError && (falha.status === 409 || falha.status === 422)) {
+        await aoConcluir();
+      }
+    },
   });
 
   const aoEnviar = (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
     const campos = new FormData(evento.currentTarget);
 
-    quitar.mutate({
-      mes,
-      lancamentosIds,
-      dataDaQuitacao: String(campos.get('dataDaQuitacao')),
-      ...(temSaldo && lancarAcerto
-        ? {
-            novoTitulo: {
-              descricao: String(campos.get('descricao')),
-              vencimento: String(campos.get('vencimento')),
-              formaDePagamento: String(campos.get('formaDePagamento')),
-            },
-          }
-        : {}),
-    });
+    setErro(null);
+    enviarUmaVez(() =>
+      quitar.mutateAsync({
+        mes,
+        lancamentosIds,
+        dataDaQuitacao: String(campos.get('dataDaQuitacao')),
+        ...(temSaldo && lancarAcerto
+          ? {
+              novoTitulo: {
+                descricao: String(campos.get('descricao')),
+                vencimento: String(campos.get('vencimento')),
+                formaDePagamento: String(campos.get('formaDePagamento')),
+              },
+            }
+          : {}),
+      }),
+    );
   };
 
   return (
@@ -99,6 +131,7 @@ export function PainelDeQuitacao({
         <Campo
           rotulo="Data da quitação"
           auxilio="A data que ficará registrada em cada baixa deste fechamento."
+          erro={erroDoCampo(erro, 'dataDaQuitacao')}
         >
           {(id) => (
             <Input id={id} name="dataDaQuitacao" type="date" defaultValue={hoje()} required />
@@ -111,7 +144,7 @@ export function PainelDeQuitacao({
               <p className="text-sm text-texto">
                 Sobra {formatarValor(deCentavos(Math.abs(saldoEmCentavos)))} de diferença.
               </p>
-              <p className="text-xs text-texto-suave">
+              <p className="text-xs text-texto-suave wrap-anywhere">
                 {souOCredorDoAcerto
                   ? `${nomeDoParticipante} fica devendo esse valor a você.`
                   : `Você fica devendo esse valor a ${nomeDoParticipante}.`}
@@ -130,11 +163,15 @@ export function PainelDeQuitacao({
 
             {lancarAcerto && (
               <>
-                <Campo rotulo="Descrição do acerto">
+                <Campo
+                  rotulo="Descrição do acerto"
+                  erro={erroDoCampo(erro, 'novoTitulo.descricao', 'descricao')}
+                >
                   {(id) => (
                     <Input
                       id={id}
                       name="descricao"
+                      maxLength={120}
                       // Pré-preenchida pela mesma função que o servidor usa, para o texto
                       // padrão da tela ser exatamente o texto que ficaria gravado.
                       defaultValue={descricaoDoAcerto(numero, mes)}
@@ -145,7 +182,10 @@ export function PainelDeQuitacao({
 
                 <div className="flex flex-col gap-4 sm:flex-row">
                   <div className="flex-1">
-                    <Campo rotulo="Vencimento">
+                    <Campo
+                      rotulo="Vencimento"
+                      erro={erroDoCampo(erro, 'novoTitulo.vencimento', 'vencimento')}
+                    >
                       {(id) => (
                         <Input
                           id={id}
@@ -159,7 +199,10 @@ export function PainelDeQuitacao({
                   </div>
 
                   <div className="flex-1">
-                    <Campo rotulo="Forma de pagamento">
+                    <Campo
+                      rotulo="Forma de pagamento"
+                      erro={erroDoCampo(erro, 'novoTitulo.formaDePagamento', 'formaDePagamento')}
+                    >
                       {(id) => (
                         <Select id={id} name="formaDePagamento" defaultValue="CASH">
                           {formaDePagamentoSchema.options.map((forma) => (
@@ -188,9 +231,9 @@ export function PainelDeQuitacao({
           </p>
         )}
 
-        {erro && (
-          <p role="alert" className="text-sm text-negativo">
-            {erro}
+        {erroGeral(erro, ...CAMPOS_DO_PAINEL) && (
+          <p role="alert" className="text-sm text-negativo wrap-anywhere">
+            {erroGeral(erro, ...CAMPOS_DO_PAINEL)}
           </p>
         )}
 

@@ -11,8 +11,30 @@ export function cn(...classes: ClassValue[]): string {
   return twMerge(clsx(classes));
 }
 
+/**
+ * Uma data de **calendário** (vencimento, data do rolê, data da compra) em DD/MM/AAAA.
+ *
+ * A API guarda essas datas à meia-noite UTC, então a leitura é em UTC: no fuso local, a
+ * meia-noite UTC de 21/12 é a noite de 20/12 e a tela mostraria o dia anterior. `AAAA-MM-DD`
+ * puro é montado do próprio texto, sem passar por `Date`, pelo mesmo motivo.
+ *
+ * Para um **momento** (quando algo foi pedido, fechado, criado), use {@link formatarMomento}.
+ */
 export function formatarData(data: string | Date): string {
+  if (typeof data === 'string') {
+    const pura = /^(\d{4})-(\d{2})-(\d{2})$/.exec(data);
+    if (pura) return `${pura[3]}/${pura[2]}/${pura[1]}`;
+  }
+
   return new Intl.DateTimeFormat('pt-BR', { timeZone: 'UTC' }).format(new Date(data));
+}
+
+/**
+ * O dia de um **momento** (carimbo de data e hora: "pediu em", "fechado em") no fuso de quem
+ * olha. Em UTC, um pedido feito às 22h de 21/12 em UTC-3 aparecia como 22/12.
+ */
+export function formatarMomento(momento: string | Date): string {
+  return new Intl.DateTimeFormat('pt-BR').format(new Date(momento));
 }
 
 export function formatarMes(mes: string): string {
@@ -33,6 +55,15 @@ export function formatarMes(mes: string): string {
   ];
 
   return `${nomes[Number(numero) - 1] ?? mes} de ${ano}`;
+}
+
+/**
+ * Primeira letra maiúscula, o resto como está: "dezembro de 2026" vira "Dezembro de 2026".
+ *
+ * A classe `capitalize` do CSS age palavra a palavra e sai "Dezembro De 2026".
+ */
+export function comMaiuscula(texto: string): string {
+  return texto.charAt(0).toLocaleUpperCase('pt-BR') + texto.slice(1);
 }
 
 /** Só o nome do mês, sem o ano. Para quando o ano já está dito ao lado. */

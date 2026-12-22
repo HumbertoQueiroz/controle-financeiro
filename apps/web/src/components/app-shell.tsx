@@ -8,6 +8,8 @@ import {
   DotsThree,
   Handshake,
   House,
+  HouseLine,
+  ChatCircleText,
   MagnifyingGlass,
   Moon,
   Receipt,
@@ -26,6 +28,9 @@ import { useTema } from '@/lib/tema';
 import { cn } from '@/lib/utils';
 import { PainelDeAvisos, SinoDeAvisos } from '@/features/avisos/painel-de-avisos';
 import { PainelDeBusca } from '@/features/busca/painel-de-busca';
+import { SeletorDeEspaco } from '@/features/espaco/seletor-de-espaco';
+import { useContagemDeSolicitacoes } from '@/features/espaco/use-solicitacoes';
+import { Marca } from '@/components/ui/marca';
 
 interface ItemDeNavegacao {
   para: string;
@@ -73,6 +78,8 @@ const ITENS_SECUNDARIOS: ItemDeNavegacao[] = [
   { para: '/app/participantes', rotulo: 'Participantes', Icone: Handshake },
   { para: '/app/fechamentos', rotulo: 'Fechamentos', Icone: Receipt },
   { para: '/app/pessoas', rotulo: 'Pessoas', Icone: UsersThree },
+  { para: '/app/familia', rotulo: 'Família', Icone: HouseLine },
+  { para: '/app/solicitacoes', rotulo: 'Solicitações', Icone: ChatCircleText },
   { para: '/app/compartilhar', rotulo: 'Compartilhar', Icone: ShareNetwork },
 ];
 
@@ -89,6 +96,7 @@ export function AppShell() {
   const navegar = useNavigate();
   const [buscando, setBuscando] = useState(false);
   const [vendoAvisos, setVendoAvisos] = useState(false);
+  const pendentes = useContagemDeSolicitacoes();
 
   const aoSair = async () => {
     await sair();
@@ -103,7 +111,7 @@ export function AppShell() {
       {/* Barra lateral: só a partir de lg, onde há largura sobrando */}
       <aside className="sem-impressao hidden w-60 shrink-0 flex-col gap-1 border-r border-borda bg-superficie p-4 lg:flex">
         <div className="flex items-center justify-between gap-1 pb-2">
-          <p className="px-3 text-sm font-semibold text-texto">Controle Financeiro</p>
+          <Marca tamanho={24} className="px-3 text-sm" />
 
           {/* O tema também no desktop: ele só existia no cabeçalho do celular, e quem usa
               no computador ficava sem caminho nenhum para trocar. */}
@@ -114,12 +122,18 @@ export function AppShell() {
           </div>
         </div>
 
+        <SeletorDeEspaco className="px-1 pb-2" />
+
         {ITENS.filter((item) => item.para !== '/app/mais').map((item) => (
           <ItemLateral key={item.para} item={item} />
         ))}
 
         {ITENS_SECUNDARIOS.map((item) => (
-          <ItemLateral key={item.para} item={item} />
+          <ItemLateral
+            key={item.para}
+            item={item}
+            contador={item.para === '/app/solicitacoes' ? pendentes : 0}
+          />
         ))}
 
         {/* Colado no grupo de cima, e não empurrado para o rodapé: "Compartilhar" e
@@ -144,9 +158,13 @@ export function AppShell() {
         </div>
       </aside>
 
-      <div className="flex flex-1 flex-col">
+      {/* `min-w-0`: item de flex não encolhe abaixo do conteúdo. Sem isto, um nome ou uma
+          descrição longa sem espaço empurrava a coluna para além da janela no desktop, e o
+          valor e os botões da linha saíam da tela (INI-004, rodada 4). */}
+      <div className="flex min-w-0 flex-1 flex-col">
         <header className="sem-impressao flex items-center justify-between gap-3 border-b border-borda bg-superficie px-4 py-3 lg:hidden">
-          <p className="text-sm font-semibold text-texto">Controle Financeiro</p>
+          {/* No celular o topo diz em que casa se está: com mais de uma, é ali que se troca. */}
+          <SeletorDeEspaco className="flex-1" />
 
           <div className="flex items-center gap-1">
             <BotaoDeBusca aoAbrir={() => setBuscando(true)} />
@@ -210,7 +228,7 @@ export function AppShell() {
   );
 }
 
-function ItemLateral({ item }: { item: ItemDeNavegacao }) {
+function ItemLateral({ item, contador = 0 }: { item: ItemDeNavegacao; contador?: number }) {
   return (
     <NavLink
       to={item.para}
@@ -228,7 +246,13 @@ function ItemLateral({ item }: { item: ItemDeNavegacao }) {
       }
     >
       <item.Icone size={20} aria-hidden />
-      {item.rotulo}
+      <span className="flex-1">{item.rotulo}</span>
+      {contador > 0 && (
+        <span className="rounded-full bg-destaque px-2 py-0.5 text-xs font-medium tabular-nums text-destaque-texto">
+          {contador}
+          <span className="sr-only"> pendentes</span>
+        </span>
+      )}
     </NavLink>
   );
 }

@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import type { DefinirAgenda } from '@controle/shared';
-import { ErroNaoEncontrado } from '../../lib/erros.js';
+import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import type { Contexto } from '../../lib/contexto.js';
 
 interface AgendaMinima {
   dayOfMonth: number;
@@ -58,12 +59,12 @@ export function paraSaidaDaAgenda(
 /** Liga ou desliga a repetição do fechamento com uma pessoa. */
 export async function definirAgenda(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   participanteId: string,
   dados: DefinirAgenda,
 ) {
   const pessoa = await prisma.person.findFirst({
-    where: { id: participanteId, ownerId: userId },
+    where: { id: participanteId, spaceId: ctx.espacoId },
     select: { id: true },
   });
 
@@ -71,10 +72,22 @@ export async function definirAgenda(
     throw new ErroNaoEncontrado('Pessoa não encontrada');
   }
 
+  // A agenda é uma por pessoa (`personId` único) e tem autor. Se outro membro da casa já
+  // agenda o fechamento com essa pessoa, sobrescrever mudaria a cobrança dele sem ele saber.
+  const existente = await prisma.settlementSchedule.findUnique({
+    where: { personId: participanteId },
+    select: { ownerId: true },
+  });
+
+  if (existente && existente.ownerId !== ctx.userId) {
+    throw new ErroDeRegra('Outra pessoa da casa já agenda o fechamento com esta pessoa');
+  }
+
   const agenda = await prisma.settlementSchedule.upsert({
     where: { personId: participanteId },
     create: {
-      ownerId: userId,
+      ownerId: ctx.userId,
+      spaceId: ctx.espacoId,
       personId: participanteId,
       dayOfMonth: dados.diaDoMes,
       active: dados.ativa,

@@ -31,7 +31,7 @@ de cada um passam a mostrar:
 - **Fatura atual** — o valor da fatura do mês, em destaque, sempre. É a conta que você vai
   pagar. Se houver assinatura projetada, ela aparece logo abaixo como "+ previsto". Se o
   cartão ainda não tem fatura importada para o mês, a fatura atual aparece **zerada**, com o
-  aviso de que falta importar o CSV — a tela não mostra uma fatura de mês passado no lugar.
+  aviso de que falta importar a fatura — a tela não mostra uma fatura de mês passado no lugar.
 - **Em aberto** — o que ficou sem pagar de faturas **anteriores** à atual, com o mês da fatura
   quando é só uma. A linha só aparece quando há algo atrasado.
 - **Em parcelas a vencer** — o que já está contratado e vai ser cobrado nos próximos meses.
@@ -148,19 +148,26 @@ nenhuma à frente, com a mais recente que existir.
 
 ## Importar a fatura
 
-Toque em **Importar CSV**. A importação tem três etapas, e **nada é gravado antes de você
+Toque em **Importar fatura**. A importação tem três etapas, e **nada é gravado antes de você
 confirmar**.
 
 ### Etapa 1 — o arquivo
 
-| Campo             | Observação                                                                  |
-| ----------------- | --------------------------------------------------------------------------- |
-| **Cartão**        | Já vem selecionado. A opção **+ Cadastrar cartão…** cria um novo aqui mesmo |
-| **Mês da fatura** | **Todos** os lançamentos do arquivo entram nesta fatura                     |
-| **Arquivo CSV**   | O arquivo baixado do seu banco                                              |
+| Campo                 | Observação                                                                  |
+| --------------------- | --------------------------------------------------------------------------- |
+| **Cartão**            | Já vem selecionado. A opção **+ Cadastrar cartão…** cria um novo aqui mesmo |
+| **Mês da fatura**     | **Todos** os lançamentos do arquivo entram nesta fatura                     |
+| **Arquivo da fatura** | O arquivo baixado do seu banco, em **CSV** ou **OFX**                       |
 
 O cadastro de cartão na hora existe para o caminho não travar: baixar a fatura, abrir a
 importação e descobrir que precisa sair para cadastrar o cartão faria você recomeçar.
+
+> **CSV ou OFX, tanto faz.** Os dois trazem os mesmos lançamentos, e o sistema os reconhece
+> como iguais: dá para importar o OFX no meio do mês e o CSV no fim, ou o contrário, sem
+> nada duplicar. Use o que o seu banco oferecer — alguns só exportam um dos dois.
+>
+> O OFX precisa ser o da **fatura do cartão**. O OFX da conta corrente é recusado, porque
+> importado aqui cada Pix e cada salário entraria como gasto.
 
 ### Etapa 2 — conferir e classificar
 
@@ -177,6 +184,7 @@ Ao final, o **Resumo**, com dois números lado a lado:
 
 Batendo, o sistema diz "a fatura vai bater com o arquivo". Divergindo, os dois números ficam
 **vermelhos** e aparece a diferença.
+
 ### Como as faturas são nomeadas
 
 Uma fatura tem **dois** meses, e o app diz os dois: `Venc. novembro · ref. outubro de 2026`.
@@ -351,17 +359,17 @@ problema só apareceria quando o total da fatura não batesse com o do banco.
 
 Mostra o que aconteceu:
 
-| Número                                    | Significado                                        |
-| ----------------------------------------- | -------------------------------------------------- |
-| **Lançamentos novos**                     | Entraram agora                                     |
-| **Já existiam**                           | Reconhecidos e não duplicados                      |
-| **Corrigidos pelo banco**                 | Data ou valor que o banco mudou depois de exportar |
-| **Parcelas que deixaram de ser previsto** | Confirmadas por este extrato                       |
-| **Parcelamentos criados**                 | Com a quantidade de parcelas geradas               |
-| **Pagamentos registrados**                | Baixas na fatura anterior                          |
-| **Apagados por não constarem do extrato** | O que você marcou na conferência                   |
-| **Faturas anteriores criadas**            | Pelo "registrar como saldo anterior"               |
-| **Pagamentos ignorados**                  | Por escolha sua, ou fatura não aberta              |
+| Número                                    | Significado                                                                                                                  |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| **Lançamentos novos**                     | Entraram agora                                                                                                               |
+| **Já existiam**                           | Reconhecidos e não duplicados                                                                                                |
+| **Corrigidos pelo banco**                 | Data ou valor que o banco mudou depois de exportar                                                                           |
+| **Parcelas que deixaram de ser previsto** | Confirmadas por este extrato                                                                                                 |
+| **Parcelamentos criados**                 | Com a quantidade de parcelas geradas                                                                                         |
+| **Pagamentos registrados**                | Baixas na fatura anterior                                                                                                    |
+| **Apagados por não constarem do extrato** | O que você marcou na conferência                                                                                             |
+| **Faturas anteriores criadas**            | Pelo "registrar como saldo anterior"                                                                                         |
+| **Pagamentos ignorados**                  | Por escolha sua, ou fatura não aberta                                                                                        |
 | **Faturas afetadas**                      | Cada mês tocado, com o mesmo valor da lista de faturas e, abaixo, o "+ previsto" (assinatura que o extrato ainda não trouxe) |
 
 ## Quando a fatura fica paga

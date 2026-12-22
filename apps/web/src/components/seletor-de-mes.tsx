@@ -1,5 +1,5 @@
 import { CaretLeft, CaretRight } from '@phosphor-icons/react';
-import { formatarMes } from '@/lib/utils';
+import { comMaiuscula, formatarMes } from '@/lib/utils';
 import { Cartao } from '@/components/ui/cartao';
 
 /**
@@ -28,7 +28,7 @@ export function SeletorDeMes({
         <CaretLeft size={20} aria-hidden />
       </button>
 
-      <p className="text-sm font-medium capitalize text-texto">{formatarMes(mes)}</p>
+      <p className="text-sm font-medium text-texto">{comMaiuscula(formatarMes(mes))}</p>
 
       <button
         type="button"

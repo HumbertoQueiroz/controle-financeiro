@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nomeLimpo } from '../texto.js';
 import { emailSchema } from './auth.js';
 import { senhaSchema } from './senha.js';
 import { aceiteDeTermosSchema } from './auth.js';
@@ -67,7 +68,7 @@ export const convitePublicoSchema = z.object({
 
 export const aceitarConviteSchema = z
   .object({
-    nome: z.string().trim().min(2, 'Informe o nome'),
+    nome: nomeLimpo(z.string().min(2, 'Informe o nome').max(80, 'Use até 80 caracteres')),
     senha: senhaSchema,
   })
   .merge(aceiteDeTermosSchema);

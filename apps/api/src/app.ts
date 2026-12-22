@@ -6,6 +6,7 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
+import { usarMensagensEmPortugues } from '@controle/shared';
 import { env } from './env.js';
 import prismaPlugin from './plugins/prisma.js';
 import authPlugin from './plugins/auth.js';
@@ -23,6 +24,7 @@ import { participantesRoutes } from './modules/entries/participantes.routes.js';
 import { categoriesRoutes } from './modules/categories/categories.routes.js';
 import { accountsRoutes } from './modules/accounts/accounts.routes.js';
 import { fornecedoresRoutes } from './modules/fornecedores/fornecedores.routes.js';
+import { spacesRoutes } from './modules/spaces/spaces.routes.js';
 
 /**
  * Monta a aplicação sem escutar porta.
@@ -42,6 +44,9 @@ export async function buildApp() {
 
   // O mesmo schema Zod que valida a entrada descreve a saída — é o que impede um campo
   // novo no banco de vazar na resposta só por estar no objeto do Prisma.
+  // As mensagens do Zod que o schema não nomeou saem em português, e a primeira delas vai
+  // para a tela (ver `error-handler.ts`).
+  usarMensagensEmPortugues();
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
@@ -68,6 +73,7 @@ export async function buildApp() {
   await app.register(categoriesRoutes);
   await app.register(accountsRoutes);
   await app.register(fornecedoresRoutes);
+  await app.register(spacesRoutes);
 
   return app;
 }

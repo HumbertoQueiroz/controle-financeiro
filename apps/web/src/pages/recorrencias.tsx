@@ -146,7 +146,15 @@ export function Recorrencias() {
       >
         <form key={editando?.id} onSubmit={aoEnviar} className="flex flex-col gap-4">
           <Campo rotulo="Descrição">
-            {(id) => <Input id={id} name="descricao" defaultValue={editando?.descricao} required />}
+            {(id) => (
+              <Input
+                id={id}
+                name="descricao"
+                defaultValue={editando?.descricao}
+                maxLength={120}
+                required
+              />
+            )}
           </Campo>
 
           <Campo rotulo="Valor">

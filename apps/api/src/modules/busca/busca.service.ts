@@ -1,6 +1,8 @@
 import type { PrismaClient } from '@prisma/client';
 import type { ResultadoDaBusca } from '@controle/shared';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
 import { LIMITE_POR_TIPO, deCentavos, paraCentavos } from '@controle/shared';
+import { autoresVisiveis, type Contexto } from '../../lib/contexto.js';
 import { fichasDoUsuario } from '../entries/entries.service.js';
 
 function formatarData(data: Date): string {
@@ -18,8 +20,13 @@ function formatarData(data: Date): string {
  * O corte é **por tipo**, não no total: trezentos lançamentos empurrariam para fora a única
  * pessoa que casava com o termo, que costuma ser exatamente o que se procurava.
  */
-export async function buscar(prisma: PrismaClient, userId: string, termo: string) {
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+export async function buscar(prisma: PrismaClient, ctx: Contexto, termo: string) {
+  // A busca não pode achar o que a lista não mostra: lançamentos pelas fichas visíveis,
+  // cadastros da casa pelo espaço e cartões pelo espaço **e** autor.
+  const [idsDasFichas, autores] = await Promise.all([
+    fichasDoUsuario(prisma, ctx),
+    autoresVisiveis(prisma, ctx),
+  ]);
   const contem = { contains: termo, mode: 'insensitive' as const };
   const teto = LIMITE_POR_TIPO + 1;
 
@@ -48,8 +55,8 @@ export async function buscar(prisma: PrismaClient, userId: string, termo: string
         status: true,
         creditorId: true,
         counterpartyLabel: true,
-        debtor: { select: { name: true } },
-        creditor: { select: { name: true } },
+        debtor: { select: CAMPOS_DO_NOME },
+        creditor: { select: CAMPOS_DO_NOME },
       },
       // Do mais recente para o mais antigo: procurar um lançamento quase sempre é
       // procurar um lançamento recente.
@@ -57,17 +64,21 @@ export async function buscar(prisma: PrismaClient, userId: string, termo: string
       take: teto,
     }),
     prisma.person.findMany({
-      where: { ownerId: userId, OR: [{ name: contem }, { email: contem }] },
+      where: { spaceId: ctx.espacoId, OR: [{ name: contem }, { email: contem }] },
       select: { id: true, name: true, email: true },
       take: teto,
     }),
     prisma.creditCard.findMany({
-      where: { ownerUserId: userId, OR: [{ name: contem }, { brand: contem }] },
+      where: {
+        spaceId: ctx.espacoId,
+        ownerUserId: { in: autores },
+        OR: [{ name: contem }, { brand: contem }],
+      },
       select: { id: true, name: true, brand: true, lastFour: true },
       take: teto,
     }),
     prisma.group.findMany({
-      where: { ownerUserId: userId, name: contem },
+      where: { spaceId: ctx.espacoId, name: contem },
       select: { id: true, name: true },
       take: teto,
     }),
@@ -95,7 +106,7 @@ export async function buscar(prisma: PrismaClient, userId: string, termo: string
         detalhe: [
           ehReceber ? 'A receber' : 'A pagar',
           obrigacao.counterpartyLabel ??
-            (ehReceber ? obrigacao.debtor?.name : obrigacao.creditor?.name) ??
+            nomeDaFicha(ehReceber ? obrigacao.debtor : obrigacao.creditor, ctx.userId) ??
             null,
           `vence ${formatarData(obrigacao.dueDate)}`,
           obrigacao.status === 'SETTLED' ? 'baixado' : null,

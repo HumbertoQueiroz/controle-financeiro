@@ -35,9 +35,11 @@ export function TituloDaSecao({
 }) {
   const conteudo = (
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <div className="flex flex-col gap-0.5">
-        <h2 className="text-base font-semibold text-texto">{titulo}</h2>
-        {descricao && <p className="text-sm text-texto-suave">{descricao}</p>}
+      {/* `min-w-0` + `wrap-anywhere`: o título pode ser um nome que a pessoa digitou (o da
+          casa, o de alguém), e uma palavra longa sem espaço empurraria a página de lado. */}
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <h2 className="text-base font-semibold text-texto wrap-anywhere">{titulo}</h2>
+        {descricao && <p className="text-sm text-texto-suave wrap-anywhere">{descricao}</p>}
       </div>
       {acao}
     </div>

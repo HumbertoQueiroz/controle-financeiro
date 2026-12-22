@@ -8,11 +8,13 @@ import {
   chaveDoParcelamento,
   normalizarDescricao,
 } from '../../lib/dedupe.js';
-import { lerCsv } from '../../lib/csv/parser.js';
+import { lerArquivoDeFatura } from '../../lib/leitura-de-fatura.js';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import type { Contexto } from '../../lib/contexto.js';
 import { apagarLancamento, somasPorNatureza } from '../cards/cards.service.js';
 import {
   carregarCartaoDoDono,
+  filtroDeCartoesVisiveis,
   obterOuCriarFatura,
   sincronizarFatura,
   sincronizarRateio,
@@ -70,16 +72,18 @@ function chaveDaLinha(dados: {
  */
 export async function analisarArquivo(
   prisma: PrismaClient,
-  donoId: string,
+  ctx: Contexto,
   cartaoId: string,
   arquivo: ArquivoImportado,
   mesSelecionado: string,
 ) {
   // O cartão é carregado pela posse, e não pelos dados: nada aqui depende mais do dia de
   // fechamento, mas importar para o cartão de outra pessoa continua tendo de ser recusado.
-  await carregarCartaoDoDono(prisma, cartaoId, donoId);
+  await carregarCartaoDoDono(prisma, cartaoId, ctx, 'escrita');
 
-  const leitura = lerCsv(arquivo.conteudo);
+  // CSV ou OFX: os dois chegam aqui como as mesmas linhas, e daqui para baixo nada sabe
+  // de que formato vieram.
+  const leitura = lerArquivoDeFatura(arquivo.conteudo);
 
   const lancamentos = leitura.linhas.filter((linha) => linha.tipo === 'LANCAMENTO');
   const pagamentos = leitura.linhas.filter((linha) => linha.tipo === 'PAGAMENTO');
@@ -188,7 +192,7 @@ export async function analisarArquivo(
   // O apelido do fornecedor e o padrão já usado em compras de valor parecido. A sugestão
   // depende do valor, e não só da descrição: no mesmo bar, R$ 10 é o refrigerante de sempre
   // e R$ 180 é o jantar de aniversário.
-  const sugerir = await sugestoesPorFornecedor(prisma, donoId);
+  const sugerir = await sugestoesPorFornecedor(prisma, ctx);
 
   const avulsos: ReturnType<typeof montarLinha>[] = [];
   const novosParcelamentos: (ReturnType<typeof montarLinha> & {
@@ -813,11 +817,11 @@ function faturaMaisFrequente(meses: string[]): string {
  */
 export async function confirmarImportacao(
   prisma: PrismaClient,
-  donoId: string,
+  ctx: Contexto,
   cartaoId: string,
   dados: ConfirmarImportacao,
 ) {
-  const cartao = await carregarCartaoDoDono(prisma, cartaoId, donoId);
+  const cartao = await carregarCartaoDoDono(prisma, cartaoId, ctx, 'escrita');
 
   const divergentes = [...dados.lancamentos, ...dados.novosParcelamentos].filter(
     (linha) => linha.fatura !== dados.mesSelecionado,
@@ -835,16 +839,19 @@ export async function confirmarImportacao(
     );
   }
 
+  // Pessoas e categorias são cadastros da casa: vale qualquer uma do espaço do cartão, e
+  // não só as que o titular cadastrou — o filho deve a parte dele seja quem for que o
+  // cadastrou.
   const pessoasValidas = new Set(
-    (await prisma.person.findMany({ where: { ownerId: donoId }, select: { id: true } })).map(
-      (pessoa) => pessoa.id,
-    ),
+    (
+      await prisma.person.findMany({ where: { spaceId: cartao.spaceId }, select: { id: true } })
+    ).map((pessoa) => pessoa.id),
   );
 
   const categoriasValidas = new Set(
-    (await prisma.category.findMany({ where: { ownerId: donoId }, select: { id: true } })).map(
-      (categoria) => categoria.id,
-    ),
+    (
+      await prisma.category.findMany({ where: { spaceId: cartao.spaceId }, select: { id: true } })
+    ).map((categoria) => categoria.id),
   );
 
   for (const linha of [...dados.lancamentos, ...dados.novosParcelamentos]) {
@@ -878,7 +885,8 @@ export async function confirmarImportacao(
       const importacao = await tx.importBatch.create({
         data: {
           cardId: cartaoId,
-          userId: donoId,
+          // Quem importou, que com a liberação do titular pode não ser ele.
+          userId: ctx.userId,
           fileName: dados.nomeDoArquivo,
           fileHash: createHash('sha256')
             .update(JSON.stringify([dados.lancamentos, dados.novosParcelamentos]))
@@ -1214,7 +1222,7 @@ export async function confirmarImportacao(
 
         for (const id of new Set(dados.lancamentosARemover)) {
           const alvo = await tx.invoiceEntry.findFirst({
-            where: { id, invoice: { card: { ownerUserId: donoId } } },
+            where: { id, invoice: { card: await filtroDeCartoesVisiveis(tx, ctx, 'escrita') } },
             select: { id: true, description: true, dedupeHash: true },
           });
 
@@ -1229,7 +1237,7 @@ export async function confirmarImportacao(
             );
           }
 
-          await apagarLancamento(tx, id, donoId);
+          await apagarLancamento(tx, id, ctx);
           lancamentosRemovidos += 1;
         }
       }
@@ -1794,8 +1802,8 @@ async function inserirLancamento(
   return true;
 }
 
-export async function listarImportacoes(prisma: PrismaClient, cartaoId: string, donoId: string) {
-  await carregarCartaoDoDono(prisma, cartaoId, donoId);
+export async function listarImportacoes(prisma: PrismaClient, cartaoId: string, ctx: Contexto) {
+  await carregarCartaoDoDono(prisma, cartaoId, ctx, 'leitura');
 
   return prisma.importBatch.findMany({
     where: { cardId: cartaoId },
@@ -1827,10 +1835,10 @@ export async function listarImportacoes(prisma: PrismaClient, cartaoId: string, 
 export async function excluirImportacao(
   prisma: PrismaClient,
   cartaoId: string,
-  donoId: string,
+  ctx: Contexto,
   importacaoId: string,
 ) {
-  await carregarCartaoDoDono(prisma, cartaoId, donoId);
+  await carregarCartaoDoDono(prisma, cartaoId, ctx, 'escrita');
 
   const importacao = await prisma.importBatch.findFirst({
     where: { id: importacaoId, cardId: cartaoId },

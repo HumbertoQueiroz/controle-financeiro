@@ -6,6 +6,8 @@ import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Input, Select } from '@/components/ui/campo';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
+import { usePapel } from '@/features/espaco/use-espaco';
+import { pessoasEscolhiveis } from './pessoas-escolhiveis';
 
 /**
  * Escolhe uma pessoa da agenda, com cadastro na hora.
@@ -32,6 +34,8 @@ export function SeletorDePessoa({
 }) {
   const clienteDeQuery = useQueryClient();
   const { usuario } = useAutenticacao();
+  // Cadastrar pessoa é escrita: colaborador e leitor levariam 403 ao salvar.
+  const { podeEditar } = usePapel();
   const [cadastrando, setCadastrando] = useState(false);
   const [nome, setNome] = useState('');
 
@@ -110,15 +114,13 @@ export function SeletorDePessoa({
       >
         <option value="">{rotuloVazio ?? propria?.nome ?? 'Eu'}</option>
 
-        {pessoas.data
-          ?.filter((pessoa) => pessoa.editavel)
-          .map((pessoa) => (
-            <option key={pessoa.id} value={pessoa.id}>
-              {pessoa.nome}
-            </option>
-          ))}
+        {pessoasEscolhiveis(pessoas.data, usuario?.id).map((pessoa) => (
+          <option key={pessoa.id} value={pessoa.id}>
+            {pessoa.nome}
+          </option>
+        ))}
 
-        <option value="__nova__">+ Cadastrar pessoa…</option>
+        {podeEditar && <option value="__nova__">+ Cadastrar pessoa…</option>}
       </Select>
     </span>
   );

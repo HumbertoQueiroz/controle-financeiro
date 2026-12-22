@@ -50,6 +50,18 @@ A eliminação completa continua possível sob demanda, quando as obrigações d
 estiverem liquidadas ou canceladas. Não é autoatendimento porque exige julgar o efeito
 sobre terceiros.
 
+### Anonimizar quem divide uma casa
+
+Com o espaço da família ([familia.md](familia.md)), a conta anonimizada **sai** das casas que
+divide com outras pessoas: perde a participação, as liberações de visão dela são apagadas e
+os convites para a casa que ela enviou são revogados. Se era a única dona, o membro mais
+antigo passa a ser dono — uma casa sem dono não teria quem convidasse ou gerenciasse.
+Nenhum espaço é apagado: os lançamentos dos outros membros continuam sendo deles. A casa em
+que a pessoa era a única integrante fica como estava.
+
+A exportação (`/eu/dados`) inclui as casas de que a pessoa participa (nome, papel, desde
+quando, se é a padrão) e os cadastros que ela criou nelas, sem o contato de terceiros.
+
 ### Admin não se exclui por autoatendimento
 
 O admin é o caminho de recuperação de tudo. Permitir a autoexclusão pode deixar a

@@ -1,6 +1,7 @@
 import { marked } from 'marked';
 import termosMarkdown from '@legal/termos-v1.md?raw';
 import privacidadeMarkdown from '@legal/privacidade-v1.md?raw';
+import { Marca } from '@/components/ui/marca';
 
 /**
  * Termos e Política renderizados a partir dos arquivos em `Docs/legal/`.
@@ -30,9 +31,9 @@ export function DocumentoLegal({ documento }: { documento: keyof typeof DOCUMENT
       <header className="flex items-center gap-4 border-b border-borda px-5 py-4">
         <a
           href="/"
-          className="min-h-11 py-2 text-sm font-semibold text-texto transition-colors hover:text-destaque"
+          className="inline-flex min-h-11 items-center py-2 text-sm transition-colors hover:text-destaque"
         >
-          Controle Financeiro
+          <Marca tamanho={24} />
         </a>
       </header>
 

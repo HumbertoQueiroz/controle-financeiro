@@ -213,7 +213,9 @@ export function Pessoas() {
         descricao="O e-mail é opcional, e serve para convidá-la depois."
       >
         <form id="form-pessoa" onSubmit={aoEnviar} className="flex flex-col gap-4">
-          <Campo rotulo="Nome">{(id) => <Input id={id} name="nome" required autoFocus />}</Campo>
+          <Campo rotulo="Nome">
+            {(id) => <Input id={id} name="nome" maxLength={80} required autoFocus />}
+          </Campo>
 
           <SeletorDeCor auxilio="Deixe em branco para o sistema escolher." />
           <Campo rotulo="E-mail (opcional)">
@@ -247,7 +249,16 @@ export function Pessoas() {
           {/* Editar próprio: nome (apelido), telefone e cor livres. Só o e-mail é travado —
               é o login, e por isso nem aparece como campo de formulário. */}
           <Campo rotulo={editando && podeEditarASePropia(editando) ? 'Apelido' : 'Nome'}>
-            {(id) => <Input id={id} name="nome" defaultValue={editando?.nome} required autoFocus />}
+            {(id) => (
+              <Input
+                id={id}
+                name="nome"
+                defaultValue={editando?.nome}
+                maxLength={80}
+                required
+                autoFocus
+              />
+            )}
           </Campo>
 
           <SeletorDeCor atual={editando?.cor ?? null} />

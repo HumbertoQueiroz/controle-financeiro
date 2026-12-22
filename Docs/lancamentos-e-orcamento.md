@@ -154,6 +154,12 @@ ali e não no filtro geral: com `situacao=TODAS`, sem ela, abrir setembro arrast
 inteiro de contas já pagas. Em `BAIXADAS` o ramo não existe — atrasado é, por definição, o que
 não teve baixa.
 
+`atrasado` compara **datas de calendário** (`hojeUTC` em `lib/datas.ts`, o mesmo dos avisos):
+o vencimento é gravado à meia-noite UTC do dia, e compará-lo com o instante atual punha como
+atrasada, já de manhã, a conta que vence hoje (INI-005). O dia de hoje é o do fuso do app
+(`TZ_APP` no `.env`, padrão `America/Sao_Paulo`), e não o do UTC: em UTC o dia vira às 21h de
+Brasília, e a conta que vence hoje voltava a aparecer atrasada à noite.
+
 A tela separa as duas listas pelo **mês do vencimento**, e não pelo campo `atrasado`: uma conta
 que vence dia 25 deste mês e já passou também está atrasada, mas pertence a este mês e sairia
 da seção sozinha na virada. O que merece seção própria é a dívida que ficou para trás.
