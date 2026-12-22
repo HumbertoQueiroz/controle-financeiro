@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ProvedorDeAutenticacao } from '@/auth/auth-context';
 import { RotaDeAdmin, RotaProtegida } from '@/auth/rotas-protegidas';
 import { ProvedorDeTema } from '@/lib/tema';
@@ -99,7 +99,19 @@ const AdminUsuarios = lazy(() =>
   import('@/pages/admin-usuarios').then((m) => ({ default: m.AdminUsuarios })),
 );
 
-const clienteDeQuery = new QueryClient({
+const clienteDeQuery: QueryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // 401 numa tela do app quer dizer que a sessão acabou (expirou, ou o cookie não chegou),
+    // e não que o dado falhou. Zerar a sessão manda a pessoa para o login, em vez de deixar
+    // cada tela dizendo "não foi possível carregar" sem dizer o porquê.
+    onError: (erro, query) => {
+      const status = (erro as { status?: number }).status;
+
+      if (status === 401 && query.queryKey[0] !== 'sessao') {
+        clienteDeQuery.setQueryData(['sessao'], null);
+      }
+    },
+  }),
   defaultOptions: {
     queries: {
       // Erro de permissão e de registro inexistente não melhora com nova tentativa: só
