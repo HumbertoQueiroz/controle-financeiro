@@ -10,7 +10,9 @@ import {
   urlDoWhatsApp,
 } from '../../lib/convite.js';
 import { registrarAceite, type DadosDaRequisicao } from '../auth/auth.service.js';
-import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import { ErroDeAcesso, ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import { papelAlcanca, type Contexto } from '../../lib/contexto.js';
+import { criarEspacoPessoal } from '../spaces/espaco-pessoal.js';
 
 /**
  * Compartilha o relatório com alguém, resolvendo os dois casos numa chamada.
@@ -18,12 +20,17 @@ import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
  * Quem já tem conta recebe o acesso na hora. Quem não tem gera um convite, e o link volta
  * na resposta para a interface copiar e oferecer o envio pelo WhatsApp. O sistema não
  * envia nada por conta própria: quem entrega o link é o dono, pelo canal que ele já usa.
+ *
+ * O consentimento é da pessoa, e não da casa: o relatório compartilhado é o de quem pede
+ * (`ctx.userId`), em qualquer espaço que esteja aberto. O espaço só importa para validar a
+ * ficha indicada em `pessoaId`, que é um cadastro da casa.
  */
 export async function compartilhar(
   prisma: PrismaClient,
-  donoId: string,
+  ctx: Contexto,
   dados: Compartilhar,
 ): Promise<ResultadoDoCompartilhamento> {
+  const donoId = ctx.userId;
   const email = normalizarEmail(dados.email);
 
   const dono = await prisma.user.findUniqueOrThrow({
@@ -52,7 +59,7 @@ export async function compartilhar(
     return { status: 'GRANT_CREATED', escopo: dados.escopo, email };
   }
 
-  return criarConvite(prisma, donoId, dados, dono.name);
+  return criarConvite(prisma, ctx, dados, dono.name);
 }
 
 /**
@@ -64,10 +71,11 @@ export async function compartilhar(
  */
 export async function criarConvite(
   prisma: PrismaClient,
-  donoId: string,
+  ctx: Contexto,
   dados: Compartilhar,
   nomeDeQuemConvida?: string,
 ): Promise<ResultadoDoCompartilhamento> {
+  const donoId = ctx.userId;
   const email = normalizarEmail(dados.email);
 
   const nome =
@@ -75,8 +83,15 @@ export async function criarConvite(
     (await prisma.user.findUniqueOrThrow({ where: { id: donoId }, select: { name: true } })).name;
 
   if (dados.pessoaId) {
+    // A ficha é da casa: ligá-la a uma conta entrega a essa conta todo lançamento em que a
+    // ficha está, inclusive os privados de outros membros. Por isso pede o papel de dono,
+    // como o vínculo direto, embora o resto do compartilhamento seja aberto a qualquer papel.
+    if (!papelAlcanca(ctx.papel, 'OWNER')) {
+      throw new ErroDeAcesso('Seu papel neste espaço não permite vincular uma pessoa');
+    }
+
     const pessoa = await prisma.person.findFirst({
-      where: { id: dados.pessoaId, ownerId: donoId },
+      where: { id: dados.pessoaId, spaceId: ctx.espacoId },
       select: { id: true },
     });
 
@@ -255,7 +270,7 @@ export interface ConviteAceito {
  * instante cadastrado-mas-sem-acesso, e o dono não precisa voltar para conceder de novo.
  */
 /**
- * Põe quem convidou na agenda de quem aceitou.
+ * Põe quem convidou na agenda de quem aceitou — o espaço padrão do convidado.
  *
  * O convite já é a relação: alguém compartilhou as próprias contas com esta pessoa, e a
  * primeira coisa que ela vai querer fazer é lançar algo com essa mesma pessoa. Sem isto, a
@@ -270,12 +285,22 @@ async function registrarQuemConvidou(
   quemConvidouId: string,
   convidadoId: string,
 ) {
+  const convidado = await tx.user.findUnique({
+    where: { id: convidadoId },
+    select: { defaultSpaceId: true },
+  });
+  const espacoId = convidado?.defaultSpaceId;
+
+  if (!espacoId) return;
+
+  // Reaceitar um convite, aceitar um segundo do mesmo dono ou já dividir a casa com quem
+  // convidou (a ficha dele ali já existe): nos três casos a ficha não pode duplicar — e o
+  // unique (espaço, conta) recusaria.
   const jaExiste = await tx.person.findFirst({
-    where: { ownerId: convidadoId, userId: quemConvidouId },
+    where: { spaceId: espacoId, userId: quemConvidouId },
     select: { id: true },
   });
 
-  // Reaceitar um convite, ou aceitar um segundo do mesmo dono, não pode duplicar a ficha.
   if (jaExiste) return;
 
   const quemConvidou = await tx.user.findUnique({
@@ -291,7 +316,50 @@ async function registrarQuemConvidou(
       email: quemConvidou.email,
       ownerId: convidadoId,
       userId: quemConvidouId,
+      spaceId: espacoId,
     },
+  });
+}
+
+/**
+ * Liga a ficha indicada no convite à conta de quem aceitou.
+ *
+ * A ficha precisa continuar num espaço de quem convidou: entre o convite e o aceite ele pode
+ * ter saído da casa, e o link não pode servir para mexer no cadastro de uma casa da qual ele
+ * já não faz parte. E só se liga ficha ainda sem conta.
+ *
+ * Se o convidado já tem ficha naquele espaço — é membro da casa, ou alguém já o cadastrou ali
+ * com login —, a ligação é pulada em vez de falhar: o unique (espaço, conta) não admite duas
+ * fichas da mesma pessoa na mesma casa, e o consentimento, que é o que o convite entrega,
+ * vale do mesmo jeito.
+ */
+async function vincularFicha(
+  tx: Prisma.TransactionClient,
+  pessoaId: string,
+  quemConvidouId: string,
+  usuarioId: string,
+) {
+  const ficha = await tx.person.findFirst({
+    where: {
+      id: pessoaId,
+      userId: null,
+      space: { members: { some: { userId: quemConvidouId } } },
+    },
+    select: { spaceId: true },
+  });
+
+  if (!ficha) return;
+
+  const jaTemFicha = await tx.person.findFirst({
+    where: { spaceId: ficha.spaceId, userId: usuarioId },
+    select: { id: true },
+  });
+
+  if (jaTemFicha) return;
+
+  await tx.person.updateMany({
+    where: { id: pessoaId, userId: null },
+    data: { userId: usuarioId },
   });
 }
 
@@ -342,16 +410,9 @@ export async function aceitarConvite(
       usuarioId = criado.id;
       papel = 'USER';
 
-      // Nome "Eu": é o apelido no rateio e na fatura do próprio usuário, e ele mesmo pode
-      // trocá-lo depois em Pessoas.
-      await tx.person.create({
-        data: {
-          name: 'Eu',
-          email: convite.email,
-          ownerId: criado.id,
-          userId: criado.id,
-        },
-      });
+      // A conta nasce com a casa própria e a ficha "Eu", como no cadastro comum: aceitar um
+      // convite de relatório não o põe na casa de quem convidou — isso é convite de espaço.
+      await criarEspacoPessoal(tx, criado);
     }
 
     await registrarAceite(tx, usuarioId, requisicao);
@@ -359,10 +420,7 @@ export async function aceitarConvite(
     // A Person que o dono indicou passa a apontar para a conta nova: é assim que o
     // convidado enxerga as dívidas lançadas em nome dele antes de ele ter conta.
     if (convite.personId) {
-      await tx.person.updateMany({
-        where: { id: convite.personId, ownerId: convite.ownerId, userId: null },
-        data: { userId: usuarioId },
-      });
+      await vincularFicha(tx, convite.personId, convite.ownerId, usuarioId);
     }
 
     await tx.reportInvite.update({

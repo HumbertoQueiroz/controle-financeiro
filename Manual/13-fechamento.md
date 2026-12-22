@@ -180,7 +180,7 @@ O botão **Quitar** abre a confirmação, com:
 | ----------------------- | ---------------------------------------------- |
 | **Data da quitação**    | Fica registrada em cada baixa deste fechamento |
 | **Lançar a diferença**  | Marcado por padrão quando sobra saldo          |
-| **Descrição do acerto** | Vem pronta, e você pode reescrever             |
+| **Descrição do acerto** | Vem pronta, e você pode reescrever (até 120)   |
 | **Vencimento e forma**  | Do título novo da diferença                    |
 
 Ao confirmar:
@@ -190,6 +190,22 @@ Ao confirmar:
    entrou em cada acerto.
 2. Se sobrar diferença e você tiver deixado marcado, nasce uma conta nova com o saldo, no
    nome de quem ficou devendo.
+
+Tocar duas vezes em **Confirmar fechamento** grava um fechamento só. Se algo for recusado, o
+motivo aparece junto do campo (ou no fim do painel) e o painel continua aberto.
+
+Quitar pede papel de **editor** (ou dono) na casa. Para leitor e colaborador, o botão não
+aparece: no lugar dele, a tela diz que é só leitura.
+
+## Acertar todo mês
+
+Marque **Acertar as contas com … todo mês** e escolha **a partir de que dia** (de 1 a 31) o
+acerto do mês anterior passa a ser cobrado na tela e nos avisos. Nada é fechado sozinho: a
+marca só lembra. Um dia fora de 1 a 31 não é salvo, e a tela diz **"Use um dia de 1 a 31"**
+logo abaixo do campo. Se a combinação não puder ser salva, o motivo aparece no próprio cartão.
+
+Leitor e colaborador não mudam a combinação: quando ela existe, veem só a frase dizendo a
+partir de que dia o acerto é cobrado.
 
 ## O número do fechamento
 
@@ -205,6 +221,32 @@ sua em paga sem quem recebe reconhecer. Veja
 [Contas a receber e a pagar](03-contas.md#quando-a-dívida-é-com-outra-pessoa-do-sistema).
 
 O que ela deve a você é quitado na hora — ali quem recebe é você.
+
+### Pagamento já avisado
+
+O valor de cada linha, os totais e o saldo descontam também o que já foi **avisado como pago**
+e ainda espera confirmação. Uma conta de R$ 100 em que você avisou R$ 40 entra no acerto com
+R$ 60 — somar os R$ 100 cobraria de novo o que você já mandou.
+
+Se você já avisou que pagou **o valor todo**, a linha vem sem marca, com a caixa desabilitada
+e o aviso **"Você já avisou que pagou; aguarda a confirmação de quem recebe"**. Ela fica fora
+do saldo e do botão **Quitar**: só falta a outra pessoa confirmar.
+
+Do lado de quem recebe, quitar uma conta com aviso pendente **confirma** o aviso, em vez de
+gravar um segundo pagamento.
+
+Se a conta foi avisada enquanto você conferia, a quitação é recusada com **"Os lançamentos
+selecionados já foram declarados como pagos e aguardam a confirmação de quem recebe"**, e a
+tela recarrega com a conta já de fora.
+
+## Contas de outra casa
+
+Se o amigo tem conta e lançou a dívida na **casa dele**, ela aparece no seu fechamento para
+você conferir, mas **não pode ser quitada daqui**: a linha vem sem marca, com a caixa
+desabilitada e o aviso **"Só leitura · lançado em outra casa, só quem está nela quita"**.
+Ela fica fora do saldo e do botão **Quitar**, e uma frase ao lado do botão diz quantas contas
+ficaram de fora. Para avisar que pagou uma dessas, use **Dar baixa** na lista de contas — o
+pagamento fica pendente até quem recebe confirmar (veja [Família](15-familia.md)).
 
 ## Se algo mudou enquanto você conferia
 

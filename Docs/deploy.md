@@ -29,6 +29,7 @@ A API sobe no **Railway** (imagem Docker + Postgres gerenciado) e o front na **V
 | `APP_URL`         | endereço público do front (ex.: `https://app.seudominio.com`), **sem** barra no fim     |
 | `API_URL`         | endereço público da API                                                                |
 | `COOKIE_SAMESITE` | `lax` com domínio próprio; `none` sem ele (veja a próxima seção)                       |
+| `TZ_APP`          | fuso em que o app decide o "hoje" (conta atrasada, avisos). Padrão `America/Sao_Paulo`; só defina para outro fuso IANA |
 
 O Railway injeta `PORT` sozinho — a API a lê. **Não** defina `API_PORT`.
 

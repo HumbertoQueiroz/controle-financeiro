@@ -12,11 +12,15 @@ import { z } from 'zod';
 import { NOME_DO_COOKIE, opcoesDoCookie } from '../../plugins/auth.js';
 import { obterSessao } from '../auth/auth.service.js';
 import * as service from './sharing.service.js';
+import { rotasDaPessoa } from '../../lib/contexto.js';
 
 const paramsId = z.object({ id: z.string().uuid() });
 const ok = z.object({ ok: z.boolean() });
 
 export async function sharingRoutes(app: FastifyInstance) {
+  // Rotas da conta da pessoa, e não da casa: qualquer papel no espaço as usa.
+  rotasDaPessoa(app);
+
   const rotas = app.withTypeProvider<ZodTypeProvider>();
 
   // ------------------------------------------------------------------
@@ -40,7 +44,7 @@ export async function sharingRoutes(app: FastifyInstance) {
       async (request, reply) =>
         reply
           .status(201)
-          .send(await service.compartilhar(app.prisma, request.usuario!.id, request.body)),
+          .send(await service.compartilhar(app.prisma, request.contexto!, request.body)),
     );
 
     // Mesmo efeito do caminho acima quando o e-mail não tem conta, mas sem a busca —
@@ -53,7 +57,7 @@ export async function sharingRoutes(app: FastifyInstance) {
       async (request, reply) =>
         reply
           .status(201)
-          .send(await service.criarConvite(app.prisma, request.usuario!.id, request.body)),
+          .send(await service.criarConvite(app.prisma, request.contexto!, request.body)),
     );
 
     r.delete(

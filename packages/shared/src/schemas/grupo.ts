@@ -1,8 +1,13 @@
 import { z } from 'zod';
+import { MENSAGEM_DE_VALOR_MAXIMO, valorCabeNoBanco } from '../dinheiro.js';
+import { dataSchema, mesNoIntervalo, nomeLimpo, textoLimpo } from '../texto.js';
 import { formaDePagamentoSchema } from './cartao.js';
 
 export const criarGrupoSchema = z.object({
-  nome: z.string().trim().min(2, 'Informe o nome do grupo'),
+  nome: nomeLimpo(
+    z.string().min(2, 'Informe o nome do grupo').max(80, 'Use até 80 caracteres'),
+    'Informe o nome do grupo',
+  ),
 });
 
 export const grupoSchema = z.object({
@@ -22,8 +27,11 @@ export const membroSchema = z.object({
 });
 
 export const criarEventoSchema = z.object({
-  nome: z.string().trim().min(2, 'Informe o nome do rolê'),
-  data: z.coerce.date(),
+  nome: nomeLimpo(
+    z.string().min(2, 'Informe o nome do rolê').max(80, 'Use até 80 caracteres'),
+    'Informe o nome do rolê',
+  ),
+  data: dataSchema,
 });
 
 export const eventoSchema = z.object({
@@ -37,11 +45,14 @@ export const eventoSchema = z.object({
 const valorSchema = z
   .string()
   .regex(/^\d+(\.\d{1,2})?$/, 'Valor inválido')
-  .refine((valor) => Number(valor) > 0, 'O valor precisa ser maior que zero');
+  .refine((valor) => Number(valor) > 0, 'O valor precisa ser maior que zero')
+  .refine(valorCabeNoBanco, MENSAGEM_DE_VALOR_MAXIMO);
 
 export const criarDespesaSchema = z
   .object({
-    descricao: z.string().trim().min(2, 'Descreva a despesa'),
+    descricao: textoLimpo(
+      z.string().min(2, 'Descreva a despesa').max(120, 'Use até 120 caracteres'),
+    ),
     valor: valorSchema,
     formaDePagamento: formaDePagamentoSchema,
     /** Quem pagou pelos demais. */
@@ -72,9 +83,7 @@ export const despesaSchema = z.object({
   cotas: z.array(z.object({ pessoaId: z.string().uuid(), nome: z.string(), valor: z.string() })),
 });
 
-export const periodoSchema = z
-  .string()
-  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Período inválido (use AAAA-MM)');
+export const periodoSchema = mesNoIntervalo('Período inválido (use AAAA-MM)');
 
 export const fecharPeriodoSchema = z.object({ periodo: periodoSchema });
 
@@ -95,16 +104,33 @@ export const transferenciaSchema = z.object({
   valor: z.string(),
 });
 
-export const previaDoFechamentoSchema = z.object({
+const planoDoFechamentoSchema = z.object({
   periodo: z.string(),
   totalDoPeriodo: z.string(),
   saldos: z.array(saldoDoParticipanteSchema),
   transferencias: z.array(transferenciaSchema),
 });
 
-export const fechamentoSchema = previaDoFechamentoSchema.extend({
+/**
+ * Cada um quita o que é seu: fechar quita só as obrigações de quem fecha (e as entre amigos
+ * sem conta das despesas que ele lançou). A prévia diz quantas são, e quantas estão abertas
+ * no período ao todo.
+ */
+export const previaDoFechamentoSchema = planoDoFechamentoSchema.extend({
+  obrigacoesSuas: z.number().int(),
+  obrigacoesEmAberto: z.number().int(),
+});
+
+export const fechamentoSchema = planoDoFechamentoSchema.extend({
   id: z.string().uuid(),
+  /** Preenchido só quando o período fechou por inteiro (`fechado`). */
   fechadoEm: z.date().nullable(),
+  /** Verdadeiro quando não sobrou obrigação aberta no período; falso, se faltam outros membros. */
+  fechado: z.boolean(),
+  /** Quantas obrigações este fechamento quitou (como pagamento de acerto, estornável). */
+  obrigacoesQuitadas: z.number().int(),
+  /** Quantas continuam abertas no período, à espera de quem está nelas. */
+  obrigacoesEmAberto: z.number().int(),
 });
 
 export type CriarGrupo = z.infer<typeof criarGrupoSchema>;

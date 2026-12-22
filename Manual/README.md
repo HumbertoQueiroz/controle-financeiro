@@ -24,6 +24,7 @@ operação e por que algumas coisas funcionam do jeito que funcionam.
 | [12. Dúvidas comuns](12-duvidas.md)                                 | O que fazer quando algo não sai como esperado                       |
 | [13. Fechamento com um participante](13-fechamento.md)              | Acertar as contas com uma pessoa e imprimir o papel                 |
 | [14. Categorias, contas, avisos e busca](14-categorias-e-contas.md) | Em quê você gasta, quanto você tem e o que exige atenção            |
+| [15. Família](15-familia.md)                                        | Dividir a casa com a família: papéis, privacidade e pedidos         |
 
 ## Os dois conceitos que explicam o resto
 

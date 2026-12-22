@@ -2,17 +2,20 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, DeviceMobile, Printer } from '@phosphor-icons/react';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import type { AgendaDeFechamento, FechamentoDoParticipante, Lancamento } from '@controle/shared';
-import {
-  deCentavos,
-  formatarValor,
-  mesPorExtenso,
-  paraCentavos,
-  somarCentavos,
-} from '@controle/shared';
+import type { AgendaDeFechamento, FechamentoDoParticipante } from '@controle/shared';
+import { deCentavos, formatarValor, mesPorExtenso } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
-import { cn, deslocarMes, formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
+import { erroDaFalha } from '@/lib/erros';
+import { usePapel } from '@/features/espaco/use-espaco';
+import {
+  cn,
+  comMaiuscula,
+  deslocarMes,
+  formatarData,
+  formatarMes,
+  mesDeTrabalho,
+} from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao } from '@/components/ui/cartao';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
@@ -21,6 +24,11 @@ import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
 import { PainelDeQuitacao } from '@/features/participantes/painel-quitacao';
+import { quitavelNoFechamento } from '@/features/lancamentos/acoes-do-lancamento';
+import {
+  selecaoDoFechamento,
+  type TituloDoFechamento,
+} from '@/features/participantes/selecao-do-fechamento';
 
 /**
  * O tamanho da página de cada formato de saída.
@@ -83,6 +91,9 @@ export function Fechamento() {
   const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
   const [desmarcados, setDesmarcados] = useState<Set<string>>(new Set());
   const [quitando, setQuitando] = useState(false);
+  // Quitar e mudar a agenda pedem papel de editor: a API recusa os outros com 403. Oferecer
+  // o botão e só recusar no fim do formulário era pior que não oferecer (INI-003, rodada 4).
+  const { podeEditar } = usePapel();
 
   const fechamento = useQuery({
     queryKey: ['fechamento', id, mes],
@@ -101,34 +112,15 @@ export function Fechamento() {
       return proximo;
     });
 
-  // O saldo é recalculado a partir do que está marcado, e não do total que veio da API:
-  // desmarcar uma conta precisa mudar o número na hora, senão a pessoa confirma um acerto
-  // diferente do que está vendo.
-  const selecao = useMemo(() => {
-    const marcados = (itens: Lancamento[]) => itens.filter((item) => !desmarcados.has(item.id));
-    const somar = (itens: Lancamento[]) =>
-      somarCentavos(itens.map((item) => paraCentavos(item.restante)));
-
-    const aReceber = marcados(dados?.aReceber ?? []);
-    const aPagar = marcados(dados?.aPagar ?? []);
-    const totalAReceber = somar(aReceber);
-    const totalAPagar = somar(aPagar);
-
-    // Quanto do acerto já venceu. É o número que muda o tom da conversa: R$ 500 a receber
-    // com R$ 450 vencidos não é a mesma situação de R$ 500 que ainda vão vencer.
-    const vencido = (itens: Lancamento[]) => somar(itens.filter((item) => item.atrasado));
-
-    return {
-      ids: [...aReceber, ...aPagar].map((item) => item.id),
-      totalAReceber: deCentavos(totalAReceber),
-      totalAPagar: deCentavos(totalAPagar),
-      vencidoAReceber: deCentavos(vencido(aReceber)),
-      vencidoAPagar: deCentavos(vencido(aPagar)),
-      saldoEmCentavos: totalAReceber - totalAPagar,
-    };
-  }, [dados, desmarcados]);
+  const selecao = useMemo(
+    () => selecaoDoFechamento(dados?.aReceber ?? [], dados?.aPagar ?? [], desmarcados),
+    [dados, desmarcados],
+  );
 
   const vazio = (dados?.aReceber.length ?? 0) + (dados?.aPagar.length ?? 0) === 0;
+  const deOutraCasa = [...(dados?.aReceber ?? []), ...(dados?.aPagar ?? [])].filter(
+    (item) => item.somenteLeitura,
+  ).length;
 
   return (
     <div className="flex flex-col gap-4">
@@ -173,11 +165,13 @@ export function Fechamento() {
         <>
           {/* O cabeçalho do papel: quem, qual mês, qual número. Na tela ele também serve,
               e é o que identifica a folha depois de impressa. */}
-          <header className="flex flex-col gap-1 border-b border-borda pb-3">
-            <h1 className="text-lg font-semibold text-texto">
+          {/* `wrap-anywhere`: o nome da pessoa pode ser uma palavra só de 80 letras, e sem
+              quebra ele empurrava a tela inteira para a direita no celular. */}
+          <header className="flex min-w-0 flex-col gap-1 border-b border-borda pb-3">
+            <h1 className="text-lg font-semibold text-texto wrap-anywhere">
               Fechamento nº {dados.proximoNumero} — {dados.participante.nome}
             </h1>
-            <p className="text-sm capitalize text-texto-suave">{formatarMes(dados.mes)}</p>
+            <p className="text-sm text-texto-suave">{comMaiuscula(formatarMes(dados.mes))}</p>
             <p className="text-xs text-texto-suave">
               Inclui o que vence até o fim do mês, mais as contas anteriores ainda em aberto.
             </p>
@@ -225,6 +219,7 @@ export function Fechamento() {
                 participanteId={id}
                 nome={dados.participante.nome}
                 agenda={dados.agenda}
+                somenteLeitura={!podeEditar}
                 aoMudar={() => {
                   void clienteDeQuery.invalidateQueries({ queryKey: ['avisos'] });
 
@@ -232,15 +227,29 @@ export function Fechamento() {
                 }}
               />
 
-              <div className="sem-impressao flex flex-col gap-2 sm:flex-row sm:justify-end">
-                <Button
-                  largura="cheia"
-                  onClick={() => setQuitando(true)}
-                  disabled={selecao.ids.length === 0}
-                  className="sm:w-auto"
-                >
-                  Quitar {selecao.ids.length} conta{selecao.ids.length === 1 ? '' : 's'}
-                </Button>
+              <div className="sem-impressao flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
+                {deOutraCasa > 0 && (
+                  <p className="text-sm text-texto-suave sm:mr-auto">
+                    {deOutraCasa === 1
+                      ? '1 conta é de outra casa e fica fora da quitação: quem quita é quem está nela.'
+                      : `${deOutraCasa} contas são de outra casa e ficam fora da quitação: quem quita é quem está nela.`}
+                  </p>
+                )}
+
+                {podeEditar ? (
+                  <Button
+                    largura="cheia"
+                    onClick={() => setQuitando(true)}
+                    disabled={selecao.ids.length === 0}
+                    className="sm:w-auto"
+                  >
+                    Quitar {selecao.ids.length} conta{selecao.ids.length === 1 ? '' : 's'}
+                  </Button>
+                ) : (
+                  <p className="text-sm text-texto-suave">
+                    Só leitura: quem quita é quem edita nesta casa.
+                  </p>
+                )}
               </div>
             </>
           )}
@@ -306,7 +315,7 @@ function Resumo({
           tamanho="grande"
         />
 
-        <span className="text-sm text-texto-suave">
+        <span className="text-sm text-texto-suave wrap-anywhere">
           {saldo === '0.00' ? (
             'As contas se anulam'
           ) : (
@@ -436,7 +445,7 @@ function Secao({
   /** O mesmo título dito para quem recebe a folha, onde os lados se invertem. */
   tituloImpresso: string;
   tom: 'entrada' | 'saida';
-  itens: Lancamento[];
+  itens: TituloDoFechamento[];
   desmarcados: Set<string>;
   aoAlternar: (id: string) => void;
 }) {
@@ -481,7 +490,7 @@ function Secao({
 }
 
 /** Do lançamento mais recente para o mais antigo, dentro de cada grupo. */
-function porDataDecrescente(a: Lancamento, b: Lancamento) {
+function porDataDecrescente(a: TituloDoFechamento, b: TituloDoFechamento) {
   return new Date(b.dataDoLancamento).getTime() - new Date(a.dataDoLancamento).getTime();
 }
 
@@ -502,7 +511,7 @@ function Grupo({
   aoAlternar,
 }: {
   titulo: string | null;
-  itens: Lancamento[];
+  itens: TituloDoFechamento[];
   desmarcados: Set<string>;
   aoAlternar: (id: string) => void;
 }) {
@@ -544,7 +553,7 @@ function Linhas({
   aoAlternar,
 }: {
   titulo: string | null;
-  itens: Lancamento[];
+  itens: TituloDoFechamento[];
   desmarcados: Set<string>;
   aoAlternar: (id: string) => void;
 }) {
@@ -554,20 +563,24 @@ function Linhas({
 
       <ul className="flex flex-col gap-2">
         {itens.map((item) => {
-          const incluido = !desmarcados.has(item.id);
+          const quitavel = quitavelNoFechamento(item);
+          const incluido = quitavel && !desmarcados.has(item.id);
 
           return (
             <li key={item.id}>
               {/* A linha inteira é o alvo do toque: uma caixa de 16px é alvo ruim no
                   celular, e aqui marcar e desmarcar é a ação principal da tela. */}
               <label
-                className={`flex min-h-14 cursor-pointer items-center gap-3 rounded-padrao border border-borda p-3 transition-colors hover:bg-superficie-2 ${
-                  incluido ? '' : 'opacity-50'
-                }`}
+                className={cn(
+                  'flex min-h-14 items-center gap-3 rounded-padrao border border-borda p-3 transition-colors',
+                  quitavel ? 'cursor-pointer hover:bg-superficie-2' : 'cursor-not-allowed',
+                  !incluido && 'opacity-50',
+                )}
               >
                 <input
                   type="checkbox"
                   checked={incluido}
+                  disabled={!quitavel}
                   onChange={() => aoAlternar(item.id)}
                   aria-label={`Incluir ${item.apelido ?? item.descricao} no fechamento`}
                   className="sem-impressao h-4 w-4 shrink-0"
@@ -594,8 +607,22 @@ function Linhas({
                     {formatarData(item.vencimento)}
                     {item.atrasado && ' · atrasado'}
                     {item.status === 'PARTIAL' && ' · parcial'}
-                    {!incluido && ' · fora deste fechamento'}
+                    {quitavel && !incluido && ' · fora deste fechamento'}
                   </span>
+
+                  {/* O motivo por escrito, e não só a caixa desabilitada: sem ele, a linha
+                      apagada parece um defeito da tela. */}
+                  {item.somenteLeitura ? (
+                    <span className="sem-impressao text-xs text-texto-suave">
+                      Só leitura · lançado em outra casa, só quem está nela quita
+                    </span>
+                  ) : (
+                    item.aguardandoConfirmacao && (
+                      <span className="sem-impressao text-xs text-texto-suave">
+                        Você já avisou que pagou; aguarda a confirmação de quem recebe
+                      </span>
+                    )
+                  )}
 
                   {/* De qual cartão veio, e de qual fatura dele. Sem o cartão, quem racha
                       dois cartões com a mesma pessoa não sabe onde conferir; sem o mês, não
@@ -614,7 +641,8 @@ function Linhas({
                   )}
                 </div>
 
-                <Valor valor={item.restante} />
+                {/* O que este título soma ao acerto: o já declarado sai da conta. */}
+                <Valor valor={item.restanteNoAcerto} />
               </label>
             </li>
           );
@@ -635,21 +663,72 @@ function Agenda({
   participanteId,
   nome,
   agenda,
+  somenteLeitura,
   aoMudar,
 }: {
   participanteId: string;
   nome: string;
   agenda: AgendaDeFechamento | null;
+  /** Leitor e colaborador veem a combinação, mas não a mudam: a API recusaria. */
+  somenteLeitura: boolean;
   aoMudar: () => Promise<unknown>;
 }) {
   const ativa = agenda?.ativa ?? false;
   const [dia, setDia] = useState(agenda?.diaDoMes ?? 1);
+  const [erro, setErro] = useState<string | null>(null);
 
   const definir = useMutation({
     mutationFn: (dados: { ativa: boolean; diaDoMes: number }) =>
       api.put(`/participantes/${participanteId}/fechamento/agenda`, dados),
-    onSuccess: aoMudar,
+    onSuccess: () => {
+      setErro(null);
+      return aoMudar();
+    },
+    onError: (falha) => setErro(erroDaFalha(falha, 'Não foi possível salvar o dia').mensagem),
   });
+
+  // Confere antes de enviar: a API recusa fora de 1–31, e a recusa chegava sem frase nenhuma
+  // na tela, com o campo ainda mostrando o número que não foi salvo.
+  const salvar = (ligada: boolean) => {
+    const valido = Number.isInteger(dia) && dia >= 1 && dia <= 31;
+
+    // Desligar não depende do dia: vai o último salvo, e o campo inválido some junto.
+    if (!ligada) {
+      if (!valido) setDia(agenda?.diaDoMes ?? 1);
+      definir.mutate({ ativa: false, diaDoMes: valido ? dia : (agenda?.diaDoMes ?? 1) });
+      return;
+    }
+
+    if (!valido) {
+      setErro('Use um dia de 1 a 31');
+      return;
+    }
+
+    definir.mutate({ ativa: true, diaDoMes: dia });
+  };
+
+  const situacao = (
+    <p className="text-xs text-texto-suave">
+      {agenda?.mesPendente
+        ? `O acerto de ${mesPorExtenso(agenda.mesPendente)} está esperando.`
+        : 'Nada esperando agora. O aviso aparece quando o mês fechar.'}
+      {agenda?.ultimoMes && ` Último fechado: ${mesPorExtenso(agenda.ultimoMes)}.`}
+    </p>
+  );
+
+  if (somenteLeitura) {
+    // Sem combinação, não há o que mostrar a quem não pode criá-la.
+    if (!ativa) return null;
+
+    return (
+      <Cartao className="sem-impressao flex flex-col gap-2 p-4">
+        <p className="text-sm text-texto wrap-anywhere">
+          As contas com {nome} são acertadas todo mês, a partir do dia {agenda?.diaDoMes}.
+        </p>
+        {situacao}
+      </Cartao>
+    );
+  }
 
   return (
     <Cartao className="sem-impressao flex flex-col gap-3 p-4">
@@ -657,10 +736,10 @@ function Agenda({
         <input
           type="checkbox"
           checked={ativa}
-          onChange={(evento) => definir.mutate({ ativa: evento.target.checked, diaDoMes: dia })}
+          onChange={(evento) => salvar(evento.target.checked)}
           className="h-4 w-4"
         />
-        Acertar as contas com {nome} todo mês
+        <span className="min-w-0 wrap-anywhere">Acertar as contas com {nome} todo mês</span>
       </label>
 
       {ativa && (
@@ -671,22 +750,31 @@ function Agenda({
               type="number"
               min={1}
               max={31}
+              step={1}
               value={dia}
-              onChange={(evento) => setDia(Number(evento.target.value))}
-              onBlur={() => definir.mutate({ ativa: true, diaDoMes: dia })}
+              onChange={(evento) => {
+                setDia(Number(evento.target.value));
+                setErro(null);
+              }}
+              onBlur={() => salvar(true)}
               className="w-20"
               aria-label="Dia do mês"
+              aria-invalid={erro ? true : undefined}
+              aria-describedby={erro ? 'erro-do-dia-do-mes' : undefined}
             />
             de cada mês
           </label>
 
-          <p className="text-xs text-texto-suave">
-            {agenda?.mesPendente
-              ? `O acerto de ${mesPorExtenso(agenda.mesPendente)} está esperando.`
-              : 'Nada esperando agora. O aviso aparece quando o mês fechar.'}
-            {agenda?.ultimoMes && ` Último fechado: ${mesPorExtenso(agenda.ultimoMes)}.`}
-          </p>
+          {situacao}
         </>
+      )}
+
+      {/* Fora do bloco `ativa`: a falha ao **ligar** deixa a caixa desmarcada, e o aviso
+          dentro do bloco nunca aparecia — o 403 passava em silêncio (INI-003, rodada 4). */}
+      {erro && (
+        <p id="erro-do-dia-do-mes" role="alert" className="text-xs text-negativo wrap-anywhere">
+          {erro}
+        </p>
       )}
     </Cartao>
   );

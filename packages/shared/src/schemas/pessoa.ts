@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { nomeLimpo } from '../texto.js';
 import { emailSchema } from './auth.js';
 
 /** DDD + nove dígitos: o formato de celular brasileiro, e o único que o WhatsApp usa. */
@@ -19,6 +20,12 @@ export const CODIGO_DO_PAIS = '55';
 export const telefoneSchema = z
   .string()
   .trim()
+  // Letra ou emoji no campo não é um número com formatação, é outra coisa: sem esta recusa,
+  // `"abc"` virava "sem telefone" em silêncio e o convite saía sem WhatsApp.
+  .refine((valor) => /^[\d\s()+.-]*$/.test(valor), 'Use só números no WhatsApp')
+  // Só pontuação (`-()`, `+++`) não é "sem telefone": quem digitou quis informar um número.
+  // Sem esta recusa, virava zero dígito e o link do WhatsApp saía sem número nenhum.
+  .refine((valor) => valor === '' || /\d/.test(valor), 'Informe o número do WhatsApp com DDD')
   .transform((valor) => {
     const digitos = valor.replace(/\D/g, '');
 
@@ -34,7 +41,7 @@ export const telefoneSchema = z
   );
 
 export const criarPessoaSchema = z.object({
-  nome: z.string().trim().min(2, 'Informe o nome'),
+  nome: nomeLimpo(z.string().min(2, 'Informe o nome').max(80, 'Use até 80 caracteres')),
   email: emailSchema.optional().or(z.literal('').transform(() => undefined)),
   telefone: telefoneSchema.optional(),
   /**

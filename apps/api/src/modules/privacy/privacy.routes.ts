@@ -3,8 +3,12 @@ import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { NOME_DO_COOKIE, opcoesDoCookie } from '../../plugins/auth.js';
 import * as service from './privacy.service.js';
+import { rotasDaPessoa } from '../../lib/contexto.js';
 
 export async function privacyRoutes(app: FastifyInstance) {
+  // Rotas da conta da pessoa, e não da casa: qualquer papel no espaço as usa.
+  rotasDaPessoa(app);
+
   const rotas = app.withTypeProvider<ZodTypeProvider>();
 
   rotas.addHook('preHandler', app.requireAuth);

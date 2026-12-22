@@ -31,6 +31,10 @@ Toque em **Nova entrada** ou **Nova saída**.
 | **Categoria**           | Opcional. Em quê o dinheiro entra ou sai        |
 | **Vencimento**          | Quando vence                                    |
 
+Numa casa compartilhada, **De quem / Para quem** lista também os outros membros da casa,
+além das pessoas cadastradas. Só a sua própria ficha fica de fora, porque ela já é a opção
+vazia.
+
 O campo de contraparte é livre e opcional: para lançar o salário você escreve "Empresa X"
 sem precisar cadastrar a empresa como pessoa. A lista de pessoas é para quem participa das
 suas contas, não para toda origem de dinheiro.
@@ -104,6 +108,13 @@ No caso da parcela, você pode dar baixa quantas vezes precisar, cada uma com su
 observação. O lançamento só sai do "em aberto" quando o total é atingido, e a data da baixa
 passa a ser a do último pagamento — o que quitou.
 
+Tocar duas vezes em **Registrar baixa** registra um pagamento só. O mesmo vale para
+**Confirmar pagamento**, **Não recebi**, **Remover**, **Estornar baixa** e **Adiar**.
+
+Se a conta deixou de existir enquanto o painel estava aberto — a despesa do rolê foi excluída
+ao mesmo tempo, por exemplo —, a baixa é recusada com **"Lançamento não encontrado"** e a
+lista é recarregada.
+
 > **O desconto não reduz o valor do título.** Ele entra como uma linha à parte, e é isso que
 > mantém no histórico quanto a dívida era de verdade. Ele também **não** mexe no saldo da sua
 > conta bancária: nada saiu do banco.
@@ -139,6 +150,15 @@ de novo. Isso evita a lista encher de anúncios repetidos enquanto você não ol
 > Se a pessoa **não** tem conta no sistema, nada disso se aplica: você é quem controla o
 > lançamento dos dois lados, e a baixa vale assim que você a registra.
 
+## Lançamentos "Só leitura"
+
+Um lançamento com o selo **Só leitura** é um que você vê mas não altera: chegou a ele pela
+visão que outro membro da casa liberou, ou ele foi lançado em outra casa. Nele somem
+**Editar**, **Excluir**, **Adiar**, **Dar baixa**, **Estornar baixa** e os botões de
+confirmar ou remover pagamento; **Pagamentos** continua disponível para consulta. A única
+exceção é a dívida sua lançada em outra casa: **Dar baixa** continua, e o pagamento fica
+pendente até quem recebe confirmar. Os detalhes estão em [Família](15-familia.md).
+
 ## Estornar uma baixa
 
 Toque em **Estornar baixa**. O lançamento volta ao previsto e todos os pagamentos dele são
@@ -159,8 +179,10 @@ Trocar a pessoa funciona: escolher outra passa a conta para ela. Quando a contra
 nome escrito — "Empresa X", que não está na sua agenda —, o seletor abre vazio e o texto
 abaixo dele diz quem é hoje.
 
-> **Colar valor funciona no formato que você tem em mãos.** `R$ 1.909,26`, `1.909,26`,
-> `1909,26` ou `1909.26` entram todos como mil novecentos e nove e vinte e seis centavos.
+> **Digitar ou colar valor funciona no formato que você tem em mãos.** `R$ 1.909,26`,
+> `1.909,26`, `1909,26` ou `1909.26` entram todos como mil novecentos e nove e vinte e seis
+> centavos. Ao sair do campo (ou apertar Enter), ele mostra o valor como foi entendido —
+> `1909.26` —, para você conferir antes de salvar. Vale para todo campo de valor do sistema.
 
 Só aparece em lançamentos que você criou à mão (avulsos e recorrentes). O **valor** exige
 estornar a baixa primeiro: baixar R$ 100 e depois dizer que a conta era de R$ 50 deixaria a

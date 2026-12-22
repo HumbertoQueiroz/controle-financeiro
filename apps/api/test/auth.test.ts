@@ -204,3 +204,62 @@ describe('troca de senha', () => {
     expect(resposta.statusCode).toBe(400);
   });
 });
+
+describe('espaços na sessão', () => {
+  it('o login devolve os espaços do usuário e abre no padrão', async () => {
+    const { espaco } = await criarUsuario(app, { email: 'ana@exemplo.com', nome: 'Ana' });
+
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/auth/login',
+      payload: { email: 'ana@exemplo.com', senha: SENHA_PADRAO },
+    });
+
+    expect(resposta.json().espacoAtivoId).toBe(espaco.id);
+    expect(resposta.json().espacos).toEqual([
+      { id: espaco.id, nome: 'Casa de Ana', papel: 'OWNER', padrao: true },
+    ]);
+  });
+
+  it('/auth/eu responde no espaço do cabeçalho, com o papel de cada casa', async () => {
+    const { usuario: ana, espaco: casaDaAna } = await criarUsuario(app, {
+      email: 'ana@exemplo.com',
+    });
+    const { espaco: casaDoBruno } = await criarUsuario(app, {
+      email: 'bruno@exemplo.com',
+      nome: 'Bruno',
+    });
+    await app.prisma.member.create({
+      data: { spaceId: casaDoBruno.id, userId: ana.id, role: 'VIEWER' },
+    });
+    await app.prisma.person.create({
+      data: {
+        name: 'Ana',
+        ownerId: ana.id,
+        userId: ana.id,
+        spaceId: casaDoBruno.id,
+        color: '#ff0000',
+      },
+    });
+
+    const cookie = await logar(app, 'ana@exemplo.com');
+    const sessao = (
+      await app.inject({
+        method: 'GET',
+        url: '/auth/eu',
+        headers: { cookie, 'x-espaco': casaDoBruno.id },
+      })
+    ).json();
+
+    expect(sessao.espacoAtivoId).toBe(casaDoBruno.id);
+    // A cor é a da ficha da casa aberta: cada casa tem a sua.
+    expect(sessao.cor).toBe('#ff0000');
+    expect(sessao.espacos).toHaveLength(2);
+    expect(sessao.espacos).toContainEqual(
+      expect.objectContaining({ id: casaDoBruno.id, papel: 'VIEWER', padrao: false }),
+    );
+    expect(sessao.espacos).toContainEqual(
+      expect.objectContaining({ id: casaDaAna.id, papel: 'OWNER', padrao: true }),
+    );
+  });
+});

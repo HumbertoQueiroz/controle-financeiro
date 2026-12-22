@@ -1,4 +1,4 @@
-# Importação de fatura em CSV
+# Importação de fatura em CSV e OFX
 
 `POST /cartoes/:id/importacoes` — `multipart/form-data` com o arquivo e o campo
 `mesDeReferencia` (`AAAA-MM`).
@@ -62,6 +62,46 @@ fuso negativo cai no dia 2 lido em horário local — o lançamento apareceria n
 às vezes no mês anterior. `31/02` é recusado em vez de deixar o `Date` "corrigir" para 3 de
 março sozinho.
 
+## OFX
+
+Leitor em `apps/api/src/lib/ofx/parser.ts`. O formato é escolhido **pelo conteúdo**, não pela
+extensão (`lib/leitura-de-fatura.ts`): o arquivo começa com `OFXHEADER:` (OFX 1.x, SGML) ou
+com `<?xml` seguido de `<OFX>` (OFX 2.x). Qualquer outra coisa vai para o leitor de CSV.
+
+O leitor devolve as mesmas `LinhaDaFatura` do CSV, e daí para baixo o serviço não sabe de que
+formato a linha veio. A consequência que importa: **a mesma compra gera o mesmo hash nos dois
+formatos**. Importar o OFX e depois o CSV do mesmo mês não duplica nada — há teste para isso.
+
+| Tag do OFX              | Vira                                                       |
+| ----------------------- | ---------------------------------------------------------- |
+| `DTPOSTED`              | data (só `AAAAMMDD`; hora e fuso são descartados)          |
+| `TRNAMT`                | valor, **com o sinal invertido**                           |
+| `MEMO`, `NAME`, `PAYEE` | descrição, nessa ordem de preferência                      |
+| `TRNTYPE` = `PAYMENT`   | pagamento da fatura, além do reconhecimento pela descrição |
+
+Decisões que vieram do arquivo real do Nubank:
+
+- **O `FITID` é ignorado.** Seria a chave natural, mas o Nubank dá ao estorno o mesmo `FITID`
+  da compra estornada. Deduplicar por ele descartaria o estorno e a fatura ficaria maior que
+  a do banco. Também ficaria fora da chave que o CSV usa, quebrando a equivalência acima.
+- **Sinal invertido.** No OFX a compra é negativa e o estorno e o pagamento são positivos — o
+  contrário do CSV do mesmo banco. Invertido, a linha fica idêntica à do CSV.
+- **Sem parser de XML.** O Nubank exporta `Lanchinhos & Cia` sem escapar o `&`, e um parser
+  estrito recusaria a fatura inteira. As tags folha são lidas até o primeiro `<` ou quebra de
+  linha, o que cobre o SGML que não fecha as tags e o XML que fecha. As entidades
+  (`&amp;` etc.) são desfeitas; o `&` solto fica como veio.
+- **Encoding.** O cabeçalho declara `CHARSET:1252`, mas o arquivo é UTF-8. O leitor tenta
+  UTF-8 e só cai para Windows-1252 quando o UTF-8 é inválido.
+- **Hora e fuso descartados.** Os bancos mandam a hora zerada (`20261208000000[-3:BRT]`), e
+  aplicar o fuso só serviria para mudar a data de dia — e a mesma compra cairia em dias
+  diferentes no OFX e no CSV.
+
+Extrato de **conta corrente** (`BANKMSGSRSV1` sem `CREDITCARDMSGSRSV1`) é recusado: importado
+num cartão, cada Pix e cada salário viraria gasto na fatura.
+
+O `ACCTID` não é conferido contra o cartão escolhido. No Nubank ele é um UUID, sem relação com
+os quatro últimos dígitos que o cadastro do cartão guarda.
+
 ## Pagamento da fatura
 
 Uma linha é pagamento quando a **descrição** casa com `pagamento`, `pgto`, `pagto` ou
@@ -96,7 +136,9 @@ não fez.
 ## Limitações conhecidas
 
 - Um estabelecimento cujo nome contenha "pagamento" seria lido como quitação da fatura. O
-  reconhecimento é por descrição, e não há campo de tipo nos CSVs de banco.
+  reconhecimento é por descrição, e não há campo de tipo nos CSVs de banco. No OFX há o
+  `TRNTYPE`, mas o Nubank manda o pagamento como `CREDIT`, igual ao estorno — a descrição
+  continua decidindo.
 - O total da fatura pode ficar negativo quando há mais estorno que compra no mês. A
   obrigação nesse caso fica em zero — não se "deve menos que zero" —, e o crédito não é
   transportado automaticamente para o mês seguinte.

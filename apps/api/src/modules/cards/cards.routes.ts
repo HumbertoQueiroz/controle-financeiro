@@ -36,46 +36,45 @@ export async function cardsRoutes(app: FastifyInstance) {
   rotas.addHook('preHandler', app.requireAuth);
 
   rotas.get('/cartoes', { schema: { response: { 200: z.array(cartaoSchema) } } }, async (request) =>
-    service.listar(app.prisma, request.usuario!.id),
+    service.listar(app.prisma, request.contexto!),
   );
 
   rotas.post(
     '/cartoes',
     { schema: { body: criarCartaoSchema, response: { 201: cartaoSchema } } },
     async (request, reply) =>
-      reply.status(201).send(await service.criar(app.prisma, request.usuario!.id, request.body)),
+      reply.status(201).send(await service.criar(app.prisma, request.contexto!, request.body)),
   );
 
   rotas.patch(
     '/cartoes/:id',
     { schema: { params: paramsId, body: atualizarCartaoSchema, response: { 200: cartaoSchema } } },
     async (request) =>
-      service.atualizar(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.atualizar(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   rotas.get(
     '/cartoes/:id/faturas',
     { schema: { params: paramsId, response: { 200: z.array(faturaSchema) } } },
-    async (request) => service.listarFaturas(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.listarFaturas(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.get(
     '/faturas/:id',
     { schema: { params: paramsId, response: { 200: detalheDaFaturaSchema } } },
-    async (request) => service.buscarFatura(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.buscarFatura(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.get(
     '/faturas/:id/lancamentos',
     { schema: { params: paramsId, response: { 200: z.array(lancamentoDaFaturaSchema) } } },
-    async (request) =>
-      service.listarLancamentos(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.listarLancamentos(app.prisma, request.params.id, request.contexto!),
   );
 
   rotas.post(
     '/faturas/:id/fechar',
     { schema: { params: paramsId, response: { 200: ok } } },
-    async (request) => service.fecharFatura(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.fecharFatura(app.prisma, request.params.id, request.contexto!),
   );
 
   /** A observação da linha da fatura — o único campo dela que a pessoa pode escrever. */
@@ -86,7 +85,7 @@ export async function cardsRoutes(app: FastifyInstance) {
       service.observarLancamento(
         app.prisma,
         request.params.id,
-        request.usuario!.id,
+        request.contexto!,
         request.body.observacao,
       ),
   );
@@ -99,7 +98,7 @@ export async function cardsRoutes(app: FastifyInstance) {
       service.categorizarLancamento(
         app.prisma,
         request.params.id,
-        request.usuario!.id,
+        request.contexto!,
         request.body.categoriaId,
       ),
   );
@@ -109,7 +108,7 @@ export async function cardsRoutes(app: FastifyInstance) {
     '/lancamentos/:id/rateio',
     { schema: { params: paramsId, body: ratearLancamentoSchema, response: { 200: ok } } },
     async (request) =>
-      service.ratearLancamento(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.ratearLancamento(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   /**
@@ -122,8 +121,7 @@ export async function cardsRoutes(app: FastifyInstance) {
   rotas.delete(
     '/faturas/lancamentos/:id',
     { schema: { params: paramsId, response: { 200: ok } } },
-    async (request) =>
-      service.excluirLancamento(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.excluirLancamento(app.prisma, request.params.id, request.contexto!),
   );
 
   /**
@@ -139,7 +137,7 @@ export async function cardsRoutes(app: FastifyInstance) {
       const arquivo = await request.file({ limits: { fileSize: TAMANHO_MAXIMO_DO_ARQUIVO } });
 
       if (!arquivo) {
-        throw new ErroDeRegra('Envie o arquivo CSV da fatura');
+        throw new ErroDeRegra('Envie o arquivo da fatura, em CSV ou OFX');
       }
 
       const conteudo = await arquivo.toBuffer();
@@ -162,7 +160,7 @@ export async function cardsRoutes(app: FastifyInstance) {
 
       return importacao.analisarArquivo(
         app.prisma,
-        request.usuario!.id,
+        request.contexto!,
         request.params.id,
         { nome: arquivo.filename, conteudo },
         mes,
@@ -186,7 +184,7 @@ export async function cardsRoutes(app: FastifyInstance) {
         .send(
           await importacao.confirmarImportacao(
             app.prisma,
-            request.usuario!.id,
+            request.contexto!,
             request.params.id,
             request.body,
           ),
@@ -194,7 +192,7 @@ export async function cardsRoutes(app: FastifyInstance) {
   );
 
   rotas.get('/cartoes/:id/importacoes', { schema: { params: paramsId } }, async (request) =>
-    importacao.listarImportacoes(app.prisma, request.params.id, request.usuario!.id),
+    importacao.listarImportacoes(app.prisma, request.params.id, request.contexto!),
   );
 
   /** Desfaz uma importação: apaga o que ela criou e recalcula as faturas. */
@@ -210,7 +208,7 @@ export async function cardsRoutes(app: FastifyInstance) {
       importacao.excluirImportacao(
         app.prisma,
         request.params.id,
-        request.usuario!.id,
+        request.contexto!,
         request.params.importacaoId,
       ),
   );
@@ -221,7 +219,7 @@ export async function cardsRoutes(app: FastifyInstance) {
   rotas.get(
     '/parcelamentos',
     { schema: { response: { 200: z.array(parcelamentoSchema) } } },
-    async (request) => parcelamentos.listar(app.prisma, request.usuario!.id),
+    async (request) => parcelamentos.listar(app.prisma, request.contexto!),
   );
 
   rotas.patch(
@@ -233,7 +231,7 @@ export async function cardsRoutes(app: FastifyInstance) {
       parcelamentos.trocarResponsavel(
         app.prisma,
         request.params.id,
-        request.usuario!.id,
+        request.contexto!,
         request.body.responsavelPessoaId,
       ),
   );
@@ -246,6 +244,6 @@ export async function cardsRoutes(app: FastifyInstance) {
         response: { 200: z.object({ ok: z.boolean(), parcelasRemovidas: z.number() }) },
       },
     },
-    async (request) => parcelamentos.excluir(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => parcelamentos.excluir(app.prisma, request.params.id, request.contexto!),
   );
 }

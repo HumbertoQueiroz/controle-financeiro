@@ -7,6 +7,7 @@ import { criarApp, criarUsuario, logar, type App } from './helpers.js';
 import { sincronizarFatura } from '../src/modules/cards/faturas.service.js';
 
 const fixtures = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/csv');
+const fixturesOfx = resolve(dirname(fileURLToPath(import.meta.url)), 'fixtures/ofx');
 
 let app: App;
 let cookie: string;
@@ -33,7 +34,9 @@ afterEach(() => app.close());
 /** Monta o corpo multipart à mão: o inject não tem helper para upload. */
 function corpoMultipart(nomeDoArquivo: string, mes = '2026-08') {
   const limite = '----ControleFinanceiroTeste';
-  const conteudo = readFileSync(resolve(fixtures, nomeDoArquivo));
+  const conteudo = readFileSync(
+    resolve(nomeDoArquivo.endsWith('.ofx') ? fixturesOfx : fixtures, nomeDoArquivo),
+  );
 
   // O mês vem antes do arquivo, como no formulário da tela: é ele que define a fatura de
   // todas as linhas, e o servidor consome o arquivo por último.
@@ -358,6 +361,44 @@ describe('confirmação da importação', () => {
     const segunda = (await analisar('nubank-agosto.csv')).json();
     await confirmar(segunda, { mesSelecionado: '2026-08' });
 
+    expect(await app.prisma.invoiceEntry.count()).toBe(total);
+  });
+});
+
+describe('importação de OFX', () => {
+  it('grava o OFX como gravaria o CSV do mesmo extrato', async () => {
+    const previa = (await analisar('nubank-agosto.ofx')).json();
+
+    expect(previa.lancamentos).toHaveLength(5);
+    expect(previa.novosParcelamentos[0]).toMatchObject({
+      descricao: 'Farmacia Popular - 3/10',
+      valor: '89.90',
+    });
+
+    expect((await confirmar(previa, { mesSelecionado: '2026-08' })).statusCode).toBe(201);
+    // Compra positiva e estorno negativo, como no CSV: o sinal do OFX é o contrário.
+    const fatura = await app.prisma.invoice.findFirstOrThrow({
+      where: { referenceMonth: '2026-08' },
+    });
+    const valores = (
+      await app.prisma.invoiceEntry.findMany({ where: { invoiceId: fatura.id } })
+    ).map((linha) => linha.amount.toString());
+
+    expect(valores).toEqual(expect.arrayContaining(['120.5', '-45', '89.9']));
+  });
+
+  it('não duplica ao importar o CSV depois do OFX do mesmo mês', async () => {
+    // A mesma compra gera o mesmo hash nos dois formatos. Sem isso, quem alterna entre o
+    // OFX e o CSV do banco teria cada gasto lançado duas vezes.
+    await confirmar((await analisar('nubank-agosto.ofx')).json(), { mesSelecionado: '2026-08' });
+    const total = await app.prisma.invoiceEntry.count();
+
+    const doCsv = (await analisar('nubank-agosto.csv')).json();
+
+    expect(doCsv.lancamentos).toHaveLength(0);
+    expect(doCsv.novosParcelamentos).toHaveLength(0);
+
+    await confirmar(doCsv, { mesSelecionado: '2026-08' });
     expect(await app.prisma.invoiceEntry.count()).toBe(total);
   });
 });
@@ -4176,5 +4217,132 @@ describe('parcela de plano conhecido sem lançamento na fatura', () => {
 
     expect(novembro.map((item) => item.amount.toFixed(2)).sort()).toEqual(['53.85', '86.15']);
     expect(novembro.every((item) => !item.projected)).toBe(true);
+  });
+});
+
+describe('cartão no espaço da família', () => {
+  /** Põe um segundo usuário como membro do espaço da Ana, com a ficha dele lá dentro. */
+  async function membroNoEspacoDaAna(email: string, nome: string) {
+    const { usuario } = await criarUsuario(app, { email, nome });
+    const cartao = await app.prisma.creditCard.findUniqueOrThrow({ where: { id: cartaoId } });
+
+    await app.prisma.member.create({
+      data: { spaceId: cartao.spaceId, userId: usuario.id, role: 'EDITOR' },
+    });
+    await app.prisma.person.create({
+      data: { name: nome, ownerId: usuario.id, spaceId: cartao.spaceId, userId: usuario.id },
+    });
+
+    return {
+      usuario,
+      espacoId: cartao.spaceId,
+      headers: { cookie: await logar(app, email), 'x-espaco': cartao.spaceId },
+    };
+  }
+
+  it('usuário de outro espaço não lista, não abre e não importa no cartão alheio', async () => {
+    await criarUsuario(app, { email: 'bruno@exemplo.com', nome: 'Bruno' });
+    const outro = await logar(app, 'bruno@exemplo.com');
+
+    const lista = await app.inject({ method: 'GET', url: '/cartoes', headers: { cookie: outro } });
+    expect(lista.statusCode).toBe(200);
+    expect(lista.json()).toEqual([]);
+
+    const faturas = await app.inject({
+      method: 'GET',
+      url: `/cartoes/${cartaoId}/faturas`,
+      headers: { cookie: outro },
+    });
+    expect(faturas.statusCode).toBe(404);
+
+    const previa = await analisar('nubank-agosto.csv', outro);
+    expect(previa.statusCode).toBe(404);
+  });
+
+  it('membro do mesmo espaço só vê o cartão do titular depois da liberação', async () => {
+    const previaDaAna = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previaDaAna, { mesSelecionado: '2026-08' });
+    const fatura = await app.prisma.invoice.findFirstOrThrow({ where: { cardId: cartaoId } });
+
+    const carla = await membroNoEspacoDaAna('carla@exemplo.com', 'Carla');
+
+    // Estar na mesma casa não basta: cartão é coisa com autor, e é privado por padrão.
+    const semLiberacao = await app.inject({
+      method: 'GET',
+      url: '/cartoes',
+      headers: carla.headers,
+    });
+    expect(semLiberacao.statusCode).toBe(200);
+    expect(semLiberacao.json()).toEqual([]);
+
+    const faturaSemLiberacao = await app.inject({
+      method: 'GET',
+      url: `/faturas/${fatura.id}`,
+      headers: carla.headers,
+    });
+    expect(faturaSemLiberacao.statusCode).toBe(404);
+
+    const { headers: cabecalhoMultipart, payload } = corpoMultipart('nubank-agosto.csv');
+    const importarSemLiberacao = await app.inject({
+      method: 'POST',
+      url: `/cartoes/${cartaoId}/importacoes/previa`,
+      headers: { ...cabecalhoMultipart, ...carla.headers },
+      payload,
+    });
+    expect(importarSemLiberacao.statusCode).toBe(404);
+
+    const ana = await app.prisma.user.findUniqueOrThrow({ where: { email: 'ana@exemplo.com' } });
+    await app.prisma.viewGrant.create({
+      data: { spaceId: carla.espacoId, fromUserId: ana.id, toUserId: carla.usuario.id },
+    });
+
+    const comLiberacao = await app.inject({
+      method: 'GET',
+      url: '/cartoes',
+      headers: carla.headers,
+    });
+    expect(comLiberacao.statusCode).toBe(200);
+    expect(comLiberacao.json().map((cartao: { id: string }) => cartao.id)).toEqual([cartaoId]);
+
+    const faturaComLiberacao = await app.inject({
+      method: 'GET',
+      url: `/faturas/${fatura.id}`,
+      headers: carla.headers,
+    });
+    expect(faturaComLiberacao.statusCode).toBe(200);
+
+    // A Ana continua sem ver o que a Carla cadastra: a liberação é de mão única.
+    const cartaoDaCarla = await app.inject({
+      method: 'POST',
+      url: '/cartoes',
+      headers: carla.headers,
+      payload: { nome: 'Da Carla', diaDeFechamento: 10, diaDeVencimento: 20, compartilhado: false },
+    });
+    expect(cartaoDaCarla.statusCode).toBe(201);
+
+    const listaDaAna = await app.inject({ method: 'GET', url: '/cartoes', headers: { cookie } });
+    expect(listaDaAna.json().map((cartao: { id: string }) => cartao.id)).toEqual([cartaoId]);
+  });
+
+  it('rateio aceita pessoa cadastrada por outro membro do espaço', async () => {
+    const carla = await membroNoEspacoDaAna('carla@exemplo.com', 'Carla');
+    const fichaDaCarla = await app.prisma.person.findFirstOrThrow({
+      where: { userId: carla.usuario.id, spaceId: carla.espacoId },
+    });
+
+    const previa = (await analisar('nubank-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+    const lancamento = await app.prisma.invoiceEntry.findFirstOrThrow({
+      where: { invoice: { cardId: cartaoId }, amount: { gt: 0 } },
+    });
+
+    const resposta = await app.inject({
+      method: 'PUT',
+      url: `/lancamentos/${lancamento.id}/rateio`,
+      headers: { cookie },
+      payload: { modo: 'IGUAL', pessoaIds: [fichaDaCarla.id], incluirVoce: true },
+    });
+
+    expect(resposta.statusCode).toBe(200);
   });
 });

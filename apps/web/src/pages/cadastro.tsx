@@ -48,7 +48,9 @@ export function Cadastro() {
         <Cartao className="p-5">
           <form onSubmit={aoEnviar} className="flex flex-col gap-4">
             <Campo rotulo="Nome">
-              {(id) => <Input id={id} name="nome" autoComplete="name" required autoFocus />}
+              {(id) => (
+                <Input id={id} name="nome" autoComplete="name" maxLength={80} required autoFocus />
+              )}
             </Campo>
 
             <Campo rotulo="E-mail">

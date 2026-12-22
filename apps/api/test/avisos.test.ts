@@ -153,3 +153,71 @@ describe('confirmação de leitura do aviso', () => {
     expect((await post('/avisos/leitura', {})).statusCode).toBe(400);
   });
 });
+
+describe('avisos dentro de um espaço compartilhado', () => {
+  let espacoDaAna: string;
+  let cookieDaDuda: string;
+
+  beforeEach(async () => {
+    const ana = await app.prisma.user.findFirstOrThrow({ where: { email: 'ana@exemplo.com' } });
+    espacoDaAna = ana.defaultSpaceId!;
+
+    // A Duda entra na casa da Ana só como leitora.
+    const { usuario: duda } = await criarUsuario(app, { email: 'duda@exemplo.com', nome: 'Duda' });
+    await app.prisma.member.create({
+      data: { spaceId: espacoDaAna, userId: duda.id, role: 'VIEWER' },
+    });
+    await app.prisma.person.create({
+      data: { name: 'Duda', ownerId: ana.id, spaceId: espacoDaAna, userId: duda.id },
+    });
+    cookieDaDuda = await logar(app, 'duda@exemplo.com');
+  });
+
+  const comoDuda = (method: 'GET' | 'POST', url: string, payload?: Record<string, unknown>) =>
+    app.inject({
+      method,
+      url,
+      headers: { cookie: cookieDaDuda, 'x-espaco': espacoDaAna },
+      ...(payload ? { payload } : {}),
+    });
+
+  it('não mostra a outro membro o aviso do lançamento privado', async () => {
+    await lancarAtrasado('Aluguel', '1850.00');
+
+    expect((await comoDuda('GET', '/avisos')).json().itens).toHaveLength(0);
+  });
+
+  it('o leitor confirma a leitura dos próprios avisos: é ação da pessoa, não da casa', async () => {
+    // Um a pagar da Duda, lançado pela Ana na casa, com a ficha dela como devedora.
+    const fichaDaDuda = await app.prisma.person.findFirstOrThrow({
+      where: { spaceId: espacoDaAna, name: 'Duda' },
+    });
+    await app.prisma.obligation.create({
+      data: {
+        debtorId: fichaDaDuda.id,
+        description: 'Mensalidade',
+        amount: '300.00',
+        dueDate: new Date(ONTEM),
+        paymentMethod: 'CASH',
+        originType: 'MANUAL',
+      },
+    });
+
+    const avisos = (await comoDuda('GET', '/avisos')).json();
+    expect(avisos.itens).toHaveLength(1);
+
+    const resposta = await comoDuda('POST', '/avisos/leitura', { todos: true });
+    expect(resposta.statusCode).toBe(200);
+    expect(resposta.json().confirmados).toBe(1);
+
+    // Mas lançar continua fora do alcance dela.
+    const lancamento = await comoDuda('POST', '/lancamentos', {
+      direcao: 'PAYABLE',
+      descricao: 'Tentativa',
+      valor: '1.00',
+      vencimento: ONTEM,
+      formaDePagamento: 'CASH',
+    });
+    expect(lancamento.statusCode).toBe(403);
+  });
+});

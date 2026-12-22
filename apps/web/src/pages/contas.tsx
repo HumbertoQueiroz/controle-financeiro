@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ROTULO_DA_DIRECAO, type Direcao, type Lancamento } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { deslocarMes, formatarMes, mesDeTrabalho } from '@/lib/utils';
+import { comMaiuscula, deslocarMes, formatarMes, mesDeTrabalho } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Button } from '@/components/ui/button';
 import { TituloDaSecao } from '@/components/ui/cartao';
@@ -14,6 +14,7 @@ import { Ficha } from '@/components/ui/ficha';
 import { Valor } from '@/components/ui/valor';
 import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
 import { PainelDeLancamento } from '@/features/lancamentos/painel-de-lancamento';
+import { usePapel } from '@/features/espaco/use-espaco';
 
 type Situacao = 'ABERTAS' | 'BAIXADAS' | 'TODAS';
 
@@ -70,6 +71,7 @@ export function Contas({ direcao }: { direcao: Direcao }) {
   const [situacao, setSituacao] = useParametroDaUrl('situacao', 'ABERTAS');
   const [filtro, setFiltro] = useParametroDaUrl('filtro', 'todos');
   const [lancando, setLancando] = useState(false);
+  const { podeEditar } = usePapel();
 
   const disponiveis = FILTROS.filter((item) => !item.direcao || item.direcao === direcao);
   const escolhido = disponiveis.find((item) => item.valor === filtro) ?? disponiveis[0]!;
@@ -108,10 +110,12 @@ export function Contas({ direcao }: { direcao: Direcao }) {
             : 'Aluguel, assinaturas e demais saídas, incluindo o que vem da fatura e do rateio.'
         }
         acao={
-          <Button onClick={() => setLancando(true)}>
-            <Plus size={18} aria-hidden />
-            {ehEntrada ? 'Nova entrada' : 'Nova saída'}
-          </Button>
+          podeEditar ? (
+            <Button onClick={() => setLancando(true)}>
+              <Plus size={18} aria-hidden />
+              {ehEntrada ? 'Nova entrada' : 'Nova saída'}
+            </Button>
+          ) : undefined
         }
       />
 
@@ -168,9 +172,9 @@ export function Contas({ direcao }: { direcao: Direcao }) {
               <Button variante="secundaria" onClick={() => setFiltro('todos')}>
                 Ver tudo
               </Button>
-            ) : (
+            ) : podeEditar ? (
               <Button onClick={() => setLancando(true)}>Lançar</Button>
-            )
+            ) : undefined
           }
         />
       )}
@@ -204,7 +208,7 @@ export function Contas({ direcao }: { direcao: Direcao }) {
           {/* O título do mês só aparece quando há atrasados acima: sozinho, ele repetiria o
               mês que o seletor já mostra dois blocos acima. */}
           {atrasados.length > 0 && (
-            <p className="text-sm font-medium capitalize text-texto-suave">{formatarMes(mes)}</p>
+            <p className="text-sm font-medium text-texto-suave">{comMaiuscula(formatarMes(mes))}</p>
           )}
 
           <ListaDeLancamentos itens={doMesAberto} />

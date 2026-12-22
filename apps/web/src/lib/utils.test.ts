@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DIA_DA_VIRADA, mesAtual, mesDeTrabalho, mesDoFechamento, rotuloDaFatura } from './utils';
+import {
+  DIA_DA_VIRADA,
+  formatarData,
+  formatarMomento,
+  mesAtual,
+  mesDeTrabalho,
+  mesDoFechamento,
+  rotuloDaFatura,
+} from './utils';
 
 afterEach(() => vi.useRealTimers());
 
@@ -72,5 +80,23 @@ describe('como uma fatura se chama', () => {
 
   it('diz o vencimento e a referência também quando fecha e vence no mesmo mês', () => {
     expect(rotuloDaFatura('2026-10', 10, 9)).toBe('Venc. outubro · ref. outubro de 2026');
+  });
+});
+
+describe('datas na tela', () => {
+  it('data de calendário pura não passa por fuso', () => {
+    expect(formatarData('2026-12-21')).toBe('21/12/2026');
+  });
+
+  it('data de calendário vinda da API (meia-noite UTC) mostra o próprio dia', () => {
+    expect(formatarData('2026-12-21T00:00:00.000Z')).toBe('21/12/2026');
+  });
+
+  it('momento mostra o dia no fuso local, não o de UTC', () => {
+    // 22h46 locais de 21/12: em qualquer fuso a oeste de UTC, isso já é 22/12 em UTC.
+    const pedido = new Date(2026, 11, 21, 22, 46);
+
+    expect(formatarMomento(pedido)).toBe('21/12/2026');
+    expect(formatarMomento(pedido.toISOString())).toBe('21/12/2026');
   });
 });

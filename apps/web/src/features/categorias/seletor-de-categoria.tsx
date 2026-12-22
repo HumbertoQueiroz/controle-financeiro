@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/campo';
 import { Combobox, type OpcaoDoCombobox } from '@/components/ui/combobox';
+import { usePapel } from '@/features/espaco/use-espaco';
 
 /**
  * Escolhe a categoria do lançamento, com cadastro na hora.
@@ -26,6 +27,8 @@ export function SeletorDeCategoria({
   direcao?: Direcao;
 }) {
   const clienteDeQuery = useQueryClient();
+  // Cadastrar categoria é escrita: colaborador e leitor levariam 403 ao salvar.
+  const { podeEditar } = usePapel();
   const [cadastrando, setCadastrando] = useState(false);
   const [nome, setNome] = useState('');
   const [erro, setErro] = useState<string | null>(null);
@@ -114,7 +117,7 @@ export function SeletorDeCategoria({
         ponto: true,
       })),
 
-    { valor: '__nova__', rotulo: '+ Cadastrar categoria…', fixa: true },
+    ...(podeEditar ? [{ valor: '__nova__', rotulo: '+ Cadastrar categoria…', fixa: true }] : []),
   ];
 
   return (

@@ -47,6 +47,21 @@ const envSchema = z.object({
    * da Vercel e do Railway —, e exige HTTPS. Veja `Docs/deploy.md` antes de escolher `none`.
    */
   COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  /**
+   * Fuso em que o app decide qual é "hoje" (conta atrasada, avisos de vencimento). Os
+   * vencimentos continuam gravados como data de calendário; só o "hoje" depende disto.
+   */
+  TZ_APP: z
+    .string()
+    .default('America/Sao_Paulo')
+    .refine((fuso) => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: fuso });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'TZ_APP precisa ser um fuso IANA válido, como America/Sao_Paulo'),
 });
 
 const parsed = envSchema.safeParse({

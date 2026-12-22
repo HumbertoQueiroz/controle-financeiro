@@ -2,12 +2,27 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import type { CriarDespesa, CriarEvento, CriarGrupo } from '@controle/shared';
 import { deCentavos, dividirEmPartesIguais, paraCentavos, somarCentavos } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
+import {
+  fichaNoEspaco,
+  fichasPara,
+  obrigacaoDasFichas,
+  type Contexto,
+} from '../../lib/contexto.js';
+import { travarObrigacoes } from '../../lib/travas.js';
+import { periodoDaData, sincronizarPeriodo, travarGrupo } from './periodo.js';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
 
 type Transacao = Prisma.TransactionClient;
 
-export async function carregarGrupoDoDono(prisma: PrismaClient, grupoId: string, donoId: string) {
+/**
+ * Carrega o grupo garantindo que ele é do espaço ativo.
+ *
+ * Grupo é cadastro da casa: o rolê dos amigos que um membro organiza a família inteira vê.
+ * Os participantes continuam sendo pessoas, e não membros do espaço.
+ */
+export async function carregarGrupoDoEspaco(prisma: PrismaClient, grupoId: string, ctx: Contexto) {
   const grupo = await prisma.group.findFirst({
-    where: { id: grupoId, ownerUserId: donoId },
+    where: { id: grupoId, spaceId: ctx.espacoId },
     select: { id: true, name: true },
   });
 
@@ -18,9 +33,9 @@ export async function carregarGrupoDoDono(prisma: PrismaClient, grupoId: string,
   return grupo;
 }
 
-export async function listar(prisma: PrismaClient, donoId: string) {
+export async function listar(prisma: PrismaClient, ctx: Contexto) {
   const grupos = await prisma.group.findMany({
-    where: { ownerUserId: donoId },
+    where: { spaceId: ctx.espacoId },
     orderBy: { name: 'asc' },
     select: { id: true, name: true, _count: { select: { members: true } } },
   });
@@ -38,16 +53,16 @@ export async function listar(prisma: PrismaClient, donoId: string) {
  * Quem cria participa: um grupo sem o criador levaria a despesa dele a não entrar no
  * rateio, e o saldo do rolê fecharia errado logo na primeira conta.
  */
-export async function criar(prisma: PrismaClient, donoId: string, dados: CriarGrupo) {
-  const propria = await prisma.person.findFirstOrThrow({
-    where: { userId: donoId, ownerId: donoId },
-    select: { id: true },
-  });
+export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarGrupo) {
+  // A ficha de quem cria **neste** espaço, que é o do grupo: uma ficha de outro espaço
+  // poria no rateio uma pessoa que a casa não conhece.
+  const propria = await fichaNoEspaco(prisma, ctx);
 
   const grupo = await prisma.group.create({
     data: {
       name: dados.nome,
-      ownerUserId: donoId,
+      ownerUserId: ctx.userId,
+      spaceId: ctx.espacoId,
       members: { create: { personId: propria.id } },
     },
     select: { id: true, name: true, _count: { select: { members: true } } },
@@ -56,18 +71,19 @@ export async function criar(prisma: PrismaClient, donoId: string, dados: CriarGr
   return { id: grupo.id, nome: grupo.name, quantidadeDeMembros: grupo._count.members };
 }
 
-export async function listarMembros(prisma: PrismaClient, grupoId: string, donoId: string) {
-  await carregarGrupoDoDono(prisma, grupoId, donoId);
+export async function listarMembros(prisma: PrismaClient, grupoId: string, ctx: Contexto) {
+  await carregarGrupoDoEspaco(prisma, grupoId, ctx);
 
   const membros = await prisma.groupMember.findMany({
     where: { groupId: grupoId },
-    select: { person: { select: { id: true, name: true, userId: true } } },
+    select: { person: { select: { id: true, ...CAMPOS_DO_NOME } } },
     orderBy: { person: { name: 'asc' } },
   });
 
   return membros.map((membro) => ({
     pessoaId: membro.person.id,
-    nome: membro.person.name,
+    // A ficha "Eu" de outro membro aparece com o nome da conta dele (EXP-019).
+    nome: nomeDaFicha(membro.person, ctx.userId),
     usuarioId: membro.person.userId,
   }));
 }
@@ -75,13 +91,13 @@ export async function listarMembros(prisma: PrismaClient, grupoId: string, donoI
 export async function adicionarMembro(
   prisma: PrismaClient,
   grupoId: string,
-  donoId: string,
+  ctx: Contexto,
   pessoaId: string,
 ) {
-  await carregarGrupoDoDono(prisma, grupoId, donoId);
+  await carregarGrupoDoEspaco(prisma, grupoId, ctx);
 
   const pessoa = await prisma.person.findFirst({
-    where: { id: pessoaId, ownerId: donoId },
+    where: { id: pessoaId, spaceId: ctx.espacoId },
     select: { id: true },
   });
 
@@ -95,16 +111,16 @@ export async function adicionarMembro(
     update: {},
   });
 
-  return listarMembros(prisma, grupoId, donoId);
+  return listarMembros(prisma, grupoId, ctx);
 }
 
 export async function removerMembro(
   prisma: PrismaClient,
   grupoId: string,
-  donoId: string,
+  ctx: Contexto,
   pessoaId: string,
 ) {
-  await carregarGrupoDoDono(prisma, grupoId, donoId);
+  await carregarGrupoDoEspaco(prisma, grupoId, ctx);
 
   const temDespesa = await prisma.expenseShare.count({
     where: { personId: pessoaId, expense: { event: { groupId: grupoId } } },
@@ -118,11 +134,11 @@ export async function removerMembro(
 
   await prisma.groupMember.deleteMany({ where: { groupId: grupoId, personId: pessoaId } });
 
-  return listarMembros(prisma, grupoId, donoId);
+  return listarMembros(prisma, grupoId, ctx);
 }
 
-export async function listarEventos(prisma: PrismaClient, grupoId: string, donoId: string) {
-  await carregarGrupoDoDono(prisma, grupoId, donoId);
+export async function listarEventos(prisma: PrismaClient, grupoId: string, ctx: Contexto) {
+  await carregarGrupoDoEspaco(prisma, grupoId, ctx);
 
   const eventos = await prisma.groupEvent.findMany({
     where: { groupId: grupoId },
@@ -143,10 +159,10 @@ export async function listarEventos(prisma: PrismaClient, grupoId: string, donoI
 export async function criarEvento(
   prisma: PrismaClient,
   grupoId: string,
-  donoId: string,
+  ctx: Contexto,
   dados: CriarEvento,
 ) {
-  await carregarGrupoDoDono(prisma, grupoId, donoId);
+  await carregarGrupoDoEspaco(prisma, grupoId, ctx);
 
   const evento = await prisma.groupEvent.create({
     data: { groupId: grupoId, name: dados.nome, date: dados.data },
@@ -155,9 +171,9 @@ export async function criarEvento(
   return { id: evento.id, nome: evento.name, data: evento.date, total: '0.00' };
 }
 
-async function carregarEventoDoDono(prisma: PrismaClient, eventoId: string, donoId: string) {
+async function carregarEventoDoEspaco(prisma: PrismaClient, eventoId: string, ctx: Contexto) {
   const evento = await prisma.groupEvent.findFirst({
-    where: { id: eventoId, group: { ownerUserId: donoId } },
+    where: { id: eventoId, group: { spaceId: ctx.espacoId } },
     select: { id: true, date: true, groupId: true },
   });
 
@@ -175,14 +191,10 @@ async function carregarEventoDoDono(prisma: PrismaClient, eventoId: string, dono
  * dá acesso ao id do grupo — pedir que a interface guarde esse vínculo faria a página
  * quebrar em recarregamento ou link compartilhado.
  */
-export async function listarMembrosDoEvento(
-  prisma: PrismaClient,
-  eventoId: string,
-  donoId: string,
-) {
-  const evento = await carregarEventoDoDono(prisma, eventoId, donoId);
+export async function listarMembrosDoEvento(prisma: PrismaClient, eventoId: string, ctx: Contexto) {
+  const evento = await carregarEventoDoEspaco(prisma, eventoId, ctx);
 
-  return listarMembros(prisma, evento.groupId, donoId);
+  return listarMembros(prisma, evento.groupId, ctx);
 }
 
 /**
@@ -227,10 +239,10 @@ function calcularCotas(
 export async function criarDespesa(
   prisma: PrismaClient,
   eventoId: string,
-  donoId: string,
+  ctx: Contexto,
   dados: CriarDespesa,
 ) {
-  const evento = await carregarEventoDoDono(prisma, eventoId, donoId);
+  const evento = await carregarEventoDoEspaco(prisma, eventoId, ctx);
 
   // A ordem importa e não pode vir do banco: `dividirEmPartesIguais` dá o centavo que
   // sobra ao **primeiro** participante, e sem `orderBy` o Postgres devolve as linhas na
@@ -264,10 +276,24 @@ export async function criarDespesa(
     throw new ErroDeRegra('Todos os participantes precisam ser membros do grupo');
   }
 
+  // Quem lança precisa estar na despesa, pagando ou dividindo, pela própria ficha nesta casa.
+  // O grupo é da casa, mas a obrigação que a despesa gera cai no extrato privado de quem
+  // está nela: sem esta regra, um membro criaria uma dívida no nome de outro, que ele mesmo
+  // não enxerga e não consegue desfazer.
+  const [minhaFicha] = await fichasPara(prisma, ctx, 'escrita');
+
+  if (!minhaFicha || (dados.pagantePessoaId !== minhaFicha && !cotas.has(minhaFicha))) {
+    throw new ErroDeRegra('Você precisa pagar ou participar da despesa para lançá-la');
+  }
+
   return prisma.$transaction(async (tx) => {
+    // Na fila do fechamento: a despesa não entra no meio de um fechamento do mesmo grupo.
+    await travarGrupo(tx, evento.groupId);
+
     const despesa = await tx.groupExpense.create({
       data: {
         eventId: eventoId,
+        createdByUserId: ctx.userId,
         payerPersonId: dados.pagantePessoaId,
         description: dados.descricao,
         amount: dados.valor,
@@ -300,11 +326,15 @@ export async function criarDespesa(
       });
     }
 
-    return carregarDespesa(tx, despesa.id);
+    // Despesa nova num período já fechado reabre o fechamento: há obrigação aberta nele de
+    // novo, e quem está nela precisa poder fechar (EXP-016).
+    await sincronizarPeriodo(tx, evento.groupId, periodoDaData(evento.date));
+
+    return carregarDespesa(tx, despesa.id, ctx.userId);
   });
 }
 
-async function carregarDespesa(tx: Transacao, despesaId: string) {
+async function carregarDespesa(tx: Transacao, despesaId: string, eu: string) {
   const despesa = await tx.groupExpense.findUniqueOrThrow({
     where: { id: despesaId },
     select: {
@@ -313,8 +343,8 @@ async function carregarDespesa(tx: Transacao, despesaId: string) {
       amount: true,
       paymentMethod: true,
       payerPersonId: true,
-      payer: { select: { name: true } },
-      shares: { select: { personId: true, amount: true, person: { select: { name: true } } } },
+      payer: { select: CAMPOS_DO_NOME },
+      shares: { select: { personId: true, amount: true, person: { select: CAMPOS_DO_NOME } } },
     },
   });
 
@@ -324,17 +354,17 @@ async function carregarDespesa(tx: Transacao, despesaId: string) {
     valor: despesa.amount.toString(),
     formaDePagamento: despesa.paymentMethod,
     pagantePessoaId: despesa.payerPersonId,
-    pagante: despesa.payer.name,
+    pagante: nomeDaFicha(despesa.payer, eu),
     cotas: despesa.shares.map((cota) => ({
       pessoaId: cota.personId,
-      nome: cota.person.name,
+      nome: nomeDaFicha(cota.person, eu),
       valor: cota.amount.toString(),
     })),
   };
 }
 
-export async function listarDespesas(prisma: PrismaClient, eventoId: string, donoId: string) {
-  await carregarEventoDoDono(prisma, eventoId, donoId);
+export async function listarDespesas(prisma: PrismaClient, eventoId: string, ctx: Contexto) {
+  await carregarEventoDoEspaco(prisma, eventoId, ctx);
 
   const despesas = await prisma.groupExpense.findMany({
     where: { eventId: eventoId },
@@ -342,44 +372,123 @@ export async function listarDespesas(prisma: PrismaClient, eventoId: string, don
     select: { id: true },
   });
 
-  return Promise.all(despesas.map((despesa) => carregarDespesa(prisma, despesa.id)));
+  return Promise.all(despesas.map((despesa) => carregarDespesa(prisma, despesa.id, ctx.userId)));
+}
+
+/**
+ * Quem pode excluir a despesa.
+ *
+ * Quem a lançou (`createdByUserId`) — é a mesma régua de criar: só lança quem está nela, e
+ * quem lançou desfaz o que lançou, inclusive a despesa paga por um amigo sem conta.
+ *
+ * As despesas anteriores ao campo não têm autor. Para elas vale: quem está na despesa pela
+ * própria ficha nesta casa, desde que esteja também em toda obrigação dela que envolve a
+ * ficha de **outra conta**. Obrigação só entre fichas sem conta não é de ninguém, e exigir
+ * a ficha nela deixaria a despesa sem quem a exclua; obrigação de outro membro é dele, e
+ * excluí-la seria escrever no extrato alheio.
+ */
+async function podeExcluirDespesa(
+  prisma: PrismaClient,
+  ctx: Contexto,
+  despesa: {
+    createdByUserId: string | null;
+    payerPersonId: string;
+    shares: { id: string; personId: string }[];
+  },
+): Promise<boolean> {
+  if (despesa.createdByUserId !== null) return despesa.createdByUserId === ctx.userId;
+
+  const [minhaFicha] = await fichasPara(prisma, ctx, 'escrita');
+
+  if (!minhaFicha) return false;
+
+  const estouNela =
+    despesa.payerPersonId === minhaFicha ||
+    despesa.shares.some((cota) => cota.personId === minhaFicha);
+
+  if (!estouNela) return false;
+
+  const deOutraConta = await prisma.obligation.count({
+    where: {
+      originType: 'GROUP_EXPENSE',
+      originId: { in: despesa.shares.map((cota) => cota.id) },
+      OR: [
+        { debtor: { userId: { not: null, notIn: [ctx.userId] } } },
+        { creditor: { userId: { not: null, notIn: [ctx.userId] } } },
+      ],
+      NOT: obrigacaoDasFichas([minhaFicha]),
+    },
+  });
+
+  return deOutraConta === 0;
 }
 
 /**
  * Apaga a despesa e as obrigações que ela gerou.
  *
- * Só é permitido enquanto nenhuma das obrigações foi acertada: apagar depois sumiria com o
- * registro de um dinheiro que já trocou de mãos.
+ * Só é permitido enquanto nenhuma das obrigações tem pagamento — confirmado **ou pendente**:
+ * apagar depois sumiria com o registro de um dinheiro que já trocou de mãos, ou com o acerto
+ * que outro membro gravou ao fechar a parte dele, e o fechamento do período ficaria "Parcial"
+ * para sempre, com um plano que não existe mais (EXP-017). Quem quer excluir estorna antes.
  */
-export async function excluirDespesa(prisma: PrismaClient, despesaId: string, donoId: string) {
+export async function excluirDespesa(prisma: PrismaClient, despesaId: string, ctx: Contexto) {
   const despesa = await prisma.groupExpense.findFirst({
-    where: { id: despesaId, event: { group: { ownerUserId: donoId } } },
-    select: { id: true, shares: { select: { id: true } } },
+    where: { id: despesaId, event: { group: { spaceId: ctx.espacoId } } },
+    select: {
+      id: true,
+      createdByUserId: true,
+      payerPersonId: true,
+      shares: { select: { id: true, personId: true } },
+      event: { select: { groupId: true, date: true } },
+    },
   });
 
-  if (!despesa) {
+  // O grupo é da casa, mas as obrigações da despesa são privadas de quem está nelas, e
+  // excluir é escrever. Quem não pode excluir ouve o mesmo 404 de um id que não existe.
+  if (!despesa || !(await podeExcluirDespesa(prisma, ctx, despesa))) {
     throw new ErroNaoEncontrado('Despesa não encontrada');
   }
 
   const idsDasCotas = despesa.shares.map((cota) => cota.id);
 
-  const jaAcertada = await prisma.obligation.count({
-    where: {
-      originType: 'GROUP_EXPENSE',
-      originId: { in: idsDasCotas },
-      OR: [{ status: 'SETTLED' }, { settledAmount: { gt: 0 } }],
-    },
-  });
-
-  if (jaAcertada > 0) {
-    throw new ErroDeRegra('Esta despesa já foi acertada e não pode ser excluída');
-  }
-
   await prisma.$transaction(async (tx) => {
+    // Na fila do fechamento: o acerto gravado por um fechamento simultâneo entra na conta.
+    await travarGrupo(tx, despesa.event.groupId);
+
+    // E as obrigações, na ordem do sistema (grupo → obrigações), antes de contar os
+    // pagamentos (EXP-023). A baixa avulsa também trava o grupo do título, então ou ela
+    // terminou antes — e o pagamento dela aparece na contagem abaixo, que responde 422 — ou
+    // espera esta exclusão e responde 404. Sem isso, a contagem não via o pagamento ainda
+    // não gravado, e o `deleteMany` o apagava em cascata com as duas respostas 200.
+    const obrigacoes = await tx.obligation.findMany({
+      where: { originType: 'GROUP_EXPENSE', originId: { in: idsDasCotas } },
+      select: { id: true },
+    });
+    await travarObrigacoes(
+      tx,
+      obrigacoes.map((obrigacao) => obrigacao.id),
+    );
+
+    const jaAcertada = await tx.obligation.count({
+      where: {
+        originType: 'GROUP_EXPENSE',
+        originId: { in: idsDasCotas },
+        OR: [{ status: 'SETTLED' }, { settledAmount: { gt: 0 } }, { payments: { some: {} } }],
+      },
+    });
+
+    if (jaAcertada > 0) {
+      throw new ErroDeRegra(
+        'Esta despesa já tem pagamento registrado e não pode ser excluída. Estorne o pagamento antes',
+      );
+    }
+
     await tx.obligation.deleteMany({
       where: { originType: 'GROUP_EXPENSE', originId: { in: idsDasCotas } },
     });
     await tx.groupExpense.delete({ where: { id: despesaId } });
+
+    await sincronizarPeriodo(tx, despesa.event.groupId, periodoDaData(despesa.event.date));
   });
 
   return { ok: true };

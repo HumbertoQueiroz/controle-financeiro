@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dataSchema, textoLimpo } from '../texto.js';
 import { formaDePagamentoSchema, mesDeReferenciaSchema } from './cartao.js';
 import { lancamentoSchema } from './lancamento.js';
 
@@ -58,7 +59,33 @@ export const agendaDeFechamentoSchema = z.object({
 
 export const definirAgendaSchema = z.object({
   ativa: z.boolean(),
-  diaDoMes: z.coerce.number().int().min(1).max(31).default(1),
+  diaDoMes: z.coerce
+    .number()
+    .int('Use um dia inteiro')
+    .min(1, 'Use um dia entre 1 e 31')
+    .max(31, 'Use um dia entre 1 e 31')
+    .default(1),
+});
+
+/**
+ * Um título no fechamento com um participante.
+ *
+ * O acerto desconta também o que já foi **declarado** e espera confirmação (EXP-025): quem
+ * deve e declarou o valor todo não tem mais o que quitar ali — só espera a palavra de quem
+ * recebe —, e quem recebe, ao quitar, confirma a declaração em vez de gravar outro
+ * pagamento.
+ */
+export const lancamentoDoFechamentoSchema = lancamentoSchema.extend({
+  /**
+   * Verdadeiro quando quem pede é quem deve e já declarou o valor todo; o título espera a
+   * confirmação de quem recebe. Não é selecionável para quitar, e não entra nos totais.
+   */
+  aguardandoConfirmacao: z.boolean(),
+  /**
+   * O que este título soma ao acerto: o valor menos tudo o que já foi pago ou declarado.
+   * É por ele que os totais e o saldo do fechamento são calculados.
+   */
+  restanteNoAcerto: z.string(),
 });
 
 export const fechamentoDoParticipanteSchema = z.object({
@@ -72,9 +99,9 @@ export const fechamentoDoParticipanteSchema = z.object({
   /** O número que **este** fechamento receberá, se for confirmado agora. */
   proximoNumero: z.number().int(),
   /** O que o participante deve a você. */
-  aReceber: z.array(lancamentoSchema),
+  aReceber: z.array(lancamentoDoFechamentoSchema),
   /** O que você deve ao participante. */
-  aPagar: z.array(lancamentoSchema),
+  aPagar: z.array(lancamentoDoFechamentoSchema),
   totalAReceber: z.string(),
   totalAPagar: z.string(),
   /** A receber − a pagar. Positivo: tem a receber. Negativo: tem a pagar. */
@@ -102,8 +129,8 @@ export const fechamentoDoParticipanteSchema = z.object({
 
 /** O título de acerto da diferença. Ausente quando o saldo fecha em zero. */
 export const novoTituloDoAcertoSchema = z.object({
-  descricao: z.string().trim().min(2, 'Descreva o acerto'),
-  vencimento: z.coerce.date(),
+  descricao: textoLimpo(z.string().min(2, 'Descreva o acerto').max(120, 'Use até 120 caracteres')),
+  vencimento: dataSchema,
   formaDePagamento: formaDePagamentoSchema,
 });
 
@@ -115,7 +142,7 @@ export const quitarFechamentoSchema = z.object({
    */
   lancamentosIds: z.array(z.string().uuid()).min(1, 'Selecione ao menos um lançamento'),
   /** A data da baixa dos títulos quitados. */
-  dataDaQuitacao: z.coerce.date(),
+  dataDaQuitacao: dataSchema,
   novoTitulo: novoTituloDoAcertoSchema.optional(),
 });
 

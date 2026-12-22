@@ -40,7 +40,10 @@ export function Switch({
         // `flex-row-reverse` põe o trilho à direita do texto sem inverter a ordem no DOM: o
         // leitor de tela ouve o rótulo antes do estado, que é a ordem em que a frase faz
         // sentido.
-        className="flex min-h-11 w-fit flex-row-reverse items-center gap-2.5 rounded-padrao text-sm text-texto"
+        // `max-w-full` e o rótulo com `min-w-0`: o rótulo costuma ser um nome digitado por
+        // alguém, e um nome comprido sem espaço levaria o trilho para fora da tela — onde
+        // ninguém mais consegue ligar nem desligar.
+        className="flex min-h-11 w-fit max-w-full flex-row-reverse items-center gap-2.5 rounded-padrao text-left text-sm text-texto"
       >
         <span
           aria-hidden
@@ -60,7 +63,7 @@ export function Switch({
           />
         </span>
 
-        {rotulo}
+        <span className="min-w-0 wrap-anywhere">{rotulo}</span>
       </button>
 
       {auxilio && (

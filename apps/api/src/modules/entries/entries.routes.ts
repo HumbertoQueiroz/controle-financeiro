@@ -41,7 +41,7 @@ export async function entriesRoutes(app: FastifyInstance) {
         response: { 200: dashboardSchema },
       },
     },
-    async (request) => dashboard.gerarDashboard(app.prisma, request.usuario!.id, request.query.mes),
+    async (request) => dashboard.gerarDashboard(app.prisma, request.contexto!, request.query.mes),
   );
 
   /**
@@ -63,7 +63,7 @@ export async function entriesRoutes(app: FastifyInstance) {
     async (request) =>
       orcamento.detalharSaldo(
         app.prisma,
-        request.usuario!.id,
+        request.contexto!,
         request.query.mes,
         request.params.leitura,
       ),
@@ -77,7 +77,7 @@ export async function entriesRoutes(app: FastifyInstance) {
         response: { 200: orcamentoSchema },
       },
     },
-    async (request) => orcamento.gerarOrcamento(app.prisma, request.usuario!.id, request.query.mes),
+    async (request) => orcamento.gerarOrcamento(app.prisma, request.contexto!, request.query.mes),
   );
 
   // ------------------------------------------------------------------
@@ -95,10 +95,10 @@ export async function entriesRoutes(app: FastifyInstance) {
       // Gera as parcelas antes de listar, para o salário do mês pedido aparecer mesmo
       // que a pessoa nunca tenha aberto o orçamento daquele mês.
       if (request.query.mes) {
-        await recorrencias.gerarParcelasDoMes(app.prisma, request.usuario!.id, request.query.mes);
+        await recorrencias.gerarParcelasDoMes(app.prisma, request.contexto!, request.query.mes);
       }
 
-      return service.listar(app.prisma, request.usuario!.id, request.query);
+      return service.listar(app.prisma, request.contexto!, request.query);
     },
   );
 
@@ -106,7 +106,7 @@ export async function entriesRoutes(app: FastifyInstance) {
     '/lancamentos',
     { schema: { body: criarLancamentoSchema, response: { 201: lancamentoSchema } } },
     async (request, reply) =>
-      reply.status(201).send(await service.criar(app.prisma, request.usuario!.id, request.body)),
+      reply.status(201).send(await service.criar(app.prisma, request.contexto!, request.body)),
   );
 
   rotas.patch(
@@ -119,13 +119,13 @@ export async function entriesRoutes(app: FastifyInstance) {
       },
     },
     async (request) =>
-      service.atualizar(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.atualizar(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   rotas.delete(
     '/lancamentos/:id',
     { schema: { params: paramsId, response: { 200: ok } } },
-    async (request) => service.excluir(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.excluir(app.prisma, request.params.id, request.contexto!),
   );
 
   /**
@@ -144,20 +144,20 @@ export async function entriesRoutes(app: FastifyInstance) {
       },
     },
     async (request) =>
-      service.adiar(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.adiar(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   rotas.post(
     '/lancamentos/:id/baixa',
     { schema: { params: paramsId, body: darBaixaSchema, response: { 200: lancamentoSchema } } },
     async (request) =>
-      service.darBaixa(app.prisma, request.params.id, request.usuario!.id, request.body),
+      service.darBaixa(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   rotas.delete(
     '/lancamentos/:id/baixa',
     { schema: { params: paramsId, response: { 200: lancamentoSchema } } },
-    async (request) => service.estornarBaixa(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => service.estornarBaixa(app.prisma, request.params.id, request.contexto!),
   );
 
   /**
@@ -179,7 +179,7 @@ export async function entriesRoutes(app: FastifyInstance) {
         app.prisma,
         request.params.id,
         request.params.pagamentoId,
-        request.usuario!.id,
+        request.contexto!,
       ),
   );
 
@@ -197,7 +197,7 @@ export async function entriesRoutes(app: FastifyInstance) {
         app.prisma,
         request.params.id,
         request.params.pagamentoId,
-        request.usuario!.id,
+        request.contexto!,
       ),
   );
 
@@ -207,16 +207,14 @@ export async function entriesRoutes(app: FastifyInstance) {
   rotas.get(
     '/recorrencias',
     { schema: { response: { 200: z.array(recorrenciaSchema) } } },
-    async (request) => recorrencias.listar(app.prisma, request.usuario!.id),
+    async (request) => recorrencias.listar(app.prisma, request.contexto!),
   );
 
   rotas.post(
     '/recorrencias',
     { schema: { body: criarRecorrenciaSchema, response: { 201: recorrenciaSchema } } },
     async (request, reply) =>
-      reply
-        .status(201)
-        .send(await recorrencias.criar(app.prisma, request.usuario!.id, request.body)),
+      reply.status(201).send(await recorrencias.criar(app.prisma, request.contexto!, request.body)),
   );
 
   rotas.patch(
@@ -229,12 +227,12 @@ export async function entriesRoutes(app: FastifyInstance) {
       },
     },
     async (request) =>
-      recorrencias.atualizar(app.prisma, request.params.id, request.usuario!.id, request.body),
+      recorrencias.atualizar(app.prisma, request.params.id, request.contexto!, request.body),
   );
 
   rotas.delete(
     '/recorrencias/:id',
     { schema: { params: paramsId, response: { 200: ok } } },
-    async (request) => recorrencias.excluir(app.prisma, request.params.id, request.usuario!.id),
+    async (request) => recorrencias.excluir(app.prisma, request.params.id, request.contexto!),
   );
 }

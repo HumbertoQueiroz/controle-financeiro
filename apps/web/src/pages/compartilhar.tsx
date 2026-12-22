@@ -9,7 +9,7 @@ import {
   type ResultadoDoCompartilhamento,
 } from '@controle/shared';
 import { api } from '@/lib/api';
-import { formatarData } from '@/lib/utils';
+import { formatarMomento } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, InputDeTelefone, Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -185,7 +185,7 @@ export function Compartilhar() {
                     {item.tipo === 'CONVITE' && (
                       <span className="rounded-full bg-superficie-2 px-2 py-1 text-xs text-texto-suave">
                         Convite pendente
-                        {item.expiraEm && ` · expira ${formatarData(item.expiraEm)}`}
+                        {item.expiraEm && ` · expira ${formatarMomento(item.expiraEm)}`}
                       </span>
                     )}
 

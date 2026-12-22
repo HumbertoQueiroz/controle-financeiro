@@ -10,6 +10,7 @@ import { LIMITE_DE_GRUPOS, deCentavos, paraCentavos, somarCentavos } from '@cont
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
 import { normalizarDescricao } from '../../lib/dedupe.js';
 import { fichasDoUsuario } from '../entries/entries.service.js';
+import { autoresPara, autoresVisiveis, fichasPara, type Contexto } from '../../lib/contexto.js';
 
 const CAMPOS = {
   id: true,
@@ -38,9 +39,14 @@ function paraSaida(categoria: CategoriaDoBanco) {
   };
 }
 
-export async function listar(prisma: PrismaClient, userId: string, incluirArquivadas = false) {
+/**
+ * Categoria é cadastro da casa: todo membro do espaço vê e usa as mesmas. Classificar o
+ * mercado como "Mercado" de um lado e "Supermercado" do outro partiria o relatório da
+ * família em dois.
+ */
+export async function listar(prisma: PrismaClient, ctx: Contexto, incluirArquivadas = false) {
   const categorias = await prisma.category.findMany({
-    where: { ownerId: userId, ...(incluirArquivadas ? {} : { archived: false }) },
+    where: { spaceId: ctx.espacoId, ...(incluirArquivadas ? {} : { archived: false }) },
     select: CAMPOS,
     orderBy: [{ archived: 'asc' }, { name: 'asc' }],
   });
@@ -48,9 +54,9 @@ export async function listar(prisma: PrismaClient, userId: string, incluirArquiv
   return categorias.map(paraSaida);
 }
 
-export async function criar(prisma: PrismaClient, userId: string, dados: CriarCategoria) {
+export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarCategoria) {
   const existente = await prisma.category.findFirst({
-    where: { ownerId: userId, name: dados.nome },
+    where: { spaceId: ctx.espacoId, name: dados.nome },
     select: { id: true, archived: true },
   });
 
@@ -73,7 +79,9 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarCa
 
   const categoria = await prisma.category.create({
     data: {
-      ownerId: userId,
+      // O autor fica registrado, mas o escopo é o espaço: a categoria é da casa.
+      ownerId: ctx.userId,
+      spaceId: ctx.espacoId,
       name: dados.nome,
       color: dados.cor ?? null,
       direction: dados.direcao ?? null,
@@ -84,9 +92,9 @@ export async function criar(prisma: PrismaClient, userId: string, dados: CriarCa
   return paraSaida(categoria);
 }
 
-async function carregarDoDono(prisma: PrismaClient, id: string, userId: string) {
+async function carregarDoEspaco(prisma: PrismaClient, id: string, ctx: Contexto) {
   const categoria = await prisma.category.findFirst({
-    where: { id, ownerId: userId },
+    where: { id, spaceId: ctx.espacoId },
     select: { id: true },
   });
 
@@ -100,10 +108,10 @@ async function carregarDoDono(prisma: PrismaClient, id: string, userId: string) 
 export async function atualizar(
   prisma: PrismaClient,
   id: string,
-  userId: string,
+  ctx: Contexto,
   dados: AtualizarCategoria,
 ) {
-  await carregarDoDono(prisma, id, userId);
+  await carregarDoEspaco(prisma, id, ctx);
 
   const categoria = await prisma.category.update({
     where: { id },
@@ -126,8 +134,8 @@ export async function atualizar(
  * deixaria sem categoria —, e o relatório do ano passado mudaria retroativamente. Arquivar
  * some das listas de escolha e mantém a história inteira.
  */
-export async function arquivar(prisma: PrismaClient, id: string, userId: string) {
-  await carregarDoDono(prisma, id, userId);
+export async function arquivar(prisma: PrismaClient, id: string, ctx: Contexto) {
+  await carregarDoEspaco(prisma, id, ctx);
 
   await prisma.category.update({ where: { id }, data: { archived: true } });
 
@@ -138,10 +146,10 @@ export async function arquivar(prisma: PrismaClient, id: string, userId: string)
 export async function definirLimite(
   prisma: PrismaClient,
   id: string,
-  userId: string,
+  ctx: Contexto,
   dados: DefinirLimite,
 ) {
-  await carregarDoDono(prisma, id, userId);
+  await carregarDoEspaco(prisma, id, ctx);
 
   const mes = dados.mes ?? null;
 
@@ -186,10 +194,13 @@ export async function definirLimite(
  */
 export async function listarParaClassificar(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   filtro: { direcao?: Direcao; mes?: string },
 ) {
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+  const [idsDasFichas, autores] = await Promise.all([
+    fichasDoUsuario(prisma, ctx),
+    autoresVisiveis(prisma, ctx),
+  ]);
 
   const periodo = filtro.mes
     ? {
@@ -244,7 +255,8 @@ export async function listarParaClassificar(
       : await prisma.invoiceEntry.findMany({
           where: {
             invoice: {
-              card: { ownerUserId: userId },
+              // O lançamento de cartão tem autor: só entra o de quem eu vejo por inteiro.
+              card: { spaceId: ctx.espacoId, ownerUserId: { in: autores } },
               ...(periodo ? { dueDate: periodo } : {}),
             },
             categoryId: null,
@@ -356,14 +368,19 @@ export async function listarParaClassificar(
  */
 export async function classificarEmLote(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   dados: ClassificarEmLote,
 ) {
   if (dados.categoriaId) {
-    await carregarDoDono(prisma, dados.categoriaId, userId);
+    await carregarDoEspaco(prisma, dados.categoriaId, ctx);
   }
 
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+  // Classificar é escrever: só no que é do próprio usuário. A liberação de visão mostra os
+  // lançamentos do outro, mas não deixa recategorizá-los.
+  const [idsDasFichas, autores] = await Promise.all([
+    fichasPara(prisma, ctx, 'escrita'),
+    autoresPara(prisma, ctx, 'escrita'),
+  ]);
 
   // Os ids podem ser de obrigação ou de lançamento de cartão. As duas escritas rodam com o
   // mesmo conjunto: um id existe numa tabela ou na outra, nunca nas duas, então não há
@@ -379,7 +396,7 @@ export async function classificarEmLote(
     prisma.invoiceEntry.updateMany({
       where: {
         id: { in: dados.lancamentosIds },
-        invoice: { card: { ownerUserId: userId } },
+        invoice: { card: { spaceId: ctx.espacoId, ownerUserId: { in: autores } } },
       },
       data: { categoryId: dados.categoriaId },
     }),
@@ -487,12 +504,12 @@ async function lancamentosDasFaturas(
  */
 export async function relatorioPorCategoria(
   prisma: PrismaClient,
-  userId: string,
+  ctx: Contexto,
   mes: string,
   direcao: Direcao,
   apenasMinhas = true,
 ) {
-  const idsDasFichas = await fichasDoUsuario(prisma, userId);
+  const idsDasFichas = await fichasDoUsuario(prisma, ctx);
   const inicio = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)) - 1, 1));
   const fim = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 1));
 
@@ -516,7 +533,7 @@ export async function relatorioPorCategoria(
       },
     }),
     prisma.category.findMany({
-      where: { ownerId: userId },
+      where: { spaceId: ctx.espacoId },
       select: {
         id: true,
         // O limite do mês tem precedência sobre o padrão. Buscar os dois e escolher aqui

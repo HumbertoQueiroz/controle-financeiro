@@ -1,7 +1,12 @@
 import type { PrismaClient } from '@prisma/client';
 import { deCentavos, paraCentavos } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
-import { cancelarCota, sincronizarRateio } from '../cards/faturas.service.js';
+import type { Contexto } from '../../lib/contexto.js';
+import {
+  cancelarCota,
+  filtroDeCartoesVisiveis,
+  sincronizarRateio,
+} from '../cards/faturas.service.js';
 
 const CAMPOS = {
   id: true,
@@ -30,9 +35,9 @@ const CAMPOS = {
  * em que caiu — as duas informações que faltam quando se olha um lançamento solto e não se
  * sabe de onde ele veio nem quanto ainda falta.
  */
-export async function listar(prisma: PrismaClient, donoId: string) {
+export async function listar(prisma: PrismaClient, ctx: Contexto) {
   const parcelamentos = await prisma.installment.findMany({
-    where: { card: { ownerUserId: donoId } },
+    where: { card: await filtroDeCartoesVisiveis(prisma, ctx, 'leitura') },
     select: CAMPOS,
     orderBy: { createdAt: 'desc' },
   });
@@ -76,11 +81,11 @@ export async function listar(prisma: PrismaClient, donoId: string) {
 export async function trocarResponsavel(
   prisma: PrismaClient,
   id: string,
-  donoId: string,
+  ctx: Contexto,
   pessoaId: string | null,
 ) {
   const parcelamento = await prisma.installment.findFirst({
-    where: { id, card: { ownerUserId: donoId } },
+    where: { id, card: await filtroDeCartoesVisiveis(prisma, ctx, 'escrita') },
     select: { id: true, entries: { select: { id: true, amount: true } } },
   });
 
@@ -90,7 +95,7 @@ export async function trocarResponsavel(
 
   if (pessoaId) {
     const pessoa = await prisma.person.findFirst({
-      where: { id: pessoaId, ownerId: donoId },
+      where: { id: pessoaId, spaceId: ctx.espacoId },
       select: { id: true },
     });
 
@@ -141,9 +146,9 @@ export async function trocarResponsavel(
  * As que já vieram do banco ficam: elas são fato consumado, e apagá-las mudaria o total de
  * faturas passadas.
  */
-export async function excluir(prisma: PrismaClient, id: string, donoId: string) {
+export async function excluir(prisma: PrismaClient, id: string, ctx: Contexto) {
   const parcelamento = await prisma.installment.findFirst({
-    where: { id, card: { ownerUserId: donoId } },
+    where: { id, card: await filtroDeCartoesVisiveis(prisma, ctx, 'escrita') },
     select: { id: true, entries: { select: { id: true, projected: true, invoiceId: true } } },
   });
 
