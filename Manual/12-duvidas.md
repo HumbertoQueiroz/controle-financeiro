@@ -154,3 +154,16 @@ lateral em nenhuma tela. Se você encontrou uma que rola para o lado, é um defe
 
 O ícone de lua no topo, no celular, ou na barra lateral no computador. A escolha fica
 guardada. Sem escolher, o sistema segue a preferência do seu aparelho.
+
+## Suporte e apoio
+
+### Como falo com o suporte?
+
+Pela página **Suporte**, no menu do site: ela tem o e-mail e as respostas para as dúvidas mais
+comuns.
+
+### Como apoio o Peculium?
+
+Em **Mais → Apoie o Peculium** (ou **Apoie** na barra lateral, no computador). A página mostra
+um QR Code e o Pix copia e cola, com valor livre: você escolhe quanto mandar no app do banco.
+Apoiar é opcional e não muda nada na sua conta.
