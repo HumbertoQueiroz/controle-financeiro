@@ -2,6 +2,24 @@
 
 Em **Mais → Minha conta**.
 
+## Instalar o app
+
+O Controle Financeiro pode ficar na tela inicial do celular ou do computador, com ícone
+próprio, e abre em tela cheia, sem a barra do navegador. Não precisa de loja de aplicativos.
+
+- **Android, ou Chrome e Edge no computador**: toque em **Instalar** no cartão "Instalar o
+  app". Se o botão não aparecer, use o menu do navegador → **Instalar app** (ou
+  **Adicionar à tela inicial**).
+- **iPhone e iPad**: abra no Safari, toque em **Compartilhar** e depois em **Adicionar à
+  Tela de Início**. O cartão mostra esse caminho.
+
+Depois de instalado, o cartão some. Segurando o ícone no Android, aparecem atalhos para
+**A pagar**, **Cartões** e **Grupos**.
+
+**Sem internet**, o app abre, mas não mostra seus dados: cada tela avisa que não conseguiu
+carregar. Isso é de propósito. Saldos e lançamentos nunca ficam guardados no aparelho, nem
+depois de sair da conta. Assim, um celular perdido não leva suas contas junto.
+
 ## Trocar a senha
 
 Informe a senha atual e a nova. A nova precisa ser diferente da atual e cumprir as

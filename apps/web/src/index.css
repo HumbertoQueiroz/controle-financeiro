@@ -118,6 +118,9 @@
     color: var(--cor-texto);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    /* Com `viewport-fit=cover`, o iPhone deitado põe o entalhe por cima das laterais. */
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
   }
 
   /*

@@ -64,8 +64,10 @@ location / {
 /*             /index.html               200
 ```
 
-**Vercel** (`vercel.json`): `cleanUrls: true` e um `rewrite` de `/(.*)` para `/index.html`
-**depois** das rotas estáticas.
+**Vercel** (`vercel.json`): um `rewrite` de `/(.*)` para `/app.html`, que a Vercel só aplica
+depois de procurar o arquivo. `/app.html` é a casca do app sem a landing dentro, gravada pelo
+`prerender.mts` (ver [app-instalavel.md](app-instalavel.md)). Nos outros hosts acima, troque
+o fallback `/index.html` por `/app.html` pelo mesmo motivo.
 
 ## Metadados
 

@@ -108,7 +108,7 @@ const SECOES: { para: string; titulo: string; descricao: string; Icone: Icon }[]
   {
     para: '/app/conta',
     titulo: 'Minha conta',
-    descricao: 'Senha, meus dados e exclusão',
+    descricao: 'Senha, meus dados, instalar o app e exclusão',
     Icone: UserCircle,
   },
 ];
