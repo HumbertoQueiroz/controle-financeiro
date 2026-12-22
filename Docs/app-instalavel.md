@@ -15,9 +15,11 @@ build nativo. É o mesmo site da Vercel.
 | `apps/web/src/components/instalar-app.tsx`            | Cartão "Instalar o app" em Minha conta                                    |
 | `apps/web/index.html`                                 | `apple-touch-icon`, metas do iOS e `viewport-fit=cover`                   |
 
-Os ícones são desenhados por script a partir da geometria do `favicon.svg`, como o
-`og-image.png`, sem biblioteca gráfica. Ao mudar o favicon, mude a geometria em
-`scripts/gerar-icones.mts` e rode o script de novo.
+A marca é o ícone do Peculium (o "P" em degradê índigo → magenta), e o `favicon.svg` é a
+fonte única dela. O `scripts/gerar-icones.mts` renderiza dele, com o Chromium do Playwright
+(o mesmo dos testes e2e), os PNGs do app e o `og-image.png`. Ao mudar o favicon, rode
+`pnpm --filter @controle/web icones` de novo. Na interface, o componente `Marca`
+(`components/ui/marca.tsx`) mostra o ícone e o nome juntos.
 
 ## O que o service worker guarda, e o que não guarda
 

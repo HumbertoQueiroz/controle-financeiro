@@ -1,7 +1,7 @@
 {
   "id": "/app",
-  "name": "Controle Financeiro",
-  "short_name": "Financeiro",
+  "name": "Peculium",
+  "short_name": "Peculium",
   "description": "Fatura de cartão, contas da família e divisão de contas entre amigos",
   "lang": "pt-BR",
   "dir": "ltr",
@@ -11,7 +11,7 @@
   "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
   "background_color": "#ffffff",
-  "theme_color": "#4f46e5",
+  "theme_color": "#4338ca",
   "categories": ["finance", "productivity"],
   "icons": [
     { "src": "/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

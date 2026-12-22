@@ -50,7 +50,7 @@ function montarCabecalho(caminho: string): string {
       ? `<script type="application/ld+json">${JSON.stringify({
           '@context': 'https://schema.org',
           '@type': 'WebApplication',
-          name: 'Controle Financeiro',
+          name: 'Peculium',
           description: descricao,
           applicationCategory: 'FinanceApplication',
           operatingSystem: 'Web',
@@ -68,7 +68,7 @@ function montarCabecalho(caminho: string): string {
     // Open Graph pesa mais que o normal aqui: o link do produto circula no WhatsApp, e o
     // preview é o primeiro contato de boa parte das pessoas com ele.
     '<meta property="og:type" content="website" />',
-    '<meta property="og:site_name" content="Controle Financeiro" />',
+    '<meta property="og:site_name" content="Peculium" />',
     '<meta property="og:locale" content="pt_BR" />',
     `<meta property="og:title" content="${titulo}" />`,
     `<meta property="og:description" content="${descricao}" />`,

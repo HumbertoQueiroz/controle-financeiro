@@ -30,6 +30,7 @@ import { PainelDeAvisos, SinoDeAvisos } from '@/features/avisos/painel-de-avisos
 import { PainelDeBusca } from '@/features/busca/painel-de-busca';
 import { SeletorDeEspaco } from '@/features/espaco/seletor-de-espaco';
 import { useContagemDeSolicitacoes } from '@/features/espaco/use-solicitacoes';
+import { Marca } from '@/components/ui/marca';
 
 interface ItemDeNavegacao {
   para: string;
@@ -110,7 +111,7 @@ export function AppShell() {
       {/* Barra lateral: só a partir de lg, onde há largura sobrando */}
       <aside className="sem-impressao hidden w-60 shrink-0 flex-col gap-1 border-r border-borda bg-superficie p-4 lg:flex">
         <div className="flex items-center justify-between gap-1 pb-2">
-          <p className="px-3 text-sm font-semibold text-texto">Controle Financeiro</p>
+          <Marca tamanho={24} className="px-3 text-sm" />
 
           {/* O tema também no desktop: ele só existia no cabeçalho do celular, e quem usa
               no computador ficava sem caminho nenhum para trocar. */}

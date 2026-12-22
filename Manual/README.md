@@ -1,4 +1,4 @@
-# Manual do Controle Financeiro
+# Manual do Peculium
 
 Manual de uso do sistema. Cada capítulo explica uma tela: o que ela faz, como fazer cada
 operação e por que algumas coisas funcionam do jeito que funcionam.

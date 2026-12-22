@@ -1,3 +1,4 @@
+import { Marca } from '@/components/ui/marca';
 /**
  * Página inicial pública.
  *
@@ -11,7 +12,7 @@ export function Landing() {
   return (
     <div className="flex min-h-dvh flex-col bg-fundo">
       <header className="flex items-center justify-between gap-4 px-5 py-4">
-        <span className="text-sm font-semibold text-texto">Controle Financeiro</span>
+        <Marca tamanho={28} className="text-sm" />
 
         <a
           href="/entrar"

@@ -13,36 +13,36 @@ export interface Metadados {
  */
 const PUBLICAS: Record<string, Metadados> = {
   '/': {
-    titulo: 'Controle Financeiro — fatura de cartão e divisão de contas',
+    titulo: 'Peculium — fatura de cartão, contas da família e divisão de contas',
     descricao:
       'Importe a fatura do cartão de crédito, marque o que foi de outra pessoa e divida as contas do rolê. Contas a pagar e a receber com saldo final.',
     indexavel: true,
   },
   '/termos': {
-    titulo: 'Termos de Uso — Controle Financeiro',
-    descricao: 'Condições de uso do Controle Financeiro.',
+    titulo: 'Termos de Uso — Peculium',
+    descricao: 'Condições de uso do Peculium.',
     indexavel: true,
   },
   '/privacidade': {
-    titulo: 'Política de Privacidade — Controle Financeiro',
+    titulo: 'Política de Privacidade — Peculium',
     descricao:
-      'Como o Controle Financeiro trata seus dados: o que é coletado, para quê, e como exercer seus direitos.',
+      'Como o Peculium trata seus dados: o que é coletado, para quê, e como exercer seus direitos.',
     indexavel: true,
   },
   '/entrar': {
-    titulo: 'Entrar — Controle Financeiro',
-    descricao: 'Acesse sua conta do Controle Financeiro.',
+    titulo: 'Entrar — Peculium',
+    descricao: 'Acesse sua conta do Peculium.',
     indexavel: true,
   },
   '/cadastro': {
-    titulo: 'Criar conta — Controle Financeiro',
-    descricao: 'Crie sua conta gratuita no Controle Financeiro.',
+    titulo: 'Criar conta — Peculium',
+    descricao: 'Crie sua conta gratuita no Peculium.',
     indexavel: true,
   },
 };
 
 const PRIVADO: Metadados = {
-  titulo: 'Controle Financeiro',
+  titulo: 'Peculium',
   descricao: 'Suas contas a pagar e a receber.',
   indexavel: false,
 };
