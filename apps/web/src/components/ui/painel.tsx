@@ -107,8 +107,11 @@ export function Painel({
         aria-modal="true"
         aria-label={titulo}
         className={cn(
-          'relative flex max-h-[92dvh] w-full flex-col gap-4 rounded-t-2xl border border-borda bg-superficie p-5 pb-seguro',
-          'sm:rounded-2xl sm:pb-5',
+          // O fundo leva o maior entre 20px e a área segura do aparelho (a barra de gestos do
+          // iPhone). O `pb-seguro` sozinho zerava o espaço onde a área segura é zero — no
+          // computador e na maioria dos celulares —, e os botões do rodapé encostavam na borda.
+          'relative flex max-h-[92dvh] w-full flex-col gap-4 rounded-t-2xl border border-borda bg-superficie p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]',
+          'sm:rounded-2xl',
           LARGURA[largura],
         )}
       >
