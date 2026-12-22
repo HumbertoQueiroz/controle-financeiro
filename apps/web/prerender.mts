@@ -34,6 +34,11 @@ const { renderizar, metadadosDaRota, ROTAS_PUBLICAS, ROTAS_PRE_RENDERIZADAS } = 
 
 const modelo = readFileSync(join(dist, 'index.html'), 'utf8');
 
+// O HTML cru, sem landing dentro, vira a casca das rotas do app (`vercel.json` reescreve
+// para ele). Servir o index.html pré-renderizado ali fazia toda abertura do app pintar a
+// landing antes de o React montar a tela certa — e, no app instalado, abrir pela landing.
+writeFileSync(join(dist, 'app.html'), modelo.replace('<!--seo-->', ''), 'utf8');
+
 function montarCabecalho(caminho: string): string {
   const { titulo, descricao } = metadadosDaRota(caminho);
   const url = `${URL_DO_SITE}${caminho === '/' ? '/' : caminho}`;

@@ -18,6 +18,7 @@
 | [familia.md](familia.md)                                         | Espaço da família, papéis, privacidade, convites e solicitações          |
 | [campos-e-paineis.md](campos-e-paineis.md)                       | Campo numérico, foco recortado e as cores da navegação                   |
 | [deploy.md](deploy.md)                                           | Railway (API), Vercel (web), variáveis e o cookie entre domínios         |
+| [app-instalavel.md](app-instalavel.md)                           | PWA: manifesto, ícones, service worker e o que fica fora do cache        |
 | [seo.md](seo.md)                                                 | Superfície pública, pré-renderização e o que o host precisa fazer        |
 | [lgpd.md](lgpd.md)                                               | Inventário de dados pessoais, base legal, retenção e direitos do titular |
 | [legal/](legal/)                                                 | Termos de Uso e Política de Privacidade, versionados                     |

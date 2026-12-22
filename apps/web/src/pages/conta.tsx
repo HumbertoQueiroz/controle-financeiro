@@ -8,6 +8,7 @@ import { Campo, Input } from '@/components/ui/campo';
 import { ParDeSenhas } from '@/components/ui/par-de-senhas';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Painel } from '@/components/ui/painel';
+import { InstalarApp } from '@/components/instalar-app';
 
 export function Conta() {
   const { usuario, recarregar, sair } = useAutenticacao();
@@ -71,6 +72,8 @@ export function Conta() {
           </p>
         </Cartao>
       )}
+
+      <InstalarApp />
 
       <Cartao className="flex flex-col gap-4 p-5">
         <h2 className="text-base font-semibold text-texto">Trocar senha</h2>
