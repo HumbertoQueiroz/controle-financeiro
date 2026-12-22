@@ -35,3 +35,7 @@ pnpm-debug.log*
 
 # ATENÇÃO: docker-container/ NÃO entra aqui.
 # O README exige que o volume do Postgres seja commitado junto com o projeto.
+
+# Ligação local do CLI da Vercel ao projeto e o .env.local que o `vercel link` grava
+.vercel
+.env.local

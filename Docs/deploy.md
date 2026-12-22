@@ -32,7 +32,7 @@ A API sobe no **Railway** (imagem Docker + Postgres gerenciado) e o front na **V
 
 O Railway injeta `PORT` sozinho — a API a lê. **Não** defina `API_PORT`.
 
-4. **Deploy.** Antes de subir a nova versão o Railway roda o `preDeployCommand` do `railway.json`: `db:deploy`, que aplica as migrations uma única vez, mesmo com várias réplicas, e depois `db:seed`. Se a migration falhar, o deploy não troca de versão.
+4. **Deploy.** Antes de subir a nova versão o Railway roda o `preDeployCommand` do `railway.json`, `pnpm --filter @controle/api db:release`: aplica as migrations uma única vez, mesmo com várias réplicas, e depois roda o seed. Se a migration falhar, o deploy não troca de versão. É um script só porque o Railway aceita um comando e não o passa por shell: um `&&` escrito direto ali chegava como argumento do primeiro comando, e o seed nunca rodava.
 5. **O admin nasce no primeiro deploy.** O seed roda em todo deploy e é idempotente: cria o admin só se a conta de `ADMIN_EMAIL` ainda não existir, e nos deploys seguintes só imprime "Admin já existe". Defina `ADMIN_EMAIL` (e, se quiser, `ADMIN_NAME`) **antes** do primeiro deploy: sem ela, o seed cria `admin@controle.local`.
 
    Sem `ADMIN_PASSWORD`, a senha é gerada e impressa **uma vez**, no log de pre-deploy do Railway (**Deployments → o deploy → Pre-deploy**). Ela obriga a troca no primeiro acesso, então o que ficou no log deixa de valer assim que o admin entra. Rodar o seed no deploy evita abrir o banco para a internet ou registrar chave SSH só para isso.
