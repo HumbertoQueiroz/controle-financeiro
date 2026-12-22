@@ -59,7 +59,12 @@ export function Apoie() {
             </div>
 
             <CampoCopiavel rotulo="Pix copia e cola" valor={PIX_COPIA_E_COLA} />
-            <CampoCopiavel rotulo="Chave aleatória" valor={CHAVE_PIX} />
+            {/* Um botão só: o copia e cola já leva a chave. Ela fica à vista para quem
+                prefere digitar no app do banco. */}
+            <p className="text-xs text-texto-suave">
+              Prefere digitar? Chave aleatória:{' '}
+              <span className="select-all break-all font-mono text-texto">{CHAVE_PIX}</span>
+            </p>
           </div>
         </div>
       </Secao>
@@ -109,7 +114,7 @@ function CampoCopiavel({ rotulo, valor }: { rotulo: string; valor: string }) {
           type="button"
           onClick={(evento) => copiar(evento, valor)}
           aria-label={`Copiar ${rotulo.toLowerCase()}`}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-padrao bg-destaque px-4 text-sm font-medium text-destaque-texto transition-opacity hover:opacity-90 active:opacity-80"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 self-stretch rounded-padrao bg-destaque sm:self-center px-4 text-sm font-medium text-destaque-texto transition-opacity hover:opacity-90 active:opacity-80"
         >
           <Copy size={16} aria-hidden />
           <span data-rotulo aria-live="polite">
