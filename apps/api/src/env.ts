@@ -62,6 +62,18 @@ const envSchema = z.object({
         return false;
       }
     }, 'TZ_APP precisa ser um fuso IANA válido, como America/Sao_Paulo'),
+  /**
+   * Chave da API do Resend, para confirmação de conta e redefinição de senha. Opcional fora
+   * de produção: sem ela o e-mail não sai, e o link vai para o log. Em produção, sem ela o
+   * cadastro funciona mas ninguém recebe o link — o log acusa a falta a cada envio.
+   */
+  RESEND_API_KEY: z
+    .string()
+    .optional()
+    // `RESEND_API_KEY=` vazio no .env é "sem chave", e não uma chave vazia que o Resend recusaria.
+    .transform((chave) => chave?.trim() || undefined),
+  /** Remetente. O domínio precisa estar verificado na conta do Resend dona da chave. */
+  EMAIL_DE: z.string().min(3).default('Peculium <nao-responda@mail.devhumbertoqueiroz.com.br>'),
 });
 
 const parsed = envSchema.safeParse({

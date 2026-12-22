@@ -38,6 +38,25 @@ export const trocaDeSenhaSchema = z.object({
   novaSenha: senhaSchema,
 });
 
+/** Pedido de link por e-mail: nova confirmação de conta ou redefinição de senha. */
+export const pedidoDeLinkSchema = z.object({ email: emailSchema });
+
+// O token tem 43 caracteres (32 bytes em base64url). O teto folgado só barra lixo.
+const tokenDoLinkSchema = z.string().trim().min(20, 'Link inválido').max(200, 'Link inválido');
+
+export const confirmacaoDeEmailSchema = z.object({ token: tokenDoLinkSchema });
+
+export const redefinicaoDeSenhaSchema = z.object({
+  token: tokenDoLinkSchema,
+  novaSenha: senhaSchema,
+});
+
+/** Resposta do cadastro: a conta existe, mas só entra depois de confirmar o e-mail. */
+export const cadastroPendenteSchema = z.object({
+  confirmacaoPendente: z.literal(true),
+  email: z.string(),
+});
+
 export const usuarioAutenticadoSchema = z.object({
   id: z.string().uuid(),
   nome: z.string(),
@@ -69,4 +88,7 @@ export const usuarioAutenticadoSchema = z.object({
 export type Credenciais = z.infer<typeof credenciaisSchema>;
 export type Cadastro = z.infer<typeof cadastroSchema>;
 export type TrocaDeSenha = z.infer<typeof trocaDeSenhaSchema>;
+export type PedidoDeLink = z.infer<typeof pedidoDeLinkSchema>;
+export type RedefinicaoDeSenha = z.infer<typeof redefinicaoDeSenhaSchema>;
+export type CadastroPendente = z.infer<typeof cadastroPendenteSchema>;
 export type UsuarioAutenticado = z.infer<typeof usuarioAutenticadoSchema>;

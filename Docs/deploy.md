@@ -20,15 +20,17 @@ A API sobe no **Railway** (imagem Docker + Postgres gerenciado) e o front na **V
 2. **Adicione o plugin PostgreSQL** ao projeto.
 3. No serviço da API, em **Variables**:
 
-| Variável          | Valor                                                                                                                  |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `NODE_ENV`        | `production`                                                                                                           |
-| `DATABASE_URL`    | `${{Postgres.DATABASE_URL}}` (referência ao plugin)                                                                    |
-| `JWT_SECRET`      | 32+ caracteres aleatórios — `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`           |
-| `COOKIE_SECRET`   | outro valor aleatório, 32+ caracteres                                                                                  |
-| `APP_URL`         | endereço público do front (ex.: `https://app.seudominio.com`), **sem** barra no fim                                    |
-| `COOKIE_SAMESITE` | `lax` com domínio próprio; `none` sem ele (veja a próxima seção)                                                       |
-| `TZ_APP`          | fuso em que o app decide o "hoje" (conta atrasada, avisos). Padrão `America/Sao_Paulo`; só defina para outro fuso IANA |
+| Variável          | Valor                                                                                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`        | `production`                                                                                                                        |
+| `DATABASE_URL`    | `${{Postgres.DATABASE_URL}}` (referência ao plugin)                                                                                 |
+| `JWT_SECRET`      | 32+ caracteres aleatórios — `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`                        |
+| `COOKIE_SECRET`   | outro valor aleatório, 32+ caracteres                                                                                               |
+| `APP_URL`         | endereço público do front (ex.: `https://app.seudominio.com`), **sem** barra no fim                                                 |
+| `COOKIE_SAMESITE` | `lax` com domínio próprio; `none` sem ele (veja a próxima seção)                                                                    |
+| `RESEND_API_KEY`  | chave do Resend, para os e-mails de confirmação e de senha. Sem ela ninguém recebe o link, e o cadastro aberto fica sem como entrar |
+| `EMAIL_DE`        | remetente. Padrão `Peculium <nao-responda@mail.devhumbertoqueiroz.com.br>`; o domínio precisa estar verificado no Resend            |
+| `TZ_APP`          | fuso em que o app decide o "hoje" (conta atrasada, avisos). Padrão `America/Sao_Paulo`; só defina para outro fuso IANA              |
 
 O Railway injeta `PORT` sozinho — a API a lê. **Não** defina `API_PORT`.
 

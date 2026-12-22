@@ -8,7 +8,15 @@
    links abrem em nova aba, então você pode ler sem perder o que já preencheu.
 4. Toque em **Criar conta**.
 
-Você entra direto, já dentro do sistema.
+5. Abra o e-mail que o Peculium mandou (assunto **[Peculium] Confirme seu e-mail**) e
+   toque em **Confirmar e-mail**. Você entra direto, já dentro do sistema.
+
+O link vale por 24 horas e funciona uma vez só. Enquanto o e-mail não for confirmado, a
+conta não entra. Se o e-mail não chegar, confira o spam e toque em **Reenviar o link** na
+própria tela do cadastro, ou tente entrar: o sistema mostra o mesmo botão. Só o link mais
+novo vale.
+
+Quem entra por convite ou tem a conta criada pelo administrador não precisa confirmar.
 
 ## A senha
 
@@ -58,6 +66,20 @@ Toque em **Entrar**, informe e-mail e senha.
 Se errar, a mensagem é sempre a mesma — "E-mail ou senha inválidos" — mesmo que o problema
 seja outro. É intencional: se o sistema dissesse "este e-mail não existe", qualquer pessoa
 poderia descobrir quem tem conta aqui só testando endereços.
+
+Depois de 10 tentativas erradas na mesma conta, o login fica travado por 15 minutos,
+mesmo com a senha certa. A mensagem diz quanto tempo esperar.
+
+### Esqueci minha senha
+
+1. Na tela de entrar, toque em **Esqueci minha senha**.
+2. Informe o e-mail da conta e toque em **Enviar link**.
+3. Abra o e-mail **[Peculium] Redefinir senha** e toque em **Criar nova senha**.
+4. Digite a senha nova duas vezes e toque em **Salvar nova senha**.
+
+O link vale por 1 hora e funciona uma vez só. A tela responde igual para qualquer
+endereço, com ou sem conta, pelo mesmo motivo da mensagem de login. Se o e-mail não chegar,
+confira o spam ou peça de novo.
 
 ## Entrar por um convite
 

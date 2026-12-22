@@ -112,17 +112,33 @@ descobrir se um e-mail tem conta só tentando cadastrá-lo.
 
 ## Rotas
 
-| Rota                                                       | Guard          | O que faz                                                             |
-| ---------------------------------------------------------- | -------------- | --------------------------------------------------------------------- |
-| `POST /auth/login`                                         | —              | Autentica e emite o cookie                                            |
-| `POST /auth/cadastro`                                      | —              | Cria conta, `Person` espelho e o aceite dos termos, em transação      |
-| `POST /auth/logout`                                        | —              | Limpa o cookie com as mesmas opções com que foi criado                |
-| `GET /auth/eu`                                             | `requireAuth`  | Sessão atual, incluindo `precisaTrocarSenha` e `precisaAceitarTermos` |
-| `POST /auth/aceitar-termos`                                | `requireAuth`  | Registra o aceite da versão vigente                                   |
-| `POST /auth/trocar-senha`                                  | `requireAuth`  | Exige a senha atual e recusa nova igual à anterior                    |
-| `GET /usuarios` · `POST /usuarios` · `PATCH /usuarios/:id` | `requireAdmin` | Administração de contas                                               |
-| `GET /eu/dados`                                            | `requireAuth`  | Exportação LGPD, como arquivo                                         |
-| `DELETE /eu`                                               | `requireAuth`  | Anonimização da conta — ver [lgpd.md](lgpd.md)                        |
+| Rota                                                       | Guard          | O que faz                                                                             |
+| ---------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------- |
+| `POST /auth/login`                                         | —              | Autentica e emite o cookie                                                            |
+| `POST /auth/cadastro`                                      | —              | Cria conta sem e-mail confirmado, `Person` espelho e aceite; manda o link. Sem cookie |
+| `POST /auth/confirmar-email`                               | —              | Consome o link de confirmação e emite o cookie                                        |
+| `POST /auth/reenviar-confirmacao`                          | —              | Manda link novo a conta não confirmada. Sempre `{ ok: true }`                         |
+| `POST /auth/esqueci-senha`                                 | —              | Manda o link de redefinição. Sempre `{ ok: true }`                                    |
+| `POST /auth/redefinir-senha`                               | —              | Consome o link, troca a senha e confirma o e-mail                                     |
+| `POST /auth/logout`                                        | —              | Limpa o cookie com as mesmas opções com que foi criado                                |
+| `GET /auth/eu`                                             | `requireAuth`  | Sessão atual, incluindo `precisaTrocarSenha` e `precisaAceitarTermos`                 |
+| `POST /auth/aceitar-termos`                                | `requireAuth`  | Registra o aceite da versão vigente                                                   |
+| `POST /auth/trocar-senha`                                  | `requireAuth`  | Exige a senha atual e recusa nova igual à anterior                                    |
+| `GET /usuarios` · `POST /usuarios` · `PATCH /usuarios/:id` | `requireAdmin` | Administração de contas                                                               |
+| `GET /eu/dados`                                            | `requireAuth`  | Exportação LGPD, como arquivo                                                         |
+| `DELETE /eu`                                               | `requireAuth`  | Anonimização da conta — ver [lgpd.md](lgpd.md)                                        |
+
+## Confirmação de e-mail e redefinição de senha
+
+`modules/auth/emails-da-conta.ts` emite os links; `lib/envio-de-email.ts` manda pelo Resend.
+
+- **Só o cadastro aberto nasce sem confirmação.** `User.emailVerifiedAt` tem `now()` como padrão, e só `/auth/cadastro` grava `null`. O seed, a conta criada pelo admin e a criada por convite chegam por um caminho em que alguém já respondeu pelo endereço. A migration marcou as contas existentes como confirmadas.
+- **Login de conta não confirmada:** 403 `EMAIL_NAO_CONFIRMADO`, só depois de a senha conferir. Antes disso, a diferença revelaria quais endereços têm cadastro pendente.
+- **Tokens** (`EmailToken`): 32 bytes aleatórios, só o sha256 no banco. Confirmação vale 24 h, redefinição 1 h. Um link novo invalida os anteriores do mesmo tipo, e o consumo é um `updateMany ... where usedAt: null`, que impede dois cliques de usarem o mesmo link.
+- **Respostas neutras:** reenviar e esqueci-senha devolvem `{ ok: true }` para qualquer endereço, e o envio não segura a resposta, para o tempo também não denunciar quem tem conta. Falha do Resend vai para o log; a pessoa pede de novo.
+- **Limite:** pedidos de link têm 5 por endereço e 20 por IP, por hora (`limitarPedidoDeLink`).
+- **Sem `RESEND_API_KEY`:** fora de produção o e-mail vai para `caixaDeSaida` (os testes leem o link de lá) e o link para o log. Em produção a falta é registrada como erro a cada envio. A suíte nunca usa a chave, mesmo que ela esteja no `.env`.
+- Redefinir a senha não derruba sessões abertas: o JWT não tem lista de revogação e expira sozinho em 7 dias.
 
 ## Senha confirmada na criação
 

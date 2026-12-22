@@ -242,6 +242,14 @@ model User {
   mustChangePassword Boolean   @default(false)
   anonymizedAt       DateTime?
 
+  /// Quando a pessoa provou ser dona do e-mail, abrindo o link de confirmação.
+  ///
+  /// O padrão é o momento da criação porque só o cadastro aberto (`/auth/cadastro`) nasce
+  /// sem confirmação, e ele grava `null` de propósito. O admin do seed, a conta criada pelo
+  /// admin e a criada ao aceitar um convite chegam por um caminho em que alguém já
+  /// respondeu pelo endereço.
+  emailVerifiedAt DateTime? @default(now())
+
   /// Próximo número de fechamento **deste** usuário.
   ///
   /// A numeração é por conta, e não global: "o fechamento nº 3" precisa ser um número que
@@ -280,6 +288,7 @@ model User {
   invitesSent         ReportInvite[]          @relation("ConvitesEnviados")
   invitesAccepted     ReportInvite[]          @relation("ConvitesAceitos")
   termsAcceptances    TermsAcceptance[]
+  emailTokens         EmailToken[]
   cards               CreditCard[]
   groups              Group[]
   importBatches       ImportBatch[]
@@ -414,6 +423,29 @@ model ReportInvite {
 /// Uma linha por versão aceita, nunca sobrescrita: o histórico É a evidência de quando e
 /// a que a pessoa consentiu. Guardar só "aceitou: sim" não demonstra nada depois que o
 /// documento muda.
+enum EmailTokenKind {
+  CONFIRMACAO
+  REDEFINICAO
+}
+
+/// Link de uso único mandado por e-mail: confirmação de conta ou redefinição de senha.
+///
+/// Só o hash (sha256) fica gravado. O token puro existe no e-mail e em nenhum outro lugar:
+/// quem lê o banco, um backup ou um log de consulta não consegue redefinir a senha de ninguém.
+model EmailToken {
+  id        String         @id @default(uuid())
+  userId    String
+  kind      EmailTokenKind
+  tokenHash String         @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime       @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+}
+
 model TermsAcceptance {
   id           String       @id @default(uuid())
   userId       String
