@@ -7,6 +7,7 @@ import {
   CreditCard,
   DotsThree,
   Handshake,
+  Heart,
   House,
   HouseLine,
   ChatCircleText,
@@ -146,6 +147,7 @@ export function AppShell() {
             />
           )}
           <ItemLateral item={{ para: '/app/conta', rotulo: 'Minha conta', Icone: UserCircle }} />
+          <ItemLateral item={{ para: '/apoie', rotulo: 'Apoie', Icone: Heart }} />
 
           <button
             type="button"
