@@ -7,6 +7,7 @@ describe('metadados por rota', () => {
       '/',
       '/quem-somos',
       '/suporte',
+      '/apoie',
       '/termos',
       '/privacidade',
       '/entrar',

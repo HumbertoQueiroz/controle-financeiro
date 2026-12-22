@@ -3,6 +3,7 @@ User-agent: *
 Allow: /$
 Allow: /quem-somos
 Allow: /suporte
+Allow: /apoie
 Allow: /termos
 Allow: /privacidade
 Allow: /entrar

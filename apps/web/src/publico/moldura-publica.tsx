@@ -9,12 +9,13 @@ import { cn } from '@/lib/utils';
  * inteiras no HTML, antes de qualquer JavaScript. Por isso os links são `<a href>` e não
  * `<Link>`: o roteador não existe quando o HTML estático é gerado.
  */
-export type PaginaPublica = 'inicio' | 'quem-somos' | 'suporte' | 'documento';
+export type PaginaPublica = 'inicio' | 'quem-somos' | 'suporte' | 'apoie' | 'documento';
 
 const MENU: { pagina: PaginaPublica; rotulo: string; href: string }[] = [
   { pagina: 'inicio', rotulo: 'Início', href: '/' },
   { pagina: 'quem-somos', rotulo: 'Quem somos', href: '/quem-somos' },
   { pagina: 'suporte', rotulo: 'Suporte', href: '/suporte' },
+  { pagina: 'apoie', rotulo: 'Apoie', href: '/apoie' },
 ];
 
 export function MolduraPublica({ atual, children }: { atual: PaginaPublica; children: ReactNode }) {

@@ -11,6 +11,7 @@ import { Landing } from '@/publico/landing';
 import { DocumentoLegal } from '@/publico/documento-legal';
 import { QuemSomos } from '@/publico/quem-somos';
 import { Suporte } from '@/publico/suporte';
+import { Apoie } from '@/publico/apoie';
 import { MetadadosDaRota } from '@/publico/metadados-da-rota';
 
 /**
@@ -148,6 +149,7 @@ export function App() {
                 <Route path="/" element={<Landing />} />
                 <Route path="/quem-somos" element={<QuemSomos />} />
                 <Route path="/suporte" element={<Suporte />} />
+                <Route path="/apoie" element={<Apoie />} />
                 <Route path="/termos" element={<DocumentoLegal documento="termos" />} />
                 <Route path="/privacidade" element={<DocumentoLegal documento="privacidade" />} />
 
