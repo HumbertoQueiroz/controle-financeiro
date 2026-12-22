@@ -4,7 +4,7 @@ Em **Mais → Minha conta**.
 
 ## Instalar o app
 
-O Controle Financeiro pode ficar na tela inicial do celular ou do computador, com ícone
+O Peculium pode ficar na tela inicial do celular ou do computador, com ícone
 próprio, e abre em tela cheia, sem a barra do navegador. Não precisa de loja de aplicativos.
 
 - **Android, ou Chrome e Edge no computador**: toque em **Instalar** no cartão "Instalar o

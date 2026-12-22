@@ -4,6 +4,7 @@ import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
 import { Cartao } from '@/components/ui/cartao';
+import { Marca } from '@/components/ui/marca';
 
 export function Entrar() {
   const { usuario, entrar } = useAutenticacao();
@@ -38,7 +39,9 @@ export function Entrar() {
     <main className="flex min-h-dvh items-center justify-center bg-fundo p-4">
       <div className="flex w-full max-w-sm flex-col gap-6">
         <div className="flex flex-col gap-1 text-center">
-          <h1 className="text-xl font-semibold text-texto">Controle Financeiro</h1>
+          <h1 className="flex justify-center">
+            <Marca tamanho={40} className="text-xl" />
+          </h1>
           <p className="text-sm text-texto-suave">Entre para ver suas contas</p>
         </div>
 

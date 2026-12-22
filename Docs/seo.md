@@ -87,19 +87,17 @@ de pré-renderização, o que exige que ele não dependa de React.
 
 ### A imagem de compartilhamento
 
-`public/og-image.png`, 1200×630, gerada por `pnpm --filter @controle/web og:image`.
+`public/og-image.png`, 1200×630, gerada por `pnpm --filter @controle/web icones`, junto dos ícones do app.
 
 **PNG e não SVG**: WhatsApp, Facebook e Twitter não renderizam SVG em preview de link, e um
 `og:image` em SVG aparece como preview quebrado — justamente no canal por onde os convites
 circulam.
 
-O PNG é montado à mão com o `zlib` do Node, sem biblioteca gráfica: o desenho é feito de
-retângulos, e trazer `sharp` ou `canvas` custaria dezenas de megabytes de dependência
-nativa para gerar uma imagem só.
+O PNG é renderizado pelo Chromium do Playwright, que o projeto já tem para os testes e2e, a
+partir do `favicon.svg`: sem trazer `sharp` ou `canvas`, que custariam dezenas de megabytes
+de dependência nativa.
 
-A imagem atual traz apenas a marca. Uma versão com texto tende a converter melhor no
-preview — se for feita por alguém de design, basta substituir o arquivo e o script deixa
-de ser necessário.
+A imagem traz o ícone, o nome Peculium e uma linha do que o produto faz.
 
 ## Proteção do convite
 
