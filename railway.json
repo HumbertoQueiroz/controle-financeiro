@@ -5,7 +5,9 @@
     "dockerfilePath": "apps/api/Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": ["pnpm --filter @controle/api db:deploy"],
+    "preDeployCommand": [
+      "pnpm --filter @controle/api db:deploy && pnpm --filter @controle/api db:seed"
+    ],
     "healthcheckPath": "/health",
     "healthcheckTimeout": 60,
     "restartPolicyType": "ON_FAILURE",

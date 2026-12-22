@@ -81,6 +81,27 @@ esquecido para elas vazarem na resposta.
 Um grant `PAYABLE` recusa pedido `RECEIVABLE` e recusa também o pedido sem parâmetro, que
 por padrão vale `BOTH` — omitir o escopo não pode ser um caminho para ver mais.
 
+## Limite de tentativas
+
+`plugins/limite-de-tentativas.ts`, com o `@fastify/rate-limit`. Uma resposta 429 (`MUITAS_TENTATIVAS`) diz quantos minutos esperar, e nada mais.
+
+| Limite         | Chave           | Padrão         |
+| -------------- | --------------- | -------------- |
+| Login          | e-mail digitado | 10 em 15 min   |
+| Login          | IP              | 30 em 15 min   |
+| Cadastro       | IP              | 10 por hora    |
+| Troca de senha | conta           | 10 em 15 min   |
+| Qualquer rota  | IP              | 600 por minuto |
+
+- **Por e-mail:** protege uma conta mesmo quando as tentativas vêm de muitos IPs. O custo é que alguém pode travar o login de outra pessoa por 15 minutos. Por isso a janela é curta, e não um bloqueio permanente.
+- **Bloqueio vale também para a senha certa:** enquanto a janela não acaba, nem ela passa. Se passasse, um 200 no meio dos 429 diria ao atacante que ele acertou.
+- **Corpo inválido não gasta tentativa:** os limites do login rodam no `preHandler`, depois da validação.
+- **Contador na memória do processo:** com uma réplica (o caso do Railway hoje) a conta é exata. Com várias, cada uma conta a sua parte e o limite efetivo se multiplica; aí vale um store em Redis.
+
+Os limites do login não usam o `app.rateLimit()` do plugin. Ele marca a requisição como já conferida, e como o limite geral roda antes, o do login era pulado em silêncio. As barreiras usam `createRateLimit`, que só conta.
+
+Nos testes, `buildApp()` sobe sem trava (`LIMITES_SEM_TRAVA`), porque a suíte faz centenas de logins do mesmo `127.0.0.1`. O teste do limitador passa limites baixos.
+
 ## Erros
 
 `src/lib/erros.ts` define os erros de domínio com status embutido; `plugins/error-handler.ts`
