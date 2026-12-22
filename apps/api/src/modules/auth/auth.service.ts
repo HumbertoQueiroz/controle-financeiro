@@ -1,9 +1,16 @@
 import type { MemberRole, PrismaClient, Role } from '@prisma/client';
-import type { Cadastro, Credenciais, TrocaDeSenha } from '@controle/shared';
+import type {
+  Cadastro,
+  CadastroPendente,
+  Credenciais,
+  RedefinicaoDeSenha,
+  TrocaDeSenha,
+} from '@controle/shared';
 import { hashPassword, verifyPassword } from '../../lib/hash.js';
 import { normalizarEmail } from '../../lib/email.js';
 import { VERSAO_PRIVACIDADE, VERSAO_TERMOS } from '../../lib/legal.js';
-import { ErroDeAutenticacao, ErroDeConflito, ErroDeRegra } from '../../lib/erros.js';
+import { ErroDeAutenticacao, ErroDeConflito, ErroDeDominio, ErroDeRegra } from '../../lib/erros.js';
+import { consumirToken, enviarLink, type Registro } from './emails-da-conta.js';
 import { criarEspacoPessoal } from '../spaces/espaco-pessoal.js';
 
 export interface DadosDaRequisicao {
@@ -114,7 +121,13 @@ export async function autenticar(
 
   const usuario = await prisma.user.findUnique({
     where: { email },
-    select: { id: true, passwordHash: true, active: true, anonymizedAt: true },
+    select: {
+      id: true,
+      passwordHash: true,
+      active: true,
+      anonymizedAt: true,
+      emailVerifiedAt: true,
+    },
   });
 
   // O compare roda mesmo sem usuário (verifyPassword trata hash nulo). Sair antes daria
@@ -127,14 +140,32 @@ export async function autenticar(
     throw new ErroDeAutenticacao('E-mail ou senha inválidos');
   }
 
+  // Só depois de a senha conferir: dizer "e-mail não confirmado" antes disso revelaria,
+  // a quem testasse endereços, quais têm cadastro pendente.
+  if (!usuario.emailVerifiedAt) {
+    throw new ErroDeDominio(
+      'Confirme seu e-mail antes de entrar. O link foi enviado no cadastro.',
+      403,
+      'EMAIL_NAO_CONFIRMADO',
+    );
+  }
+
   return montarSessao(prisma, usuario.id);
 }
 
+/**
+ * Cadastro aberto: a conta nasce sem e-mail confirmado e não entra até o link ser aberto.
+ *
+ * Sem a confirmação, qualquer um criaria conta com o e-mail de outra pessoa, e o convite,
+ * o compartilhamento e o relatório que alguém mandasse para aquele endereço cairiam numa
+ * conta que não é de quem o dono do e-mail.
+ */
 export async function cadastrar(
   prisma: PrismaClient,
   dados: Cadastro,
   requisicao: DadosDaRequisicao,
-): Promise<UsuarioDaSessao> {
+  log: Registro,
+): Promise<CadastroPendente> {
   const email = normalizarEmail(dados.email);
 
   if (await prisma.user.findUnique({ where: { email }, select: { id: true } })) {
@@ -145,7 +176,7 @@ export async function cadastrar(
 
   const usuario = await prisma.$transaction(async (tx) => {
     const criado = await tx.user.create({
-      data: { name: dados.nome, email, passwordHash, role: 'USER' },
+      data: { name: dados.nome, email, passwordHash, role: 'USER', emailVerifiedAt: null },
     });
 
     // O espaço próprio e a Person espelho nascem junto: sem a ficha o usuário autenticaria
@@ -157,7 +188,91 @@ export async function cadastrar(
     return criado;
   });
 
+  void enviarLink(prisma, usuario, 'CONFIRMACAO', log);
+
+  return { confirmacaoPendente: true, email: usuario.email };
+}
+
+const LINK_INVALIDO =
+  'Este link não vale mais: já foi usado, expirou ou foi trocado por um mais novo.';
+
+/** Abre o link de confirmação: marca o e-mail como confirmado e já devolve a sessão. */
+export async function confirmarEmail(
+  prisma: PrismaClient,
+  token: string,
+): Promise<UsuarioDaSessao> {
+  const userId = await consumirToken(prisma, token, 'CONFIRMACAO');
+
+  if (!userId) throw new ErroDeDominio(LINK_INVALIDO, 400, 'LINK_INVALIDO');
+
+  const usuario = await prisma.user.update({
+    where: { id: userId },
+    data: { emailVerifiedAt: new Date() },
+    select: { id: true, active: true, anonymizedAt: true },
+  });
+
+  if (!usuario.active || usuario.anonymizedAt) {
+    throw new ErroDeDominio(LINK_INVALIDO, 400, 'LINK_INVALIDO');
+  }
+
   return montarSessao(prisma, usuario.id);
+}
+
+async function contaQueRecebeLink(prisma: PrismaClient, email: string) {
+  const usuario = await prisma.user.findUnique({
+    where: { email: normalizarEmail(email) },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      active: true,
+      anonymizedAt: true,
+      emailVerifiedAt: true,
+    },
+  });
+
+  return usuario?.active && !usuario.anonymizedAt ? usuario : null;
+}
+
+/**
+ * Manda de novo o link de confirmação. A resposta é sempre a mesma, exista a conta ou não,
+ * esteja confirmada ou não: o formulário não pode servir para descobrir quem tem cadastro.
+ */
+export async function reenviarConfirmacao(prisma: PrismaClient, email: string, log: Registro) {
+  const usuario = await contaQueRecebeLink(prisma, email);
+
+  if (usuario && !usuario.emailVerifiedAt) void enviarLink(prisma, usuario, 'CONFIRMACAO', log);
+}
+
+/** "Esqueci minha senha". Mesma resposta para todo endereço, pelo mesmo motivo. */
+export async function pedirRedefinicao(prisma: PrismaClient, email: string, log: Registro) {
+  const usuario = await contaQueRecebeLink(prisma, email);
+
+  if (usuario) void enviarLink(prisma, usuario, 'REDEFINICAO', log);
+}
+
+/**
+ * Troca a senha pelo link. Também confirma o e-mail, porque abrir o link prova o mesmo que
+ * a confirmação, e tira a exigência de troca de quem tinha senha gerada pelo sistema.
+ */
+export async function redefinirSenha(prisma: PrismaClient, dados: RedefinicaoDeSenha) {
+  const userId = await consumirToken(prisma, dados.token, 'REDEFINICAO');
+
+  if (!userId) throw new ErroDeDominio(LINK_INVALIDO, 400, 'LINK_INVALIDO');
+
+  const atual = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { emailVerifiedAt: true },
+  });
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      passwordHash: await hashPassword(dados.novaSenha),
+      mustChangePassword: false,
+      emailVerifiedAt: atual.emailVerifiedAt ?? new Date(),
+    },
+  });
 }
 
 type ClienteDeTransacao = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];

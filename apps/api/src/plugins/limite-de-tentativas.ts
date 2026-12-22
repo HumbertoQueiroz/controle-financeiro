@@ -26,6 +26,10 @@ export interface LimitesDeTentativa {
   cadastroPorIp: number;
   /** Trocas de senha por conta na janela de 15 minutos. */
   trocaDeSenha: number;
+  /** Pedidos de link por e-mail (confirmação ou senha) por endereço, na janela de 1 hora. */
+  linkPorEmail: number;
+  /** Pedidos de link por e-mail por IP, na janela de 1 hora. */
+  linkPorIp: number;
   /** Requisições por IP, em qualquer rota, por minuto. */
   geralPorIp: number;
 }
@@ -35,6 +39,8 @@ export const LIMITES_PADRAO: LimitesDeTentativa = {
   loginPorIp: 30,
   cadastroPorIp: 10,
   trocaDeSenha: 10,
+  linkPorEmail: 5,
+  linkPorIp: 20,
   geralPorIp: 600,
 };
 
@@ -45,6 +51,8 @@ export const LIMITES_SEM_TRAVA: LimitesDeTentativa = {
   loginPorIp: 1_000_000,
   cadastroPorIp: 1_000_000,
   trocaDeSenha: 1_000_000,
+  linkPorEmail: 1_000_000,
+  linkPorIp: 1_000_000,
   geralPorIp: 1_000_000,
 };
 
@@ -81,6 +89,7 @@ declare module 'fastify' {
     limitarLogin: Barreira;
     limitarCadastro: Barreira;
     limitarTrocaDeSenha: Barreira;
+    limitarPedidoDeLink: Barreira;
   }
 }
 
@@ -146,6 +155,25 @@ export default fp<{ limites: LimitesDeTentativa }>(async (app, { limites }) => {
         timeWindow: QUINZE_MINUTOS,
         // Por conta, não por IP: quem já está logado e tenta adivinhar a senha atual.
         keyGenerator: (request) => `senha:${request.usuario?.id ?? request.ip}`,
+      }),
+    ),
+  );
+
+  // Cada pedido manda um e-mail de verdade, que custa cota do Resend e enche a caixa de
+  // alguém. Por endereço, para ninguém usar o Peculium para inundar a caixa de outra
+  // pessoa; por IP, para um script não varrer uma lista de endereços.
+  app.decorate(
+    'limitarPedidoDeLink',
+    barreira(
+      app.createRateLimit({
+        max: limites.linkPorIp,
+        timeWindow: UMA_HORA,
+        keyGenerator: (request) => `link-ip:${request.ip}`,
+      }),
+      app.createRateLimit({
+        max: limites.linkPorEmail,
+        timeWindow: UMA_HORA,
+        keyGenerator: (request) => `link-${emailDoCorpo(request)}`,
       }),
     ),
   );

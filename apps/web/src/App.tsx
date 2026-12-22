@@ -18,6 +18,15 @@ import { MetadadosDaRota } from '@/publico/metadados-da-rota';
  * o bundle inteiro do aplicativo autenticado para aparecer.
  */
 const Cadastro = lazy(() => import('@/pages/cadastro').then((m) => ({ default: m.Cadastro })));
+const EsqueciSenha = lazy(() =>
+  import('@/pages/acesso-por-email').then((m) => ({ default: m.EsqueciSenha })),
+);
+const RedefinirSenha = lazy(() =>
+  import('@/pages/acesso-por-email').then((m) => ({ default: m.RedefinirSenha })),
+);
+const ConfirmarEmail = lazy(() =>
+  import('@/pages/acesso-por-email').then((m) => ({ default: m.ConfirmarEmail })),
+);
 const Convite = lazy(() => import('@/pages/convite').then((m) => ({ default: m.Convite })));
 const ConviteFamilia = lazy(() =>
   import('@/pages/convite-familia').then((m) => ({ default: m.ConviteFamilia })),
@@ -128,6 +137,9 @@ export function App() {
 
                 <Route path="/entrar" element={<Entrar />} />
                 <Route path="/cadastro" element={<Cadastro />} />
+                <Route path="/esqueci-senha" element={<EsqueciSenha />} />
+                <Route path="/redefinir-senha/:token" element={<RedefinirSenha />} />
+                <Route path="/confirmar-email/:token" element={<ConfirmarEmail />} />
                 <Route path="/convite/:token" element={<Convite />} />
                 <Route path="/convite-familia/:token" element={<ConviteFamilia />} />
 

@@ -1,8 +1,12 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
+  cadastroPendenteSchema,
   cadastroSchema,
+  confirmacaoDeEmailSchema,
   credenciaisSchema,
+  pedidoDeLinkSchema,
+  redefinicaoDeSenhaSchema,
   trocaDeSenhaSchema,
   usuarioAutenticadoSchema,
 } from '@controle/shared';
@@ -41,13 +45,64 @@ export async function authRoutes(app: FastifyInstance) {
     '/auth/cadastro',
     {
       preHandler: app.limitarCadastro,
-      schema: { body: cadastroSchema, response: { 201: usuarioAutenticadoSchema } },
+      schema: { body: cadastroSchema, response: { 201: cadastroPendenteSchema } },
     },
     async (request, reply) => {
-      const usuario = await service.cadastrar(app.prisma, request.body, dadosDaRequisicao(request));
+      // Sem cookie: a conta só entra depois de abrir o link do e-mail.
+      const pendente = await service.cadastrar(
+        app.prisma,
+        request.body,
+        dadosDaRequisicao(request),
+        request.log,
+      );
+
+      return reply.status(201).send(pendente);
+    },
+  );
+
+  rotas.post(
+    '/auth/confirmar-email',
+    { schema: { body: confirmacaoDeEmailSchema, response: { 200: usuarioAutenticadoSchema } } },
+    async (request, reply) => {
+      const usuario = await service.confirmarEmail(app.prisma, request.body.token);
       const token = app.jwt.sign({ sub: usuario.id, papel: usuario.papel });
 
-      return reply.status(201).setCookie(NOME_DO_COOKIE, token, opcoesDoCookie()).send(usuario);
+      return reply.setCookie(NOME_DO_COOKIE, token, opcoesDoCookie()).send(usuario);
+    },
+  );
+
+  const respostaNeutra = { 200: z.object({ ok: z.boolean() }) };
+
+  rotas.post(
+    '/auth/reenviar-confirmacao',
+    {
+      preHandler: app.limitarPedidoDeLink,
+      schema: { body: pedidoDeLinkSchema, response: respostaNeutra },
+    },
+    async (request) => {
+      await service.reenviarConfirmacao(app.prisma, request.body.email, request.log);
+      return { ok: true };
+    },
+  );
+
+  rotas.post(
+    '/auth/esqueci-senha',
+    {
+      preHandler: app.limitarPedidoDeLink,
+      schema: { body: pedidoDeLinkSchema, response: respostaNeutra },
+    },
+    async (request) => {
+      await service.pedirRedefinicao(app.prisma, request.body.email, request.log);
+      return { ok: true };
+    },
+  );
+
+  rotas.post(
+    '/auth/redefinir-senha',
+    { schema: { body: redefinicaoDeSenhaSchema, response: respostaNeutra } },
+    async (request) => {
+      await service.redefinirSenha(app.prisma, request.body);
+      return { ok: true };
     },
   );
 

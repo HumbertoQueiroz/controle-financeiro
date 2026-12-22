@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAutenticacao } from '@/auth/auth-context';
+import { ApiError } from '@/lib/api';
+import { AvisoDeConfirmacao } from './acesso-por-email';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
 import { Cartao } from '@/components/ui/cartao';
@@ -12,6 +14,8 @@ export function Entrar() {
   const local = useLocation();
   const [erro, setErro] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
+  /** E-mail da conta que ainda não confirmou: troca a mensagem de erro pelo reenvio. */
+  const [semConfirmacao, setSemConfirmacao] = useState<string | null>(null);
 
   if (usuario) {
     return <Navigate to="/app" replace />;
@@ -20,6 +24,7 @@ export function Entrar() {
   const aoEnviar = async (evento: FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
     setErro(null);
+    setSemConfirmacao(null);
     setEnviando(true);
 
     const dados = new FormData(evento.currentTarget);
@@ -29,6 +34,10 @@ export function Entrar() {
       const destino = (local.state as { destino?: string } | null)?.destino;
       navegar(destino ?? '/app', { replace: true });
     } catch (falha) {
+      if (falha instanceof ApiError && falha.corpo.codigo === 'EMAIL_NAO_CONFIRMADO') {
+        setSemConfirmacao(String(dados.get('email')).trim());
+        return;
+      }
       setErro(falha instanceof Error ? falha.message : 'Não foi possível entrar');
     } finally {
       setEnviando(false);
@@ -81,9 +90,22 @@ export function Entrar() {
               </p>
             )}
 
+            {semConfirmacao && (
+              <div role="alert" className="flex flex-col gap-3 rounded-lg bg-superficie-2 p-3">
+                <p className="text-sm font-medium text-texto">Falta confirmar seu e-mail.</p>
+                <AvisoDeConfirmacao email={semConfirmacao} />
+              </div>
+            )}
+
             <Button type="submit" largura="cheia" disabled={enviando}>
               {enviando ? 'Entrando…' : 'Entrar'}
             </Button>
+            <Link
+              to="/esqueci-senha"
+              className="inline-flex min-h-11 items-center justify-center text-sm font-medium text-destaque underline transition-opacity hover:opacity-80"
+            >
+              Esqueci minha senha
+            </Link>
           </form>
         </Cartao>
 
