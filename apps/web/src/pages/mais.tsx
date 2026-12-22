@@ -7,6 +7,7 @@ import {
   HouseLine,
   CreditCard,
   Handshake,
+  Heart,
   Receipt,
   ShareNetwork,
   SquaresFour,
@@ -110,6 +111,12 @@ const SECOES: { para: string; titulo: string; descricao: string; Icone: Icon }[]
     titulo: 'Minha conta',
     descricao: 'Senha, meus dados, instalar o app e exclusão',
     Icone: UserCircle,
+  },
+  {
+    para: '/apoie',
+    titulo: 'Apoie o Peculium',
+    descricao: 'Um Pix de qualquer valor ajuda a manter o app no ar',
+    Icone: Heart,
   },
 ];
 
