@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { Marca } from '@/components/ui/marca';
 import { cn } from '@/lib/utils';
-import { EMAIL_DE_SUPORTE, linkDeSuporte } from './contato';
 
 /**
  * Cabeçalho e rodapé das páginas públicas (início, quem somos, suporte, documentos legais).
@@ -98,12 +97,6 @@ export function MolduraPublica({ atual, children }: { atual: PaginaPublica; chil
               className="inline-flex min-h-11 items-center text-texto-suave transition-colors hover:text-texto"
             >
               Política de Privacidade
-            </a>
-            <a
-              href={linkDeSuporte()}
-              className="inline-flex min-h-11 items-center break-all text-texto-suave transition-colors hover:text-texto"
-            >
-              {EMAIL_DE_SUPORTE}
             </a>
           </nav>
         </div>
