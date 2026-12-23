@@ -23,10 +23,13 @@ const estilos = cva(
       },
       tamanho: {
         padrao: '',
-        // "Pequeno" é compacto na aparência, não no alvo de toque: texto e padding
-        // menores, altura preservada. Encolher a altura pouparia alguns pixels e custaria
-        // toques errados em quem tem dedo grande ou está andando.
-        pequeno: 'min-h-11 px-3 text-xs',
+        // "Pequeno" é compacto na aparência, não no alvo de toque: o botão desenhado tem
+        // 36px, e um pseudo-elemento invisível estende o toque 4px para cima e para baixo,
+        // fechando os 44px. Com a altura de 44px desenhada, um "Salvar" de texto miúdo
+        // ficava gordo ao lado do campo. Encolher o alvo junto custaria toques errados em
+        // quem tem dedo grande ou está andando.
+        pequeno:
+          "relative min-h-9 px-3 text-xs after:absolute after:inset-x-0 after:-inset-y-1 after:content-['']",
         icone: 'min-h-11 w-11 px-0',
       },
       largura: {

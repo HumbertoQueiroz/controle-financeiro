@@ -22,15 +22,26 @@ export function SeletorDeCor({
   atual,
   auxilio,
   rotulo = 'Cor',
+  aoMudar,
 }: {
   atual?: string | null;
   auxilio?: string;
   rotulo?: string;
+  /**
+   * Fora de um `form` (o cadastro na hora, dentro da importação), quem usa o seletor quer a
+   * cor no estado e não num campo escondido: um `name="cor"` ali iria parar no formulário
+   * de fora.
+   */
+  aoMudar?: (cor: string) => void;
 }) {
   const daPaleta = (cor: string | null | undefined): boolean =>
     Boolean(cor) && (PALETA_DE_CORES as readonly string[]).includes(cor!);
 
-  const [valor, setValor] = useState(atual ?? '');
+  const [valor, setValorInterno] = useState(atual ?? '');
+  const setValor = (cor: string) => {
+    setValorInterno(cor);
+    aoMudar?.(cor);
+  };
   // A cor livre começa na atual quando ela não está na paleta: editar quem já tem uma cor
   // personalizada precisa mostrá-la, senão o seletor abre noutra e a escolha parece perdida.
   const [livre, setLivre] = useState(atual && !daPaleta(atual) ? atual : COR_INICIAL);
@@ -39,7 +50,7 @@ export function SeletorDeCor({
     <Campo rotulo={rotulo} auxilio={auxilio}>
       {(id) => (
         <div className="flex flex-col gap-2">
-          <input type="hidden" name="cor" value={valor} />
+          {!aoMudar && <input type="hidden" name="cor" value={valor} />}
 
           <div id={id} role="radiogroup" aria-label={rotulo} className="flex flex-wrap gap-1">
             {PALETA_DE_CORES.map((cor, indice) => (

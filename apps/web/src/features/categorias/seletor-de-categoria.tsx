@@ -5,6 +5,7 @@ import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/campo';
 import { Combobox, type OpcaoDoCombobox } from '@/components/ui/combobox';
+import { SeletorDeCor } from '@/components/ui/seletor-de-cor';
 import { usePapel } from '@/features/espaco/use-espaco';
 
 /**
@@ -31,6 +32,7 @@ export function SeletorDeCategoria({
   const { podeEditar } = usePapel();
   const [cadastrando, setCadastrando] = useState(false);
   const [nome, setNome] = useState('');
+  const [cor, setCor] = useState('');
   const [erro, setErro] = useState<string | null>(null);
 
   const categorias = useQuery({
@@ -39,12 +41,15 @@ export function SeletorDeCategoria({
   });
 
   const criar = useMutation({
-    mutationFn: (nomeNovo: string) => api.post<Categoria>('/categorias', { nome: nomeNovo }),
+    // Sem cor escolhida, vai sem cor — o mesmo que o cadastro pela tela de categorias.
+    mutationFn: (nomeNovo: string) =>
+      api.post<Categoria>('/categorias', { nome: nomeNovo, ...(cor && { cor }) }),
     onSuccess: async (categoria) => {
       await clienteDeQuery.invalidateQueries({ queryKey: ['categorias'] });
       aoMudar(categoria.id);
       setCadastrando(false);
       setNome('');
+      setCor('');
       setErro(null);
     },
     onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível criar'),
@@ -73,6 +78,8 @@ export function SeletorDeCategoria({
           autoFocus
         />
 
+        <SeletorDeCor rotulo="Cor (opcional)" aoMudar={setCor} />
+
         {erro && (
           <p role="alert" className="text-xs text-negativo">
             {erro}
@@ -85,7 +92,7 @@ export function SeletorDeCategoria({
           </Button>
 
           <Button
-            variante="fantasma"
+            variante="secundaria"
             tamanho="pequeno"
             onClick={() => {
               setCadastrando(false);

@@ -82,7 +82,7 @@ export function SeletorDePessoa({
             {criar.isPending ? 'Salvando…' : 'Salvar'}
           </Button>
 
-          <Button variante="fantasma" tamanho="pequeno" onClick={() => setCadastrando(false)}>
+          <Button variante="secundaria" tamanho="pequeno" onClick={() => setCadastrando(false)}>
             Cancelar
           </Button>
         </div>

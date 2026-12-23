@@ -3,8 +3,14 @@
   <head>
     <meta charset="UTF-8" />
     <!-- viewport-fit=cover: sem ele o iOS devolve 0 em env(safe-area-inset-*), e a barra
-         inferior do app instalado fica embaixo da barrinha de gesto do iPhone. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+         inferior do app instalado fica embaixo da barrinha de gesto do iPhone.
+         interactive-widget=resizes-content: no Chrome do Android o teclado, por padrão, cobre
+         a página sem encolhê-la, e o painel que sobe de baixo ficava com os botões atrás do
+         teclado. Assim a página encolhe junto e o painel cabe acima dele. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
 
     <!--
       O token do convite viaja no caminho da URL. Sem esta política ele iria no cabeçalho

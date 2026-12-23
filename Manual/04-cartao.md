@@ -261,7 +261,7 @@ As compras avulsas que ainda não estão nesta fatura. Para cada uma:
   linhas. Se você trocar a de alguma, o rótulo avisa **"difere do mês escolhido"**.
 - **Categoria** — em que se gastou. Opcional, e é aqui que vale a pena: duas semanas depois,
   "PG \*IFD" não diz nada a ninguém. Falta uma categoria? **+ Cadastrar categoria…** cria na
-  hora, sem sair da tela e sem perder o que você já classificou.
+  hora, com nome e cor (opcional), sem sair da tela e sem perder o que você já classificou.
 
 Ao lado de **Quem paga** e de **Categoria** aparece um ponto com a cor de quem está
 escolhido — a mesma cor que você vê na fatura, no rateio e na lista de pessoas. É o que
@@ -449,6 +449,10 @@ acerto, sem nada na tela explicando a diferença.
 As opções saem da **própria fatura**: uma pessoa que não aparece em nenhum lançamento dela
 não vira filtro, porque só teria como esvaziar a tela.
 
+**Em "Todos", o quadro Por participante** mostra abaixo do resumo a parte de cada um — a sua e
+a de cada pessoa —, respeitando o filtro de categoria se houver um. Tocar num nome liga o
+filtro daquela pessoa.
+
 ## Excluir um lançamento da fatura
 
 > **Apagar uma linha marcada como previsto** — a assinatura projetada — vale só para aquele
@@ -533,7 +537,7 @@ gráfico nem em limite, e uma fatura cheia de "Sem categoria" faz o orçamento m
 Dá para ratear em dois momentos: **na importação**, pelo botão **Ratear** ao lado de "Quem
 paga", ou **depois**, na fatura. É o mesmo painel e a mesma conta nos dois lugares.
 
-Na fatura, toque na coluna **Rateio** do lançamento. Dois modos:
+Na fatura, toque em **Quem paga** no lançamento. Dois modos:
 
 | Modo                | Quando usar                                      |
 | ------------------- | ------------------------------------------------ |
@@ -554,6 +558,10 @@ cotas, e não um valor que se digita. Se as cotas somam a compra inteira, sua pa
 > cotas e a sua parte lado a lado, para você conferir antes de confirmar.
 
 O sistema recusa cotas que somem **mais** que a compra: o excedente não existe.
+
+**Repassar** é o nome quando uma pessoa só fica com a compra inteira e a sua parte é zero: o
+painel vira "Repassar a compra" e o botão, "Repassar para Diene". A conta é a mesma do rateio;
+muda só o nome, porque ninguém está dividindo nada.
 
 **Desfazer** desmarca todos e cancela as cobranças. O cancelamento não apaga o registro — se
 já houve pagamento parcial, apagar sumiria com o dinheiro que trocou de mãos.

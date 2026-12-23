@@ -1,5 +1,6 @@
 import type { MemberRole, Prisma, PrismaClient } from '@prisma/client';
 import type { AceitarConvite, ConvidarMembro, CriarEspaco, PapelNoEspaco } from '@controle/shared';
+import { corDaPaleta } from '@controle/shared';
 import type { Contexto } from '../../lib/contexto.js';
 import {
   calcularExpiracao,
@@ -424,10 +425,15 @@ async function entrarNoEspaco(
       : { count: 0 };
 
     if (vinculada.count === 0) {
+      // Com cor, como quem é cadastrado pela tela de pessoas: sem ela, quem entra pela casa
+      // por convite aparecia cinza no rateio e na fatura.
+      const quantas = await tx.person.count({ where: { spaceId: convite.spaceId } });
+
       await tx.person.create({
         data: {
           name: usuario.name,
           email: usuario.email,
+          color: corDaPaleta(quantas),
           ownerId: usuario.id,
           userId: usuario.id,
           spaceId: convite.spaceId,

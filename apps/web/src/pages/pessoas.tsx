@@ -26,6 +26,9 @@ export function Pessoas() {
   const [confirmando, setConfirmando] = useState<Pessoa | null>(null);
   const [erroDaExclusao, setErroDaExclusao] = useState<string | null>(null);
   const podeEditarASePropia = (pessoa: Pessoa) => pessoa.usuarioId === usuario?.id;
+  // Outro membro da casa: a ficha dele não se apaga nem se renomeia daqui, mas a cor é de
+  // quem olha a tela — sem ela, ele aparecia cinza no rateio e na fatura, sem como mudar.
+  const soCor = (pessoa: Pessoa) => !pessoa.editavel && !podeEditarASePropia(pessoa);
 
   const lista = useQuery({ queryKey: ['pessoas'], queryFn: () => api.get<Pessoa[]>('/pessoas') });
 
@@ -88,6 +91,16 @@ export function Pessoas() {
     // Auto-edição: nome (apelido), telefone e cor livres. O e-mail é o login e nem aparece
     // como campo — servidor rejeita de qualquer forma se vier.
     const sePropia = podeEditarASePropia(editando!);
+
+    // A ficha de outro membro da casa só troca a cor: nome e telefone são da conta dele.
+    if (soCor(editando!)) {
+      atualizar.mutate({
+        id: editando!.id,
+        dados: { cor: String(dados.get('cor') ?? '') || undefined },
+      });
+      return;
+    }
+
     const corpo: Record<string, unknown> = {
       nome: String(dados.get('nome')),
       cor: String(dados.get('cor') ?? '') || undefined,
@@ -168,6 +181,20 @@ export function Pessoas() {
                       - A própria ficha do usuário: apelido, telefone e cor editáveis, e-mail
                         travado (é o login). Abre o mesmo painel dos demais, por simetria.
                       - Terceiros: editável se ainda não foram apagadas as restrições. */}
+                  {soCor(pessoa) && (
+                    <Button
+                      variante="fantasma"
+                      tamanho="icone"
+                      aria-label={`Trocar a cor de ${pessoa.nome}`}
+                      onClick={() => {
+                        setErro(null);
+                        setEditando(pessoa);
+                      }}
+                    >
+                      <PencilSimple size={18} aria-hidden />
+                    </Button>
+                  )}
+
                   {(podeEditarASePropia(pessoa) || pessoa.editavel) && (
                     <>
                       <Button
@@ -240,51 +267,61 @@ export function Pessoas() {
       <Painel
         aberto={editando !== null}
         aoFechar={() => setEditando(null)}
-        titulo="Editar pessoa"
+        titulo={editando && soCor(editando) ? `Cor de ${editando.nome}` : 'Editar pessoa'}
         descricao="A cor aparece na fatura, no rateio e no saldo por participante."
       >
         {/* A chave remonta o formulário ao trocar de pessoa: sem ela, os campos ficariam
             com os valores de quem foi editado antes. */}
         <form key={editando?.id} onSubmit={aoEditar} className="flex flex-col gap-4">
-          {/* Editar próprio: nome (apelido), telefone e cor livres. Só o e-mail é travado —
+          {editando && soCor(editando) ? (
+            <SeletorDeCor atual={editando.cor ?? null} />
+          ) : (
+            <>
+              {/* Editar próprio: nome (apelido), telefone e cor livres. Só o e-mail é travado —
               é o login, e por isso nem aparece como campo de formulário. */}
-          <Campo rotulo={editando && podeEditarASePropia(editando) ? 'Apelido' : 'Nome'}>
-            {(id) => (
-              <Input
-                id={id}
-                name="nome"
-                defaultValue={editando?.nome}
-                maxLength={80}
-                required
-                autoFocus
-              />
-            )}
-          </Campo>
+              <Campo rotulo={editando && podeEditarASePropia(editando) ? 'Apelido' : 'Nome'}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    name="nome"
+                    defaultValue={editando?.nome}
+                    maxLength={80}
+                    required
+                    autoFocus
+                  />
+                )}
+              </Campo>
 
-          <SeletorDeCor atual={editando?.cor ?? null} />
+              <SeletorDeCor atual={editando?.cor ?? null} />
 
-          {editando && podeEditarASePropia(editando) ? (
-            editando.email && (
-              <Campo rotulo="E-mail" auxilio="É o seu login, e não muda por aqui.">
-                {/* Tom apagado de propósito: sem ele, o e-mail em texto normal fica igual ao
+              {editando && podeEditarASePropia(editando) ? (
+                editando.email && (
+                  <Campo rotulo="E-mail" auxilio="É o seu login, e não muda por aqui.">
+                    {/* Tom apagado de propósito: sem ele, o e-mail em texto normal fica igual ao
                     dos campos preenchidos ao lado e a pessoa tenta clicar para editar. O
                     apagado é a mesma pista visual que um campo desabilitado dá. */}
-                {() => <p className="text-sm text-texto-suave">{editando.email}</p>}
-              </Campo>
-            )
-          ) : (
-            <Campo rotulo="E-mail (opcional)">
-              {(id) => (
-                <Input id={id} name="email" type="email" defaultValue={editando?.email ?? ''} />
+                    {() => <p className="text-sm text-texto-suave">{editando.email}</p>}
+                  </Campo>
+                )
+              ) : (
+                <Campo rotulo="E-mail (opcional)">
+                  {(id) => (
+                    <Input id={id} name="email" type="email" defaultValue={editando?.email ?? ''} />
+                  )}
+                </Campo>
               )}
-            </Campo>
-          )}
 
-          <Campo rotulo="WhatsApp (opcional)" auxilio="Só números, com DDD.">
-            {(id) => (
-              <InputDeTelefone id={id} name="telefone" defaultValue={editando?.telefone ?? ''} />
-            )}
-          </Campo>
+              <Campo rotulo="WhatsApp (opcional)" auxilio="Só números, com DDD.">
+                {(id) => (
+                  <InputDeTelefone
+                    id={id}
+                    name="telefone"
+                    defaultValue={editando?.telefone ?? ''}
+                  />
+                )}
+              </Campo>
+            </>
+          )}
 
           {erro && (
             <p role="alert" className="text-sm text-negativo">
