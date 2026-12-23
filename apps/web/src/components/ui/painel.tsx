@@ -17,6 +17,14 @@ interface Props {
    * No celular os dois ocupam a largura toda — não há o que escolher em 375px.
    */
   largura?: 'estreito' | 'largo';
+  /**
+   * No celular, ocupa a tela inteira em vez de subir até 92% dela.
+   *
+   * Para o formulário que se preenche com o teclado aberto: o painel que sobe de baixo
+   * ficava espremido entre o topo e o teclado, com o "Salvar" fora de vista. Em tela cheia,
+   * a altura toda acima do teclado é dele. A partir de `sm:` continua diálogo centrado.
+   */
+  telaCheia?: boolean;
 }
 
 const LARGURA = {
@@ -39,6 +47,7 @@ export function Painel({
   children,
   rodape,
   largura = 'estreito',
+  telaCheia = false,
 }: Props) {
   const areaDeRolagem = useRef<HTMLDivElement>(null);
   const [temMais, setTemMais] = useState(false);
@@ -112,6 +121,8 @@ export function Painel({
           // computador e na maioria dos celulares —, e os botões do rodapé encostavam na borda.
           'relative flex max-h-[92dvh] w-full flex-col gap-4 rounded-t-2xl border border-borda bg-superficie p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))]',
           'sm:rounded-2xl',
+          telaCheia &&
+            'h-dvh max-h-dvh rounded-none border-0 pt-[max(1.25rem,env(safe-area-inset-top))] sm:h-auto sm:max-h-[92dvh] sm:border',
           LARGURA[largura],
         )}
       >
@@ -176,7 +187,7 @@ export function Painel({
           <div
             ref={areaDeRolagem}
             onScroll={medir}
-            className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 pb-6 sem-barra-de-rolagem"
+            className="-mx-1 -mt-1 min-h-0 flex-1 overflow-y-auto px-1 pt-1 pb-6 sem-barra-de-rolagem"
           >
             {children}
           </div>

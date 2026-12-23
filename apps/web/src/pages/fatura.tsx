@@ -571,6 +571,7 @@ export function DetalheDaFatura() {
         aoFechar={() => setClassificando(null)}
         titulo="Categoria do lançamento"
         descricao={classificando?.descricao}
+        telaCheia
       >
         <SeletorDeCategoria
           rotulo="Categoria"

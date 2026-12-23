@@ -33,6 +33,9 @@ export function SeletorDeCategoria({
   const [cadastrando, setCadastrando] = useState(false);
   const [nome, setNome] = useState('');
   const [cor, setCor] = useState('');
+  // A paleta fica atrás de um botão: aberta de cara, com o teclado do celular aberto ela
+  // empurrava o "Salvar" para fora da tela. A cor é opcional; o nome é o que todo mundo digita.
+  const [escolhendoCor, setEscolhendoCor] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
   const categorias = useQuery({
@@ -50,6 +53,7 @@ export function SeletorDeCategoria({
       setCadastrando(false);
       setNome('');
       setCor('');
+      setEscolhendoCor(false);
       setErro(null);
     },
     onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível criar'),
@@ -78,22 +82,23 @@ export function SeletorDeCategoria({
           autoFocus
         />
 
-        <SeletorDeCor rotulo="Cor (opcional)" aoMudar={setCor} />
-
         {erro && (
           <p role="alert" className="text-xs text-negativo">
             {erro}
           </p>
         )}
 
-        <div className="flex items-center gap-2">
-          <Button tamanho="pequeno" onClick={salvar} disabled={criar.isPending}>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Largura fixa e igual nos dois: o "Salvar" ficava mais estreito que o "Cancelar" e
+              os dois pareciam de pesos diferentes. */}
+          <Button tamanho="pequeno" className="w-24" onClick={salvar} disabled={criar.isPending}>
             {criar.isPending ? 'Salvando…' : 'Salvar'}
           </Button>
 
           <Button
             variante="secundaria"
             tamanho="pequeno"
+            className="w-24"
             onClick={() => {
               setCadastrando(false);
               setErro(null);
@@ -101,7 +106,22 @@ export function SeletorDeCategoria({
           >
             Cancelar
           </Button>
+
+          {!escolhendoCor && (
+            <Button variante="fantasma" tamanho="pequeno" onClick={() => setEscolhendoCor(true)}>
+              {cor ? (
+                <span
+                  aria-hidden
+                  className="size-3 rounded-full"
+                  style={{ backgroundColor: cor }}
+                />
+              ) : null}
+              Escolher cor
+            </Button>
+          )}
         </div>
+
+        {escolhendoCor && <SeletorDeCor rotulo="Cor (opcional)" atual={cor} aoMudar={setCor} />}
       </div>
     );
   }
