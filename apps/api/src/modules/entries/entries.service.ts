@@ -619,9 +619,26 @@ export async function listar(
     origem?: OriginType;
     formaDePagamento?: PaymentMethod[];
     incluirAtrasados?: boolean;
+    /**
+     * Só as obrigações em que o pedinte está pela **própria** ficha.
+     *
+     * A lista de contas mostra também o que a liberação de visão revela — é para isso que
+     * ela existe. O orçamento não: ele é o dinheiro de quem olha. Com a visão de outro membro
+     * liberada, a dívida dele com você entrava dos dois lados, como seu a receber e como
+     * saída sua, e o mês parecia ter milhares a pagar que não eram seus.
+     */
+    soDoUsuario?: boolean;
   },
 ) {
-  const idsDasFichas = await fichasDoUsuario(prisma, ctx);
+  const visiveis = await fichasDoUsuario(prisma, ctx);
+  const idsDasFichas = filtro.soDoUsuario
+    ? (
+        await prisma.person.findMany({
+          where: { id: { in: visiveis }, userId: ctx.userId },
+          select: { id: true },
+        })
+      ).map((ficha) => ficha.id)
+    : visiveis;
 
   const periodo = filtro.mes
     ? {

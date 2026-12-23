@@ -748,6 +748,29 @@ describe('achados do QA da família (rodada 1) — visão é só visão e valida
     expect(resposta.statusCode).toBe(200);
   }
 
+  it('o orçamento não conta a dívida de quem liberou a visão como saída minha', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    const fichaDoHumberto = await app.prisma.person.findFirstOrThrow({
+      where: { userId: humberto.usuario.id, spaceId: humberto.espaco.id },
+    });
+
+    // A Ana deve R$ 100 ao Humberto — o caso do repasse de cartão — e liberou a visão total.
+    await lancar(ana.headers, 'Parte da Ana', { pessoaId: fichaDoHumberto.id });
+    await liberar(ana.headers, humberto.usuario.id);
+
+    const orcamento = await app.inject({
+      method: 'GET',
+      url: `/orcamento?mes=${hoje.slice(0, 7)}`,
+      headers: { cookie: humberto.cookie },
+    });
+
+    // Antes, a mesma dívida entrava dos dois lados: R$ 100 a receber e R$ 100 de saída.
+    expect(orcamento.json().entradas.previsto).toBe('100.00');
+    expect(orcamento.json().saidas.previsto).toBe('0.00');
+    expect(orcamento.json().saldoPrevisto).toBe('100.00');
+  });
+
   it('a liberação de visão não deixa editar, excluir nem dar baixa (EXP-008)', async () => {
     const humberto = await dono();
     const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
