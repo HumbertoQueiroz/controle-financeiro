@@ -108,7 +108,8 @@ registrar alguém não deveria exigir decidir uma cor.
 ### Trocar a cor depois
 
 Toque no **lápis** ao lado da pessoa. Além da cor, dá para corrigir nome, e-mail e WhatsApp —
-na sua própria ficha, apelido, WhatsApp e cor, e o e-mail só como texto.
+na sua própria ficha, apelido, WhatsApp e cor, e o e-mail só como texto. Na ficha de **outro
+membro da casa**, só a cor: nome e WhatsApp são da conta dele.
 
 Você escolhe entre as 24 cores da paleta ou usa o **seletor de cor livre**, ao lado da
 paleta, para qualquer cor. Mexer no seletor já escolhe — não precisa clicar em mais nada.

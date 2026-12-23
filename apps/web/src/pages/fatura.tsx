@@ -216,7 +216,7 @@ export function DetalheDaFatura() {
     { chave: 'data', titulo: 'Data', render: (item) => formatarData(item.data) },
     {
       chave: 'rateio',
-      titulo: 'Rateio',
+      titulo: 'Quem paga',
       render: (item) => (
         <button
           type="button"
@@ -225,7 +225,7 @@ export function DetalheDaFatura() {
             setRateando(item);
           }}
           title="Dividir esta compra entre pessoas"
-          className="group flex w-fit items-start gap-1.5 text-left text-xs transition-colors hover:text-destaque"
+          className="group flex min-h-11 w-fit items-center gap-2 text-left text-sm transition-colors hover:text-destaque md:min-h-0 md:items-start md:gap-1.5 md:text-xs"
         >
           <span className="flex flex-col gap-0.5">
             {item.cotas.length === 0 ? (
@@ -256,10 +256,10 @@ export function DetalheDaFatura() {
 
           {/* O lápis fica sempre visível, e não só no hover: no celular não existe hover para
               revelar affordance nenhuma, e é no celular que esta fatura é conferida. */}
+          {/* 16px no celular, onde o lápis é o que se mira com o dedo; 12px no desktop. */}
           <PencilSimple
-            size={12}
             aria-hidden
-            className="mt-0.5 shrink-0 text-texto-suave transition-colors group-hover:text-destaque"
+            className="size-4 shrink-0 md:mt-0.5 md:size-3 text-texto-suave transition-colors group-hover:text-destaque"
           />
         </button>
       ),
@@ -272,7 +272,7 @@ export function DetalheDaFatura() {
           type="button"
           onClick={() => setClassificando(item)}
           title="Trocar a categoria deste lançamento"
-          className="group flex w-fit items-center gap-1.5 text-left text-xs transition-colors hover:text-destaque"
+          className="group flex min-h-11 w-fit items-center gap-2 text-left text-sm transition-colors hover:text-destaque md:min-h-0 md:gap-1.5 md:text-xs"
         >
           {item.categoriaNome ? (
             <span className="flex items-center gap-1.5 text-texto">
@@ -284,9 +284,8 @@ export function DetalheDaFatura() {
           )}
 
           <PencilSimple
-            size={12}
             aria-hidden
-            className="shrink-0 text-texto-suave transition-colors group-hover:text-destaque"
+            className="size-4 shrink-0 md:size-3 text-texto-suave transition-colors group-hover:text-destaque"
           />
         </button>
       ),
@@ -452,6 +451,37 @@ export function DetalheDaFatura() {
               <TotalDaFatura rotulo="Total da fatura" valor={fatura.data.total} />
             </>
           )}
+        </Cartao>
+      )}
+
+      {/* Em "Todos", a parte de cada um lado a lado: é a pergunta que se faz ao abrir a fatura
+          ("quanto disto é de cada um?"), e antes exigia tocar pessoa por pessoa no filtro.
+          Segue o filtro de categoria, se houver, e cada linha leva ao filtro daquela pessoa. */}
+      {quemPaga === null && pessoasDaFatura.length > 0 && filtrados.length > 0 && (
+        <Cartao className="flex flex-col gap-1 p-4">
+          <h2 className="pb-1 text-sm font-semibold text-texto">Por participante</h2>
+
+          {[
+            ...(temParteMinha
+              ? [{ id: EU, nome: propria?.nome ?? 'Eu', cor: propria?.cor ?? null }]
+              : []),
+            ...pessoasDaFatura.map((pessoa) => ({
+              id: pessoa.pessoaId,
+              nome: pessoa.nome,
+              cor: pessoa.cor,
+            })),
+          ].map((participante) => (
+            <button
+              key={participante.id}
+              type="button"
+              onClick={() => setQuemPaga(participante.id)}
+              className="-mx-2 flex min-h-11 items-center gap-2 rounded-padrao px-2 text-left text-sm transition-colors hover:bg-superficie-2"
+            >
+              <PontoDeCor cor={participante.cor} />
+              <span className="min-w-0 flex-1 truncate text-texto">{participante.nome}</span>
+              <Valor valor={somarDe(filtrados, participante.id)} />
+            </button>
+          ))}
         </Cartao>
       )}
 
@@ -637,7 +667,7 @@ function ObservacaoEditavel({
           setTexto(valor);
           setEditando(true);
         }}
-        className="w-fit text-left text-xs font-normal italic text-texto-suave transition-colors hover:text-texto"
+        className="min-h-11 w-fit text-left text-xs font-normal italic text-texto-suave transition-colors hover:text-texto md:min-h-0"
       >
         {valor}
       </button>
@@ -648,7 +678,7 @@ function ObservacaoEditavel({
         // Sem a cor de destaque: pintado, o "+ observação" chamava mais atenção que o nome
         // do fornecedor, invertendo a hierarquia da linha. Ele é a ação menos importante
         // dela, e fica no tom apagado até o hover.
-        className="flex w-fit items-center gap-1 text-xs font-normal text-texto-suave transition-colors hover:text-texto"
+        className="flex min-h-11 w-fit items-center gap-1 text-xs font-normal text-texto-suave transition-colors hover:text-texto md:min-h-0"
       >
         <Plus size={12} aria-hidden />
         observação
@@ -679,7 +709,7 @@ function ObservacaoEditavel({
           Salvar
         </Button>
 
-        <Button variante="fantasma" tamanho="pequeno" onClick={() => setEditando(false)}>
+        <Button variante="secundaria" tamanho="pequeno" onClick={() => setEditando(false)}>
           Cancelar
         </Button>
       </span>
@@ -730,7 +760,7 @@ function NomeDoFornecedor({
             Salvar
           </Button>
 
-          <Button variante="fantasma" tamanho="pequeno" onClick={() => setEditando(false)}>
+          <Button variante="secundaria" tamanho="pequeno" onClick={() => setEditando(false)}>
             Cancelar
           </Button>
         </span>
@@ -751,14 +781,13 @@ function NomeDoFornecedor({
           setEditando(true);
         }}
         title="Dar um apelido a este fornecedor"
-        className="group flex w-fit items-center gap-1.5 text-left transition-colors hover:text-destaque"
+        className="group flex min-h-11 w-fit items-center gap-2 text-left transition-colors hover:text-destaque md:min-h-0 md:gap-1.5"
       >
         {apelido ?? descricao}
 
         <PencilSimple
-          size={12}
           aria-hidden
-          className="shrink-0 text-texto-suave transition-colors group-hover:text-destaque"
+          className="size-4 shrink-0 text-texto-suave md:size-3 transition-colors group-hover:text-destaque"
         />
       </button>
 

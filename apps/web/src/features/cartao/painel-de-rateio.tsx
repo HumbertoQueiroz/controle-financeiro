@@ -97,6 +97,13 @@ export function PainelDeRateio({
   const suaParte = total - somaDasCotas;
   const excede = somaDasCotas > total;
 
+  // Uma pessoa só ficando com a compra inteira não é divisão: é repasse. "Ratear" para isso
+  // fazia parecer que a conta estava sendo dividida quando ela passou toda para o outro.
+  const repasse = escolhidas.length === 1 && total > 0 && somaDasCotas === total;
+  const nomeDoRepasse = repasse
+    ? pessoas.find((pessoa) => pessoa.id === escolhidas[0])?.nome
+    : null;
+
   const alternar = (pessoaId: string) =>
     setEscolhidas((atual) =>
       atual.includes(pessoaId) ? atual.filter((id) => id !== pessoaId) : [...atual, pessoaId],
@@ -120,7 +127,7 @@ export function PainelDeRateio({
     <Painel
       aberto={lancamento !== null}
       aoFechar={aoFechar}
-      titulo="Ratear a compra"
+      titulo={repasse ? 'Repassar a compra' : 'Ratear a compra'}
       descricao={
         lancamento
           ? `${lancamento.apelido ?? lancamento.descricao} — ${formatarValor(lancamento.valor)}`
@@ -254,7 +261,11 @@ export function PainelDeRateio({
           )}
 
           <Button onClick={salvar} disabled={salvando || excede || escolhidas.length === 0}>
-            {salvando ? 'Salvando…' : 'Ratear'}
+            {salvando
+              ? 'Salvando…'
+              : repasse
+                ? `Repassar${nomeDoRepasse ? ` para ${nomeDoRepasse}` : ''}`
+                : 'Ratear'}
           </Button>
         </div>
       </div>
