@@ -78,11 +78,18 @@ export function SeletorDePessoa({
         />
 
         <div className="flex items-center gap-2">
-          <Button tamanho="pequeno" onClick={salvar} disabled={criar.isPending}>
+          {/* Largura fixa e igual nos dois: o "Salvar" ficava mais estreito que o "Cancelar" e
+              os dois pareciam de pesos diferentes. */}
+          <Button tamanho="pequeno" className="w-24" onClick={salvar} disabled={criar.isPending}>
             {criar.isPending ? 'Salvando…' : 'Salvar'}
           </Button>
 
-          <Button variante="secundaria" tamanho="pequeno" onClick={() => setCadastrando(false)}>
+          <Button
+            variante="secundaria"
+            tamanho="pequeno"
+            className="w-24"
+            onClick={() => setCadastrando(false)}
+          >
             Cancelar
           </Button>
         </div>
