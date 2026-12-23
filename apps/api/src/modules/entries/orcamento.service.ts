@@ -116,8 +116,10 @@ export async function gerarOrcamento(prisma: PrismaClient, ctx: Contexto, mes: s
   await gerarParcelasDoMes(prisma, ctx, mes);
 
   const [entradas, saidas] = await Promise.all([
-    listar(prisma, ctx, { direcao: 'RECEIVABLE', mes, situacao: 'TODAS' }),
-    listar(prisma, ctx, { direcao: 'PAYABLE', mes, situacao: 'TODAS' }),
+    // Só o que é do usuário pela própria ficha: a visão liberada por outro membro mostra as
+    // contas dele nas listas, mas não as torna entradas e saídas de quem olha.
+    listar(prisma, ctx, { direcao: 'RECEIVABLE', mes, situacao: 'TODAS', soDoUsuario: true }),
+    listar(prisma, ctx, { direcao: 'PAYABLE', mes, situacao: 'TODAS', soDoUsuario: true }),
   ]);
 
   const blocoDeEntradas = montarBloco(entradas, 'ENTRADA');
