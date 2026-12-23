@@ -3,7 +3,8 @@ import { useState } from 'react';
 import type { Categoria, Direcao } from '@controle/shared';
 import { api } from '@/lib/api';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/campo';
+import { Campo, Input } from '@/components/ui/campo';
+import { Painel } from '@/components/ui/painel';
 import { Combobox, type OpcaoDoCombobox } from '@/components/ui/combobox';
 import { SeletorDeCor } from '@/components/ui/seletor-de-cor';
 import { usePapel } from '@/features/espaco/use-espaco';
@@ -33,9 +34,6 @@ export function SeletorDeCategoria({
   const [cadastrando, setCadastrando] = useState(false);
   const [nome, setNome] = useState('');
   const [cor, setCor] = useState('');
-  // A paleta fica atrás de um botão: aberta de cara, com o teclado do celular aberto ela
-  // empurrava o "Salvar" para fora da tela. A cor é opcional; o nome é o que todo mundo digita.
-  const [escolhendoCor, setEscolhendoCor] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
   const categorias = useQuery({
@@ -53,7 +51,6 @@ export function SeletorDeCategoria({
       setCadastrando(false);
       setNome('');
       setCor('');
-      setEscolhendoCor(false);
       setErro(null);
     },
     onError: (falha) => setErro(falha instanceof Error ? falha.message : 'Não foi possível criar'),
@@ -63,68 +60,71 @@ export function SeletorDeCategoria({
     if (nome.trim().length >= 2) criar.mutate(nome.trim());
   };
 
-  if (cadastrando) {
-    return (
-      <div className="flex flex-col gap-2">
-        <Input
-          value={nome}
-          onChange={(evento) => setNome(evento.target.value)}
-          onKeyDown={(evento) => {
-            // Enter salva. Sem isto, ele borbulharia para o formulário da importação e
-            // enviaria a classificação inteira com a categoria ainda por criar.
-            if (evento.key === 'Enter') {
-              evento.preventDefault();
-              salvar();
-            }
-          }}
-          placeholder="Nome da categoria"
-          aria-label="Nome da categoria"
-          autoFocus
-        />
+  const cancelar = () => {
+    setCadastrando(false);
+    setErro(null);
+  };
+
+  /**
+   * O cadastro abre num painel próprio, por cima de onde a categoria é escolhida.
+   *
+   * Dentro do seletor, nome, paleta e botões disputavam a altura com o teclado do celular, e o
+   * "Salvar" ia parar fora da tela. Em painel de tela cheia, cabe tudo acima do teclado, e a
+   * escolha que estava em andamento continua lá embaixo quando ele fecha.
+   *
+   * Sem `form`: o painel vai para o `body`, mas o evento de envio do React sobe pela árvore de
+   * componentes e enviaria o formulário da importação, se houver um em volta.
+   */
+  const cadastro = (
+    <Painel
+      aberto={cadastrando}
+      aoFechar={cancelar}
+      titulo="Nova categoria"
+      descricao="A cor é opcional: ela ajuda a reconhecer a categoria na fatura."
+      telaCheia
+      rodape={
+        <>
+          <Button variante="secundaria" className="sm:w-28" onClick={cancelar}>
+            Cancelar
+          </Button>
+          <Button className="sm:w-28" onClick={salvar} disabled={criar.isPending}>
+            {criar.isPending ? 'Salvando…' : 'Salvar'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Campo rotulo="Nome">
+          {(id) => (
+            <Input
+              id={id}
+              value={nome}
+              maxLength={60}
+              onChange={(evento) => setNome(evento.target.value)}
+              onKeyDown={(evento) => {
+                // Enter salva. Sem isto, ele borbulharia para o formulário da importação e
+                // enviaria a classificação inteira com a categoria ainda por criar.
+                if (evento.key === 'Enter') {
+                  evento.preventDefault();
+                  salvar();
+                }
+              }}
+              placeholder="Ex.: Farmácia"
+              autoFocus
+            />
+          )}
+        </Campo>
+
+        <SeletorDeCor rotulo="Cor (opcional)" atual={cor || null} aoMudar={setCor} />
 
         {erro && (
-          <p role="alert" className="text-xs text-negativo">
+          <p role="alert" className="text-sm text-negativo">
             {erro}
           </p>
         )}
-
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Largura fixa e igual nos dois: o "Salvar" ficava mais estreito que o "Cancelar" e
-              os dois pareciam de pesos diferentes. */}
-          <Button tamanho="pequeno" className="w-24" onClick={salvar} disabled={criar.isPending}>
-            {criar.isPending ? 'Salvando…' : 'Salvar'}
-          </Button>
-
-          <Button
-            variante="secundaria"
-            tamanho="pequeno"
-            className="w-24"
-            onClick={() => {
-              setCadastrando(false);
-              setErro(null);
-            }}
-          >
-            Cancelar
-          </Button>
-
-          {!escolhendoCor && (
-            <Button variante="fantasma" tamanho="pequeno" onClick={() => setEscolhendoCor(true)}>
-              {cor ? (
-                <span
-                  aria-hidden
-                  className="size-3 rounded-full"
-                  style={{ backgroundColor: cor }}
-                />
-              ) : null}
-              Escolher cor
-            </Button>
-          )}
-        </div>
-
-        {escolhendoCor && <SeletorDeCor rotulo="Cor (opcional)" atual={cor} aoMudar={setCor} />}
       </div>
-    );
-  }
+    </Painel>
+  );
 
   const escolhida = categorias.data?.find((categoria) => categoria.id === valor);
 
@@ -148,20 +148,24 @@ export function SeletorDeCategoria({
   ];
 
   return (
-    <Combobox
-      rotulo={rotulo}
-      placeholderDaBusca="Buscar categoria…"
-      textoVazio="Nenhuma categoria encontrada"
-      valor={escolhida ? escolhida.id : ''}
-      opcoes={opcoes}
-      aoMudar={(novo) => {
-        if (novo === '__nova__') {
-          setCadastrando(true);
-          return;
-        }
+    <>
+      <Combobox
+        rotulo={rotulo}
+        placeholderDaBusca="Buscar categoria…"
+        textoVazio="Nenhuma categoria encontrada"
+        valor={escolhida ? escolhida.id : ''}
+        opcoes={opcoes}
+        aoMudar={(novo) => {
+          if (novo === '__nova__') {
+            setCadastrando(true);
+            return;
+          }
 
-        aoMudar(novo || null);
-      }}
-    />
+          aoMudar(novo || null);
+        }}
+      />
+
+      {cadastro}
+    </>
   );
 }
