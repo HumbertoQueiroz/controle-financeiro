@@ -27,6 +27,7 @@ import {
   podeRemoverPagamento,
 } from '@/features/lancamentos/acoes-do-lancamento';
 import { usePapel } from '@/features/espaco/use-espaco';
+import { textoDoVencimento } from './vencimento';
 import { useLancamentosComPedidoPendente } from '@/features/espaco/use-solicitacoes';
 
 const ROTULO_DA_ORIGEM: Record<Lancamento['origem'], string> = {
@@ -157,7 +158,7 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
 
                     {/* As duas datas juntas: o que foi combinado e o que aconteceu. */}
                     <p className="text-xs text-texto-suave">
-                      Vence {formatarData(item.vencimento)}
+                      Vence {textoDoVencimento(item)}
                       {item.dataDaBaixa && ` · baixado em ${formatarData(item.dataDaBaixa)}`}
                     </p>
 

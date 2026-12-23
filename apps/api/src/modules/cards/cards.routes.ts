@@ -1,6 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import type { ZodTypeProvider } from 'fastify-type-provider-zod';
 import {
+  acessoAoCartaoSchema,
+  atualizarAcessoAoCartaoSchema,
+  cartaoQueUsoSchema,
   atualizarCartaoSchema,
   atualizarParcelamentoSchema,
   cartaoSchema,
@@ -37,6 +40,40 @@ export async function cardsRoutes(app: FastifyInstance) {
 
   rotas.get('/cartoes', { schema: { response: { 200: z.array(cartaoSchema) } } }, async (request) =>
     service.listar(app.prisma, request.contexto!),
+  );
+
+  // Antes de `/cartoes/:id`: o resumo do familiar, os cartões de outros membros em que ele
+  // tem compra. Leitura, para qualquer papel.
+  rotas.get(
+    '/cartoes/que-uso',
+    { schema: { response: { 200: z.array(cartaoQueUsoSchema) } } },
+    async (request) => service.listarCartoesQueUso(app.prisma, request.contexto!),
+  );
+
+  // O que cada membro vê do cartão. Só o titular: `carregarCartaoDoDono` em modo de escrita.
+  rotas.get(
+    '/cartoes/:id/acessos',
+    { schema: { params: paramsId, response: { 200: z.array(acessoAoCartaoSchema) } } },
+    async (request) => service.listarAcessos(app.prisma, request.params.id, request.contexto!),
+  );
+
+  rotas.put(
+    '/cartoes/:id/acessos/:usuarioId',
+    {
+      schema: {
+        params: z.object({ id: z.string().uuid(), usuarioId: z.string().uuid() }),
+        body: atualizarAcessoAoCartaoSchema,
+        response: { 200: acessoAoCartaoSchema },
+      },
+    },
+    async (request) =>
+      service.atualizarAcesso(
+        app.prisma,
+        request.params.id,
+        request.params.usuarioId,
+        request.contexto!,
+        request.body,
+      ),
   );
 
   rotas.post(

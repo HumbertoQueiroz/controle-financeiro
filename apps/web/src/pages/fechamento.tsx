@@ -25,6 +25,7 @@ import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
 import { PainelDeQuitacao } from '@/features/participantes/painel-quitacao';
 import { quitavelNoFechamento } from '@/features/lancamentos/acoes-do-lancamento';
+import { textoDoVencimento } from '@/features/lancamentos/vencimento';
 import {
   selecaoDoFechamento,
   type TituloDoFechamento,
@@ -603,8 +604,7 @@ function Linhas({
                       o que decide se está atrasado. Uma compra de 3 de agosto no cartão
                       vence em 6 de setembro, e só o vencimento não diz que gasto foi esse. */}
                   <span className="text-xs text-texto-suave">
-                    Lançado {formatarData(item.dataDoLancamento)} · vence{' '}
-                    {formatarData(item.vencimento)}
+                    Lançado {formatarData(item.dataDoLancamento)} · vence {textoDoVencimento(item)}
                     {item.atrasado && ' · atrasado'}
                     {item.status === 'PARTIAL' && ' · parcial'}
                     {quitavel && !incluido && ' · fora deste fechamento'}

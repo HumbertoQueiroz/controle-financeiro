@@ -91,6 +91,18 @@ frente, com tudo que passou por ele preservado.
 > fechadas e as pagas ficam como estão — a data delas é o que de fato aconteceu, e reescrever
 > o passado para combinar com uma configuração de hoje falsificaria o histórico.
 
+### Quem usa este cartão
+
+Na edição do cartão aparece a lista das outras pessoas da casa. Quem tem compra repassada
+no seu cartão vê só o nome dele e quanto gastou — nunca as compras dos outros. Para cada
+pessoa, você decide se ela também vê:
+
+- **Mostrar vencimento** — o dia em que a fatura vence. Sem ele, a pessoa vê só o mês;
+- **Mostrar limite disponível** — quanto ainda dá para gastar no cartão.
+
+Cada chave vale na hora, sem precisar tocar em Salvar, e só você, titular do cartão, vê e
+muda essas liberações. Detalhes em [Família](15-familia.md#compras-no-cartão-de-outra-pessoa-da-casa).
+
 ### Por que o dia de fechamento importa
 
 É ele que decide em qual fatura cada compra entra. **Compra feita depois do fechamento vai

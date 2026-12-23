@@ -124,6 +124,23 @@ em `apps/api/src/lib/contexto.ts`):
   papel de editar, no lançamento pela própria ficha (`fichasQueDecidemPedidos` em
   `lib/contexto.ts`). Sem ele — a dívida lançada na casa de outra pessoa, vista de fora —,
   `POST /solicitacoes` responde 422, e a saída do lançamento traz `podePedirAlteracao: false`.
+- **Compra de fatura é da fatura.** A obrigação `CARD_ENTRY` (a cota de uma compra repassada
+  a alguém) entra em **A pagar** só para a ficha **devedora** dela. Com a visão liberada, a
+  dívida da Ana com o titular não vira conta a pagar do titular — o que ele paga ao banco é a
+  fatura inteira (`INVOICE`), e a compra continua sendo linha da fatura. O orçamento lê
+  `listar(..., { soDoUsuario: true })` pelo mesmo motivo: só o que é da ficha de quem olha.
+- **Resumo do cartão para o familiar** (`entries/resumo-do-familiar.ts`). A compra repassada
+  a um **membro da casa** no cartão de **outro membro** sai marcada com `resumoDoCartao: true`,
+  e a tela de contas a junta numa linha por cartão e fatura ("sua parte no cartão de
+  Humberto"). Vencimento e limite disponível são do titular, e ele os libera pessoa a pessoa
+  em `CardAccess` (`showDueDate`, `showLimit`), na edição do cartão:
+  - sem `showDueDate`, o vencimento sai **no dia 1º do mês em que vence** e com
+    `vencimentoOculto: true` — a conta cai no mês certo e o dia nem chega ao navegador;
+    `atrasado` só conta o que venceu em mês passado, para não revelar o dia por tabela;
+  - sem `showLimit`, `GET /cartoes/que-uso` devolve `disponivel: null`.
+    Fica fora do resumo quem recebeu a **visão total** do titular (já vê tudo dele) e quem está
+    **fora da casa** do cartão (o amigo continua vendo a compra como sempre viu). Só o titular
+    consulta e muda a liberação (`GET`/`PUT /cartoes/:id/acessos`, 404 para os demais).
 - **Recorrência**: abrir um mês gera só as parcelas das recorrências do próprio usuário
   (`autoresPara(..., 'escrita')`). Com a visão liberada, as parcelas de quem liberou aparecem
   depois que ele as gera; ler não grava no extrato alheio.
@@ -164,6 +181,14 @@ Qualquer membro pode **sair** da casa e **liberar a própria visão**.
 | `GET /convite-familia/:token`                 | público      | Casa, quem convidou e o papel.                                                              |
 | `POST /convite-familia/:token/aceitar`        | público      | Quem não tem conta cria a conta (com casa própria) e entra.                                 |
 | `POST /convite-familia/:token/entrar`         | logado       | Quem já tem conta entra — só se o e-mail da sessão for o do convite.                        |
+
+### Cartão de outro membro
+
+| Rota                                  | Papel   | O que faz                                                                                                                     |
+| ------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET /cartoes/que-uso`                | leitor  | Cartões de outros membros em que você tem compra em aberto: nome, titular, sua parte; vencimento e disponível só se liberados |
+| `GET /cartoes/:id/acessos`            | titular | Os outros membros da casa e o que cada um vê do cartão                                                                        |
+| `PUT /cartoes/:id/acessos/:usuarioId` | titular | Liberar ou recolher `verVencimento` e `verLimite` para um membro                                                              |
 
 ### Convite
 

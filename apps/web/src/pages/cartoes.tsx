@@ -5,6 +5,8 @@ import { Link } from 'react-router-dom';
 import type { Cartao as TipoDeCartao } from '@controle/shared';
 import { api } from '@/lib/api';
 import { LimiteNaLista } from '@/features/cartao/limite-do-cartao';
+import { CartoesQueUso } from '@/features/cartao/cartoes-que-uso';
+import { QuemUsaOCartao } from '@/features/cartao/quem-usa-o-cartao';
 import { Button } from '@/components/ui/button';
 import { Campo, Input } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -152,6 +154,9 @@ export function Cartoes() {
         </ul>
       )}
 
+      {/* Depois dos seus: o cartão de outra pessoa é consulta, e o seu é o que se gerencia. */}
+      <CartoesQueUso />
+
       <Painel
         aberto={emEdicao !== null}
         aoFechar={() => setEmEdicao(null)}
@@ -288,6 +293,9 @@ export function Cartoes() {
             {salvar.isPending ? 'Salvando…' : 'Salvar'}
           </Button>
         </form>
+
+        {/* Fora do formulário: cada chave salva na hora, sem passar pelo Salvar. */}
+        {editando && <QuemUsaOCartao cartaoId={editando.id} />}
       </Painel>
     </>
   );

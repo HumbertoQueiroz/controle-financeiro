@@ -252,6 +252,18 @@ export const lancamentoSchema = z.object({
    * destaque e a descrição embaixo.
    */
   apelido: z.string().nullable(),
+  /**
+   * Compra repassada a você no cartão de **outro membro da casa**.
+   *
+   * A tela junta essas linhas numa só por cartão e fatura — "sua parte no cartão de Fulano" —
+   * e abre o detalhe ao tocar. Quem recebeu a visão total do titular vê como antes.
+   */
+  resumoDoCartao: z.boolean().default(false),
+  /**
+   * O titular não liberou o vencimento para você: `vencimento` vem no **dia 1º** do mês em que
+   * vence, só para a conta cair no mês certo, e a tela mostra o mês e não o dia.
+   */
+  vencimentoOculto: z.boolean().default(false),
 });
 
 /**
