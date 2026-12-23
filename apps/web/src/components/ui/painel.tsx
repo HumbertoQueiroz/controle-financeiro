@@ -1,6 +1,16 @@
 import { ArrowLeft, CaretDown, X } from '@phosphor-icons/react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
+
+/**
+ * Os painéis abertos, do de baixo para o de cima.
+ *
+ * Um painel pode abrir sobre outro (o cadastro de categoria sobre a escolha dela). O Esc
+ * fecha só o de cima, e a rolagem da página só volta quando o último fecha — sem a pilha,
+ * fechar o de cima destravava a página atrás do de baixo, e o Esc fechava os dois.
+ */
+const pilha: symbol[] = [];
 
 interface Props {
   aberto: boolean;
@@ -86,8 +96,11 @@ export function Painel({
   useEffect(() => {
     if (!aberto) return;
 
+    const eu = Symbol('painel');
+    pilha.push(eu);
+
     const aoTeclar = (evento: KeyboardEvent) => {
-      if (evento.key === 'Escape') aoFechar();
+      if (evento.key === 'Escape' && pilha.at(-1) === eu) aoFechar();
     };
 
     document.addEventListener('keydown', aoTeclar);
@@ -96,13 +109,16 @@ export function Painel({
 
     return () => {
       document.removeEventListener('keydown', aoTeclar);
-      document.body.style.overflow = '';
+      pilha.splice(pilha.indexOf(eu), 1);
+      if (pilha.length === 0) document.body.style.overflow = '';
     };
   }, [aberto, aoFechar]);
 
   if (!aberto) return null;
 
-  return (
+  // No `body`, e não onde o painel foi declarado: aberto de dentro de outro painel, ele
+  // ficaria preso à área de rolagem do de baixo.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
       <button
         type="button"
@@ -215,6 +231,7 @@ export function Painel({
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{rodape}</div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

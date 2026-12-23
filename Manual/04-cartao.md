@@ -261,7 +261,8 @@ As compras avulsas que ainda não estão nesta fatura. Para cada uma:
   linhas. Se você trocar a de alguma, o rótulo avisa **"difere do mês escolhido"**.
 - **Categoria** — em que se gastou. Opcional, e é aqui que vale a pena: duas semanas depois,
   "PG \*IFD" não diz nada a ninguém. Falta uma categoria? **+ Cadastrar categoria…** cria na
-  hora, com nome e cor (opcional), sem sair da tela e sem perder o que você já classificou.
+  hora: abre uma janela própria (tela cheia no celular) com nome e cor opcional, e ao salvar
+  a categoria já fica escolhida, sem perder o que você já classificou.
 
 Ao lado de **Quem paga** e de **Categoria** aparece um ponto com a cor de quem está
 escolhido — a mesma cor que você vê na fatura, no rateio e na lista de pessoas. É o que
