@@ -771,6 +771,46 @@ describe('achados do QA da família (rodada 1) — visão é só visão e valida
     expect(orcamento.json().saldoPrevisto).toBe('100.00');
   });
 
+  it('compra de fatura repassada a quem liberou a visão não vira conta a pagar minha', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    const fichaDoHumberto = await app.prisma.person.findFirstOrThrow({
+      where: { userId: humberto.usuario.id, spaceId: humberto.espaco.id },
+    });
+
+    // A cota de cartão da Ana com o Humberto, como o rateio da fatura grava.
+    await app.prisma.obligation.create({
+      data: {
+        description: 'Supermercado',
+        amount: '83.88',
+        dueDate: new Date(`${hoje}T12:00:00Z`),
+        debtorId: ana.ficha.id,
+        creditorId: fichaDoHumberto.id,
+        originType: 'CARD_ENTRY',
+        originId: 'cota-de-teste',
+        paymentMethod: 'CREDIT_CARD',
+      },
+    });
+    await liberar(ana.headers, humberto.usuario.id);
+
+    const pagar = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: { cookie: humberto.cookie },
+    });
+    expect(pagar.json().map((l: { descricao: string }) => l.descricao)).not.toContain(
+      'Supermercado',
+    );
+
+    // Para a Ana, que deve, continua sendo conta a pagar.
+    const daAna = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers: ana.headers,
+    });
+    expect(daAna.json().map((l: { descricao: string }) => l.descricao)).toContain('Supermercado');
+  });
+
   it('a liberação de visão não deixa editar, excluir nem dar baixa (EXP-008)', async () => {
     const humberto = await dono();
     const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
@@ -1857,5 +1897,197 @@ describe('achados do QA da família (rodada 2)', () => {
     });
 
     expect(resposta.statusCode).toBe(400);
+  });
+});
+
+describe('resumo do cartão para o familiar', () => {
+  const mes = new Date().toISOString().slice(0, 7);
+
+  /** Uma compra no cartão do titular com a cota inteira de outra ficha, como o rateio grava. */
+  async function compraRepassada(
+    titular: Awaited<ReturnType<typeof dono>>,
+    devedora: { id: string },
+  ) {
+    const fichaDoTitular = await app.prisma.person.findFirstOrThrow({
+      where: { userId: titular.usuario.id, spaceId: titular.espaco.id },
+    });
+    const cartao = await app.prisma.creditCard.create({
+      data: {
+        ownerUserId: titular.usuario.id,
+        spaceId: titular.espaco.id,
+        name: 'Nubank',
+        closingDay: 10,
+        dueDay: 20,
+        creditLimit: '5000.00',
+      },
+    });
+    const fatura = await app.prisma.invoice.create({
+      data: {
+        cardId: cartao.id,
+        referenceMonth: mes,
+        closingDate: new Date(`${mes}-10T00:00:00Z`),
+        dueDate: new Date(`${mes}-20T00:00:00Z`),
+      },
+    });
+    const compra = await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: fatura.id,
+        date: new Date(`${mes}-02T00:00:00Z`),
+        description: 'Farmácia',
+        amount: '83.88',
+        dedupeHash: 'farmacia',
+      },
+    });
+    const cota = await app.prisma.entryShare.create({
+      data: { entryId: compra.id, personId: devedora.id, amount: '83.88' },
+    });
+    await app.prisma.obligation.create({
+      data: {
+        description: 'Farmácia',
+        amount: '83.88',
+        dueDate: fatura.dueDate,
+        debtorId: devedora.id,
+        creditorId: fichaDoTitular.id,
+        originType: 'CARD_ENTRY',
+        originId: cota.id,
+        paymentMethod: 'CREDIT_CARD',
+      },
+    });
+
+    return cartao;
+  }
+
+  async function aPagar(headers: Record<string, string>) {
+    const resposta = await app.inject({
+      method: 'GET',
+      url: '/lancamentos?direcao=PAYABLE&situacao=TODAS',
+      headers,
+    });
+    expect(resposta.statusCode).toBe(200);
+
+    return resposta.json().find((l: { descricao: string }) => l.descricao === 'Farmácia');
+  }
+
+  async function queUso(headers: Record<string, string>) {
+    const resposta = await app.inject({ method: 'GET', url: '/cartoes/que-uso', headers });
+    expect(resposta.statusCode).toBe(200);
+
+    return resposta.json();
+  }
+
+  it('sem liberação, o membro não recebe vencimento nem limite', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+
+    const compra = await aPagar(ana.headers);
+    expect(compra).toMatchObject({ resumoDoCartao: true, vencimentoOculto: true });
+    // O dia nem chega ao navegador: só o mês, no dia 1º.
+    expect(compra.vencimento).toBe(`${mes}-01T00:00:00.000Z`);
+
+    expect(await queUso(ana.headers)).toEqual([
+      expect.objectContaining({
+        nome: 'Nubank',
+        titular: 'Humberto',
+        suaParte: '83.88',
+        vencimento: null,
+        disponivel: null,
+      }),
+    ]);
+  });
+
+  it('com cada liberação, o membro recebe o vencimento e o limite', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    const cartao = await compraRepassada(humberto, ana.ficha);
+    const liberar = (verVencimento: boolean, verLimite: boolean) =>
+      app.inject({
+        method: 'PUT',
+        url: `/cartoes/${cartao.id}/acessos/${ana.usuario.id}`,
+        headers: { cookie: humberto.cookie },
+        payload: { verVencimento, verLimite },
+      });
+
+    expect((await liberar(true, false)).statusCode).toBe(200);
+    const compra = await aPagar(ana.headers);
+    expect(compra).toMatchObject({ resumoDoCartao: true, vencimentoOculto: false });
+    expect(compra.vencimento).toBe(`${mes}-20T00:00:00.000Z`);
+    expect((await queUso(ana.headers))[0]).toMatchObject({ disponivel: null });
+    expect((await queUso(ana.headers))[0].vencimento).toBe(`${mes}-20T00:00:00.000Z`);
+
+    expect((await liberar(false, true)).statusCode).toBe(200);
+    expect((await aPagar(ana.headers)).vencimentoOculto).toBe(true);
+    expect((await queUso(ana.headers))[0]).toMatchObject({
+      vencimento: null,
+      disponivel: '4916.12',
+    });
+
+    // O titular vê na edição do cartão o que liberou.
+    const acessos = await app.inject({
+      method: 'GET',
+      url: `/cartoes/${cartao.id}/acessos`,
+      headers: { cookie: humberto.cookie },
+    });
+    expect(acessos.json()).toEqual([
+      expect.objectContaining({ usuarioId: ana.usuario.id, verVencimento: false, verLimite: true }),
+    ]);
+  });
+
+  it('quem recebeu a visão total do titular continua vendo a compra como antes', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+    await app.inject({
+      method: 'POST',
+      url: '/familia/visao',
+      headers: { cookie: humberto.cookie },
+      payload: { usuarioId: ana.usuario.id },
+    });
+
+    expect(await aPagar(ana.headers)).toMatchObject({
+      resumoDoCartao: false,
+      vencimentoOculto: false,
+      vencimento: `${mes}-20T00:00:00.000Z`,
+    });
+  });
+
+  it('o amigo de fora da casa vê a compra como sempre viu', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+    await app.inject({
+      method: 'DELETE',
+      url: `/familia/membros/${ana.usuario.id}`,
+      headers: { cookie: humberto.cookie },
+    });
+
+    // Sem `x-espaco`: a Ana cai na casa padrão dela, onde aparecem as fichas de fora.
+    expect(await aPagar({ cookie: ana.cookie })).toMatchObject({
+      resumoDoCartao: false,
+      vencimentoOculto: false,
+      vencimento: `${mes}-20T00:00:00.000Z`,
+    });
+  });
+
+  it('só o titular libera ou consulta o que cada membro vê do cartão', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    const cartao = await compraRepassada(humberto, ana.ficha);
+
+    const mudar = await app.inject({
+      method: 'PUT',
+      url: `/cartoes/${cartao.id}/acessos/${ana.usuario.id}`,
+      headers: ana.headers,
+      payload: { verVencimento: true, verLimite: true },
+    });
+    const consultar = await app.inject({
+      method: 'GET',
+      url: `/cartoes/${cartao.id}/acessos`,
+      headers: ana.headers,
+    });
+
+    expect(mudar.statusCode).toBe(404);
+    expect(consultar.statusCode).toBe(404);
+    expect(await app.prisma.cardAccess.count()).toBe(0);
   });
 });

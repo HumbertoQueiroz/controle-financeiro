@@ -29,6 +29,7 @@ import {
   registrarPagamento,
 } from './pagamentos.service.js';
 import { travarParaPagamento } from '../../lib/travas.js';
+import { aplicarResumoDoFamiliar } from './resumo-do-familiar.js';
 
 /** Exportado para o fechamento por participante montar a mesma saída de lançamento. */
 export const CAMPOS = {
@@ -510,6 +511,9 @@ export function paraSaida(
     cartaoCor: origem?.cartaoCor ?? null,
     mesDaFatura: origem?.mesDaFatura ?? null,
     apelido: origem?.apelido ?? null,
+    // Decididos por `aplicarResumoDoFamiliar`, que conhece o cartão e as liberações.
+    resumoDoCartao: false,
+    vencimentoOculto: false,
   };
 }
 
@@ -570,7 +574,14 @@ async function saidaParaQuemPede(
     decisorasPara(prisma, ctx),
   ]);
 
-  return paraSaida(obrigacao, idsDasFichas, undefined, deEscrita, ctx.userId, decisoras);
+  // Com as origens: sem elas a compra perde o cartão, e o resumo do familiar não teria como
+  // esconder o vencimento na resposta de um pagamento declarado.
+  const origens = await origensNoCartao(prisma, [obrigacao]);
+  const [saida] = await aplicarResumoDoFamiliar(prisma, ctx, [
+    paraSaida(obrigacao, idsDasFichas, origens, deEscrita, ctx.userId, decisoras),
+  ]);
+
+  return saida!;
 }
 
 /** `fichasQueDecidemPedidos`, vazio para quem nem pode pedir (o leitor). */
@@ -631,14 +642,25 @@ export async function listar(
   },
 ) {
   const visiveis = await fichasDoUsuario(prisma, ctx);
-  const idsDasFichas = filtro.soDoUsuario
-    ? (
-        await prisma.person.findMany({
-          where: { id: { in: visiveis }, userId: ctx.userId },
-          select: { id: true },
-        })
-      ).map((ficha) => ficha.id)
-    : visiveis;
+  const proprias = (
+    await prisma.person.findMany({
+      where: { id: { in: visiveis }, userId: ctx.userId },
+      select: { id: true },
+    })
+  ).map((ficha) => ficha.id);
+  const idsDasFichas = filtro.soDoUsuario ? proprias : visiveis;
+
+  /**
+   * Compra de fatura só é conta a pagar de quem a deve pela **própria** ficha.
+   *
+   * Linha de fatura é da fatura: para o dono do cartão, o que vai para A pagar é a fatura
+   * com o total. A compra repassada a outro membro aparecia ali uma a uma quando esse
+   * membro liberava a visão total — a dívida dele com você, listada como conta sua.
+   */
+  const semCompraAlheia: Prisma.ObligationWhereInput =
+    filtro.direcao === 'PAYABLE'
+      ? { OR: [{ originType: { not: 'CARD_ENTRY' } }, { debtorId: { in: proprias } }] }
+      : {};
 
   const periodo = filtro.mes
     ? {
@@ -674,7 +696,7 @@ export async function listar(
       ...(filtro.direcao === 'RECEIVABLE'
         ? { creditorId: { in: idsDasFichas } }
         : { debtorId: { in: idsDasFichas } }),
-      ...recorteDeData,
+      AND: [recorteDeData, semCompraAlheia],
       ...(filtro.situacao === 'ABERTAS' ? { status: { in: ['OPEN', 'PARTIAL'] } } : {}),
       ...(filtro.situacao === 'BAIXADAS' ? { status: 'SETTLED' } : {}),
       // Os dois recortes que o dashboard usa para abrir "a lista deste número". Sem eles,
@@ -697,8 +719,12 @@ export async function listar(
     decisorasPara(prisma, ctx),
   ]);
 
-  return obrigacoes.map((obrigacao) =>
-    paraSaida(obrigacao, idsDasFichas, origens, deEscrita, ctx.userId, decisoras),
+  return aplicarResumoDoFamiliar(
+    prisma,
+    ctx,
+    obrigacoes.map((obrigacao) =>
+      paraSaida(obrigacao, idsDasFichas, origens, deEscrita, ctx.userId, decisoras),
+    ),
   );
 }
 

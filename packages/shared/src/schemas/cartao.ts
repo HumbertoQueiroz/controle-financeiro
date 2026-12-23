@@ -264,3 +264,49 @@ export type ObservarLancamento = z.infer<typeof observarLancamentoSchema>;
 export type CategorizarLancamento = z.infer<typeof categorizarLancamentoSchema>;
 export type CotaDoLancamento = z.infer<typeof cotaDoLancamentoSchema>;
 export type RatearLancamento = z.infer<typeof ratearLancamentoSchema>;
+
+/**
+ * O que um membro da casa vê do cartão de outro membro: liberação do titular, por pessoa.
+ *
+ * Sem liberação, quem tem compra repassada no cartão vê só o nome dele e a própria parte.
+ */
+export const acessoAoCartaoSchema = z.object({
+  usuarioId: z.string().uuid(),
+  nome: z.string(),
+  cor: z.string().nullable(),
+  verVencimento: z.boolean(),
+  verLimite: z.boolean(),
+});
+
+export type AcessoAoCartao = z.infer<typeof acessoAoCartaoSchema>;
+
+export const atualizarAcessoAoCartaoSchema = z.object({
+  verVencimento: z.boolean(),
+  verLimite: z.boolean(),
+});
+
+export type AtualizarAcessoAoCartao = z.infer<typeof atualizarAcessoAoCartaoSchema>;
+
+/**
+ * Um cartão de outro membro em que você tem compra: o resumo que o familiar vê.
+ *
+ * `vencimento` e `disponivel` vêm nulos quando o titular não liberou — o servidor nem os
+ * manda, para não depender da tela esconder.
+ */
+export const cartaoQueUsoSchema = z.object({
+  id: z.string().uuid(),
+  nome: z.string(),
+  cor: z.string().nullable(),
+  /** O titular, com o nome da conta dele. */
+  titular: z.string(),
+  /** A sua parte ainda em aberto, somando as faturas. */
+  suaParte: z.string(),
+  /** O próximo vencimento de uma compra sua em aberto, se liberado. */
+  vencimento: z.date().nullable(),
+  /** O limite disponível do cartão, se liberado (e se o titular cadastrou o limite). */
+  disponivel: z.string().nullable(),
+  verVencimento: z.boolean(),
+  verLimite: z.boolean(),
+});
+
+export type CartaoQueUso = z.infer<typeof cartaoQueUsoSchema>;

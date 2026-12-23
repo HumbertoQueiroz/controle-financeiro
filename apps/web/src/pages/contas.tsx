@@ -12,7 +12,7 @@ import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Ficha } from '@/components/ui/ficha';
 import { Valor } from '@/components/ui/valor';
-import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
+import { ListaComResumoDoCartao } from '@/features/lancamentos/lista-com-resumo-do-cartao';
 import { PainelDeLancamento } from '@/features/lancamentos/painel-de-lancamento';
 import { usePapel } from '@/features/espaco/use-espaco';
 
@@ -199,7 +199,7 @@ export function Contas({ direcao }: { direcao: Direcao }) {
             <Valor valor={totalAtrasado} tom="negativo" />
           </div>
 
-          <ListaDeLancamentos itens={atrasados} />
+          <ListaComResumoDoCartao itens={atrasados} />
         </div>
       )}
 
@@ -211,7 +211,7 @@ export function Contas({ direcao }: { direcao: Direcao }) {
             <p className="text-sm font-medium text-texto-suave">{comMaiuscula(formatarMes(mes))}</p>
           )}
 
-          <ListaDeLancamentos itens={doMesAberto} />
+          <ListaComResumoDoCartao itens={doMesAberto} />
         </div>
       )}
 

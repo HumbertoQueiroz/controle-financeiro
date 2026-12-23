@@ -299,6 +299,7 @@ model User {
   agendasDeFechamento SettlementSchedule[]
   avisosLidos         NoticeRead[]
   fornecedores        Merchant[]
+  acessosACartoes     CardAccess[]
 
   @@index([email])
 }
@@ -664,9 +665,32 @@ model CreditCard {
   imports      ImportBatch[]
   installments Installment[]
   recurrences  Recurrence[]
+  acessos      CardAccess[]
 
   @@index([ownerUserId])
   @@index([spaceId])
+}
+
+/// O que um membro da casa vê do cartão de outro, além da parte dele.
+///
+/// Quem tem compra repassada no cartão de outro membro vê só o resumo: o nome do cartão e o
+/// quanto é dele. Vencimento e limite disponível são do titular, e ele libera à mão, pessoa
+/// a pessoa. Sem linha aqui, os dois ficam ocultos — o padrão é o restritivo.
+model CardAccess {
+  id          String  @id @default(uuid())
+  cardId      String
+  userId      String
+  showDueDate Boolean @default(false)
+  showLimit   Boolean @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  card CreditCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  user User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([cardId, userId])
+  @@index([userId])
 }
 
 model Invoice {

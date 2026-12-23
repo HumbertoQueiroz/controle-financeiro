@@ -62,6 +62,24 @@ para o dono ou editor, que nesse lançamento não editam.
 
 Logo abaixo aparece quem liberou a visão para você.
 
+### Compras no cartão de outra pessoa da casa
+
+Quando alguém da casa repassa para você uma compra feita no cartão dele, você vê **o
+resumo**, e não a fatura dele:
+
+- em **Contas a pagar**, uma linha por cartão e fatura — "Nubank de Humberto · sua parte na
+  fatura de janeiro" — com o total das suas compras. Toque nela para ver cada compra, com o
+  nome da loja e o valor, e declarar o pagamento de cada uma. O pagamento fica pendente até
+  o titular do cartão confirmar;
+- em **Cartões**, a seção **Cartões que você usa**, com o nome do cartão e quanto da sua
+  parte está em aberto.
+
+O **vencimento** e o **limite disponível** são do titular do cartão, e só aparecem se ele
+liberar para você. Sem a liberação, a conta aparece no mês em que vence, sem o dia.
+
+Quem recebeu a visão total do titular continua vendo tudo, como antes. E quem não é da casa
+— o amigo de fora com quem você dividiu uma compra — também vê como sempre viu.
+
 ## Convidar alguém
 
 Só o dono convida. Em **Convidar para a casa**:

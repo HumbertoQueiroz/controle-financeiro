@@ -929,3 +929,166 @@ export async function fecharFatura(prisma: PrismaClient, faturaId: string, ctx: 
 
   return { ok: true };
 }
+
+/**
+ * Quem da casa pode receber a liberação do cartão, e o que já recebeu.
+ *
+ * Todos os outros membros, e não só quem já tem compra repassada: liberar antes da primeira
+ * compra é o caso de quem entrega o cartão adicional no mesmo dia. Só o titular consulta.
+ */
+export async function listarAcessos(prisma: PrismaClient, cartaoId: string, ctx: Contexto) {
+  const cartao = await carregarCartaoDoDono(prisma, cartaoId, ctx, 'escrita');
+
+  const [membros, acessos] = await Promise.all([
+    prisma.member.findMany({
+      where: { spaceId: cartao.spaceId, userId: { not: cartao.ownerUserId } },
+      select: { userId: true },
+    }),
+    prisma.cardAccess.findMany({ where: { cardId: cartao.id } }),
+  ]);
+
+  const fichas = await prisma.person.findMany({
+    where: { spaceId: cartao.spaceId, userId: { in: membros.map((membro) => membro.userId) } },
+    select: { color: true, ...CAMPOS_DO_NOME },
+  });
+
+  const porUsuario = new Map(acessos.map((acesso) => [acesso.userId, acesso]));
+
+  return fichas
+    .map((ficha) => ({
+      usuarioId: ficha.userId!,
+      nome: nomeDaFicha(ficha, ctx.userId),
+      cor: ficha.color,
+      verVencimento: porUsuario.get(ficha.userId!)?.showDueDate ?? false,
+      verLimite: porUsuario.get(ficha.userId!)?.showLimit ?? false,
+    }))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+/** O titular libera, ou recolhe, o vencimento e o limite do cartão para um membro. */
+export async function atualizarAcesso(
+  prisma: PrismaClient,
+  cartaoId: string,
+  usuarioId: string,
+  ctx: Contexto,
+  dados: { verVencimento: boolean; verLimite: boolean },
+) {
+  const cartao = await carregarCartaoDoDono(prisma, cartaoId, ctx, 'escrita');
+
+  // Só membro da casa do cartão: liberar para qualquer id deixaria um titular expor o cartão
+  // a quem nem está na família.
+  const membro = await prisma.member.findFirst({
+    where: { spaceId: cartao.spaceId, userId: usuarioId },
+    select: { userId: true },
+  });
+
+  if (!membro || usuarioId === cartao.ownerUserId) {
+    throw new ErroNaoEncontrado('Membro não encontrado');
+  }
+
+  await prisma.cardAccess.upsert({
+    where: { cardId_userId: { cardId: cartao.id, userId: usuarioId } },
+    create: {
+      cardId: cartao.id,
+      userId: usuarioId,
+      showDueDate: dados.verVencimento,
+      showLimit: dados.verLimite,
+    },
+    update: { showDueDate: dados.verVencimento, showLimit: dados.verLimite },
+  });
+
+  return (await listarAcessos(prisma, cartaoId, ctx)).find((item) => item.usuarioId === usuarioId)!;
+}
+
+/**
+ * Os cartões de outros membros da casa em que você tem compra em aberto: o resumo do familiar.
+ *
+ * Nome do cartão, titular e a sua parte. Vencimento e limite disponível só saem com a
+ * liberação do titular para você — e saem nulos sem ela, para não depender da tela.
+ */
+export async function listarCartoesQueUso(prisma: PrismaClient, ctx: Contexto) {
+  const ficha = await prisma.person.findFirst({
+    where: { userId: ctx.userId, spaceId: ctx.espacoId },
+    select: { id: true },
+  });
+
+  if (!ficha) return [];
+
+  const minhas = await prisma.obligation.findMany({
+    where: {
+      debtorId: ficha.id,
+      originType: 'CARD_ENTRY',
+      status: { in: ['OPEN', 'PARTIAL'] },
+    },
+    select: { originId: true, amount: true, settledAmount: true, dueDate: true },
+  });
+
+  if (minhas.length === 0) return [];
+
+  const cotas = await prisma.entryShare.findMany({
+    where: { id: { in: minhas.map((item) => item.originId!).filter(Boolean) } },
+    select: { id: true, entry: { select: { invoice: { select: { cardId: true } } } } },
+  });
+  const cartaoDaCota = new Map(cotas.map((cota) => [cota.id, cota.entry.invoice.cardId]));
+
+  const cartoes = await prisma.creditCard.findMany({
+    where: {
+      id: { in: [...new Set(cartaoDaCota.values())] },
+      spaceId: ctx.espacoId,
+      ownerUserId: { not: ctx.userId },
+    },
+    include: { acessos: { where: { userId: ctx.userId } } },
+  });
+
+  if (cartoes.length === 0) return [];
+
+  const [uso, titulares] = await Promise.all([
+    usoDosCartoes(
+      prisma,
+      cartoes.map((cartao) => cartao.id),
+    ),
+    prisma.person.findMany({
+      where: {
+        spaceId: ctx.espacoId,
+        userId: { in: cartoes.map((cartao) => cartao.ownerUserId) },
+      },
+      select: CAMPOS_DO_NOME,
+    }),
+  ]);
+
+  const nomeDoTitular = new Map(
+    titulares.map((titular) => [titular.userId, nomeDaFicha(titular, ctx.userId)]),
+  );
+
+  return cartoes.map((cartao) => {
+    const acesso = cartao.acessos[0];
+    const doCartao = minhas.filter(
+      (item) => item.originId && cartaoDaCota.get(item.originId) === cartao.id,
+    );
+    const suaParte = somarCentavos(
+      doCartao.map(
+        (item) =>
+          paraCentavos(item.amount.toString()) - paraCentavos(item.settledAmount.toString()),
+      ),
+    );
+    const vencimento = doCartao
+      .map((item) => item.dueDate)
+      .reduce<Date | null>((menor, data) => (!menor || data < menor ? data : menor), null);
+    const limite = cartao.creditLimit ? paraCentavos(cartao.creditLimit.toString()) : null;
+
+    return {
+      id: cartao.id,
+      nome: cartao.name,
+      cor: cartao.color,
+      titular: nomeDoTitular.get(cartao.ownerUserId) ?? 'Titular',
+      suaParte: deCentavos(suaParte),
+      vencimento: acesso?.showDueDate ? vencimento : null,
+      disponivel:
+        acesso?.showLimit && limite !== null
+          ? deCentavos(limite - (uso.get(cartao.id)?.usado ?? 0))
+          : null,
+      verVencimento: acesso?.showDueDate ?? false,
+      verLimite: acesso?.showLimit ?? false,
+    };
+  });
+}

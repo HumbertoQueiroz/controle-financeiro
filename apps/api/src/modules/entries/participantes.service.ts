@@ -19,6 +19,7 @@ import {
 } from './entries.service.js';
 import { paraSaidaDaAgenda } from './agenda.service.js';
 import { travarParaPagamento } from '../../lib/travas.js';
+import { aplicarResumoDoFamiliar } from './resumo-do-familiar.js';
 import { confirmarPagamento, registrarPagamento } from './pagamentos.service.js';
 
 /**
@@ -277,11 +278,16 @@ export async function obterDadosFechamento(
     fichasPara(prisma, ctx, 'escrita'),
     decisorasPara(prisma, ctx),
   ]);
-  const lancamentos = obrigacoes.map((obrigacao) => ({
-    ...paraSaida(obrigacao, minhasFichas, origens, deEscrita, ctx.userId, decisoras),
-    aguardandoConfirmacao: aguardaConfirmacao(obrigacao, ctx.userId),
-    restanteNoAcerto: deCentavos(restanteNoAcertoEmCentavos(obrigacao)),
-  }));
+  // O familiar vê o detalhe do acerto, mas o vencimento do cartão alheio continua do titular.
+  const lancamentos = await aplicarResumoDoFamiliar(
+    prisma,
+    ctx,
+    obrigacoes.map((obrigacao) => ({
+      ...paraSaida(obrigacao, minhasFichas, origens, deEscrita, ctx.userId, decisoras),
+      aguardandoConfirmacao: aguardaConfirmacao(obrigacao, ctx.userId),
+      restanteNoAcerto: deCentavos(restanteNoAcertoEmCentavos(obrigacao)),
+    })),
+  );
   const aReceber = lancamentos.filter((item) => item.direcao === 'RECEIVABLE');
   const aPagar = lancamentos.filter((item) => item.direcao === 'PAYABLE');
 
