@@ -728,6 +728,62 @@ export async function listar(
   );
 }
 
+/**
+ * As suas compras no cartão de outro membro da casa: a fatura dele, só com o que é seu.
+ *
+ * É o detalhe que o familiar abre a partir de "Cartões que você usa". Vem como lançamento
+ * comum — categoria, pagamentos, baixa —, porque a cota é dívida sua e você a classifica e
+ * paga como qualquer outra. As compras dos outros nem entram na consulta: o filtro é a
+ * **sua** ficha como devedora, e não o cartão.
+ */
+export async function listarComprasNoCartao(prisma: PrismaClient, ctx: Contexto, cartaoId: string) {
+  const [ficha, cartao] = await Promise.all([
+    prisma.person.findFirst({
+      where: { userId: ctx.userId, spaceId: ctx.espacoId },
+      select: { id: true },
+    }),
+    prisma.creditCard.findFirst({
+      where: { id: cartaoId, spaceId: ctx.espacoId, ownerUserId: { not: ctx.userId } },
+      select: { id: true },
+    }),
+  ]);
+
+  if (!ficha || !cartao) {
+    throw new ErroNaoEncontrado('Cartão não encontrado');
+  }
+
+  const cotas = await prisma.entryShare.findMany({
+    where: { personId: ficha.id, entry: { invoice: { cardId: cartao.id } } },
+    select: { id: true },
+  });
+
+  const obrigacoes = await prisma.obligation.findMany({
+    where: {
+      originType: 'CARD_ENTRY',
+      originId: { in: cotas.map((cota) => cota.id) },
+      debtorId: ficha.id,
+      NOT: { status: 'CANCELLED' },
+    },
+    select: CAMPOS,
+    orderBy: [{ dueDate: 'desc' }, { description: 'asc' }],
+  });
+
+  const idsDasFichas = [ficha.id];
+  const [origens, deEscrita, decisoras] = await Promise.all([
+    origensNoCartao(prisma, obrigacoes),
+    fichasPara(prisma, ctx, 'escrita'),
+    decisorasPara(prisma, ctx),
+  ]);
+
+  return aplicarResumoDoFamiliar(
+    prisma,
+    ctx,
+    obrigacoes.map((obrigacao) =>
+      paraSaida(obrigacao, idsDasFichas, origens, deEscrita, ctx.userId, decisoras),
+    ),
+  );
+}
+
 export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarLancamento) {
   const ficha = await fichaDoUsuario(prisma, ctx);
 

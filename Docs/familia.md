@@ -184,11 +184,12 @@ Qualquer membro pode **sair** da casa e **liberar a própria visão**.
 
 ### Cartão de outro membro
 
-| Rota                                  | Papel   | O que faz                                                                                                                     |
-| ------------------------------------- | ------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `GET /cartoes/que-uso`                | leitor  | Cartões de outros membros em que você tem compra em aberto: nome, titular, sua parte; vencimento e disponível só se liberados |
-| `GET /cartoes/:id/acessos`            | titular | Os outros membros da casa e o que cada um vê do cartão                                                                        |
-| `PUT /cartoes/:id/acessos/:usuarioId` | titular | Liberar ou recolher `verVencimento` e `verLimite` para um membro                                                              |
+| Rota                                  | Papel   | O que faz                                                                                                                                                          |
+| ------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /cartoes/que-uso`                | leitor  | Cartões de outros membros em que você tem compra em aberto: nome, titular, sua parte; vencimento e disponível só se liberados                                      |
+| `GET /cartoes/que-uso/:id/compras`    | leitor  | As suas compras nesse cartão, como lançamentos seus (categoria, pagamentos, baixa). Filtra pela sua ficha devedora; 404 para o titular e para cartão de outra casa |
+| `GET /cartoes/:id/acessos`            | titular | Os outros membros da casa e o que cada um vê do cartão                                                                                                             |
+| `PUT /cartoes/:id/acessos/:usuarioId` | titular | Liberar ou recolher `verVencimento` e `verLimite` para um membro                                                                                                   |
 
 ### Convite
 

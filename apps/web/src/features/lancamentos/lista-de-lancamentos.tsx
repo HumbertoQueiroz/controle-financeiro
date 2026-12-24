@@ -6,6 +6,7 @@ import {
   Eye,
   PencilSimple,
   Receipt,
+  Tag,
   Trash,
 } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
@@ -28,6 +29,7 @@ import {
 } from '@/features/lancamentos/acoes-do-lancamento';
 import { usePapel } from '@/features/espaco/use-espaco';
 import { textoDoVencimento } from './vencimento';
+import { SeletorDeCategoria } from '@/features/categorias/seletor-de-categoria';
 import { useLancamentosComPedidoPendente } from '@/features/espaco/use-solicitacoes';
 
 const ROTULO_DA_ORIGEM: Record<Lancamento['origem'], string> = {
@@ -52,7 +54,18 @@ function erroDa(mutacao: { isError: boolean; error: unknown }, padrao: string) {
   return mutacao.error instanceof Error ? mutacao.error.message : padrao;
 }
 
-export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
+export function ListaDeLancamentos({
+  itens,
+  classificavel = false,
+}: {
+  itens: Lancamento[];
+  /**
+   * Mostra o botão de categoria em cada lançamento que é seu. Ligado onde a categoria é o
+   * que se veio fazer — as compras no cartão de outro membro, que não têm outra tela de
+   * classificação além desta.
+   */
+  classificavel?: boolean;
+}) {
   const clienteDeQuery = useQueryClient();
   // Leitor e colaborador veem a lista igual, mas sem os botões que a API recusaria; o
   // colaborador ganha o "Pedir alteração" no lugar do "Editar". O lançamento só de leitura
@@ -65,6 +78,7 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
     null,
   );
   const [adiando, setAdiando] = useState<Lancamento | null>(null);
+  const [classificando, setClassificando] = useState<Lancamento | null>(null);
   const [estornando, setEstornando] = useState<Lancamento | null>(null);
   const [excluindo, setExcluindo] = useState<Lancamento | null>(null);
   const [removendoPagamento, setRemovendoPagamento] = useState<{
@@ -90,6 +104,15 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
       clienteDeQuery.invalidateQueries({ queryKey: ['contas'] }),
       clienteDeQuery.invalidateQueries({ queryKey: ['avisos'] }),
     ]);
+
+  const classificar = useMutation({
+    mutationFn: ({ id, categoriaId }: { id: string; categoriaId: string | null }) =>
+      api.post('/classificar', { lancamentosIds: [id], categoriaId }),
+    onSuccess: async () => {
+      setClassificando(null);
+      await invalidar();
+    },
+  });
 
   const estornar = useMutation({
     mutationFn: (id: string) => api.delete(`/lancamentos/${id}/baixa`),
@@ -130,7 +153,9 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
           const acoes = acoesDoLancamento(item, papel);
           // Remover pagamento mora no painel de pagamentos, que já conta pelo histórico.
           const { removerPagamento: _, ...daLinha } = acoes;
-          const temBotao = Object.values(daLinha).some(Boolean) || item.pagamentos.length > 0;
+          const podeClassificar = classificavel && papel.podeEditar && !item.somenteLeitura;
+          const temBotao =
+            Object.values(daLinha).some(Boolean) || item.pagamentos.length > 0 || podeClassificar;
 
           return (
             <li key={item.id}>
@@ -285,6 +310,20 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
                       </Button>
                     )}
 
+                    {podeClassificar && (
+                      <Button
+                        variante="secundaria"
+                        tamanho="pequeno"
+                        onClick={() => {
+                          classificar.reset();
+                          setClassificando(item);
+                        }}
+                      >
+                        <Tag size={16} aria-hidden />
+                        {item.categoria ? 'Categoria' : 'Classificar'}
+                      </Button>
+                    )}
+
                     {acoes.darBaixa && (
                       <Button tamanho="pequeno" onClick={() => setBaixando(item)}>
                         <Check size={16} aria-hidden />
@@ -373,6 +412,26 @@ export function ListaDeLancamentos({ itens }: { itens: Lancamento[] }) {
           setRemovendoPagamento({ lancamento, pagamento });
         }}
       />
+
+      <Painel
+        aberto={classificando !== null}
+        aoFechar={() => setClassificando(null)}
+        titulo="Categoria do lançamento"
+        descricao={classificando?.descricao}
+      >
+        <SeletorDeCategoria
+          rotulo="Categoria"
+          valor={classificando?.categoriaId ?? null}
+          aoMudar={(categoriaId) =>
+            classificando && classificar.mutate({ id: classificando.id, categoriaId })
+          }
+        />
+        {classificar.isError && (
+          <p role="alert" className="text-sm text-negativo">
+            Não foi possível salvar a categoria.
+          </p>
+        )}
+      </Painel>
 
       {/* Montado só com o título em mão, e com `key` nele: os campos do formulário são não
           controlados, então é a montagem que carrega os valores — sem a chave, abrir o
