@@ -9,6 +9,7 @@ import {
   conviteDeEspacoCriadoSchema,
   conviteDeEspacoPublicoSchema,
   criarEspacoSchema,
+  contestarCompraSchema,
   criarSolicitacaoSchema,
   decidirSolicitacaoSchema,
   definirEspacoPadraoSchema,
@@ -179,6 +180,19 @@ export async function spacesRoutes(app: FastifyInstance) {
         reply
           .status(201)
           .send(await solicitacoes.criar(app.prisma, request.contexto!, request.body)),
+    );
+
+    // "Não fui eu" na compra do cartão de outro membro. Quem deve e tem a própria ficha aqui.
+    r.post(
+      '/solicitacoes/contestar',
+      {
+        config: { papel: 'COLLABORATOR' },
+        schema: { body: contestarCompraSchema, response: { 201: solicitacaoSchema } },
+      },
+      async (request, reply) =>
+        reply
+          .status(201)
+          .send(await solicitacoes.contestar(app.prisma, request.contexto!, request.body)),
     );
 
     r.post(

@@ -211,6 +211,16 @@ e a guarda de escrita são as dela. Por isso só decide quem está no lançament
 ficha: quem o vê só pela liberação de visão não o edita, e não aprova — nem o dono da casa. A proposta é validada de novo na aprovação — JSON
 vindo do banco não prova nada.
 
+**Contestação de compra ("Não fui eu").** Quem deve uma cota `CARD_ENTRY` no cartão de outro
+membro pede, por `POST /solicitacoes/contestar`, para tirá-la da conta dele. É um
+`ChangeRequest` com `changes = { contestacao: true }` e mensagem padrão "Não fui eu" — sem
+coluna nova. Só a própria cota, `OPEN` e sem pagamento (422 se já houve pagamento; 404 para a
+cota de outra pessoa); quem decide é o titular, credor da cota. Aprovar cancela a obrigação,
+apaga a cota e roda `sincronizarRateio` — o mesmo caminho de tirar alguém do rateio na fatura
+—, e a compra volta a ser só do titular. Se um pagamento entrou depois do pedido, a aprovação
+recusa (422) e o pedido volta a esperar. A saída do lançamento traz `podeContestar` e a da
+solicitação, `contestacao`.
+
 ## Front
 
 - `lib/api.ts` guarda o espaço escolhido em `localStorage` e manda `x-espaco` em toda chamada.

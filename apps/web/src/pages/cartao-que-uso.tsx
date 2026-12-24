@@ -3,21 +3,36 @@ import { useParams } from 'react-router-dom';
 import type { CartaoQueUso, Lancamento } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { comMaiuscula, formatarData, formatarMes } from '@/lib/utils';
+import { useParametroDaUrl } from '@/lib/url';
+import { deslocarMes, formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
+import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
 import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
 
+/** O mês em que a compra vence: o mesmo corte de contas a pagar. */
+function mesDoVencimento(item: Lancamento): string {
+  return String(item.vencimento).slice(0, 7);
+}
+
+function somaDoRestante(itens: Lancamento[]): string {
+  return deCentavos(somarCentavos(itens.map((item) => paraCentavos(item.restante))));
+}
+
 /**
- * O cartão de outro membro da casa, visto por quem usa: só as suas compras.
+ * O cartão de outro membro da casa, visto por quem usa: só as suas compras, mês a mês.
  *
- * Cada compra vem como lançamento seu — a cota é dívida sua —, com categoria, pagamentos e
- * baixa como em contas a pagar. As compras dos outros não chegam: a API filtra pela sua
- * ficha, não pelo cartão. Vencimento e limite só aparecem se o titular liberou.
+ * Igual ao cartão de quem é titular: abre no mês de trabalho e o número grande é o que você
+ * deve **neste mês**. Embaixo, menores, o que vem nos meses seguintes e o total em aberto.
+ * Trocar o mês troca o número e a lista.
+ *
+ * Cada compra vem como lançamento seu — a cota é dívida sua —, com categoria, pagamentos,
+ * baixa e o "Não fui eu". As compras dos outros não chegam: a API filtra pela sua ficha.
  */
 export function CartaoQueUsoPagina() {
   const { id = '' } = useParams();
+  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
 
   const cartoes = useQuery({
     queryKey: ['cartoes', 'que-uso'],
@@ -30,36 +45,42 @@ export function CartaoQueUsoPagina() {
   });
 
   const cartao = cartoes.data?.find((item) => item.id === id);
-
-  // Uma seção por fatura, a mais recente primeiro: é o mesmo corte da fatura do titular.
-  const porFatura = new Map<string, Lancamento[]>();
-  for (const item of compras.data ?? []) {
-    const mes = item.mesDaFatura ?? String(item.vencimento).slice(0, 7);
-    porFatura.set(mes, [...(porFatura.get(mes) ?? []), item]);
-  }
-  const faturas = [...porFatura.entries()].sort(([a], [b]) => b.localeCompare(a));
+  const todas = compras.data ?? [];
+  const emAberto = todas.filter((item) => item.status !== 'SETTLED');
+  const doMes = todas.filter((item) => mesDoVencimento(item) === mes);
+  const proximos = emAberto.filter((item) => mesDoVencimento(item) > mes);
 
   return (
     <>
       <TituloDaSecao
         titulo={cartao ? `${cartao.nome} de ${cartao.titular}` : 'Cartão'}
-        descricao="Só as suas compras neste cartão. Classifique e pague como as suas outras contas."
+        descricao="Só as suas compras neste cartão."
         voltar={{ para: '/app/cartoes', rotulo: 'Cartões' }}
       />
 
-      {cartao && (
+      <SeletorDeMes
+        mes={mes}
+        aoVoltar={() => setMes(deslocarMes(mes, -1))}
+        aoAvancar={() => setMes(deslocarMes(mes, 1))}
+      />
+
+      {compras.data && (
         <Cartao className="flex flex-col gap-1 p-4">
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-texto-suave">Sua parte em aberto</span>
-            <Valor valor={cartao.suaParte} />
-          </div>
-          {cartao.vencimento && (
+          <span className="text-sm text-texto-suave">Você deve em {formatarMes(mes)}</span>
+          <Valor valor={somaDoRestante(doMes)} tamanho="grande" />
+          <p className="flex flex-wrap items-center gap-x-1 text-sm text-texto-suave">
+            Próximos meses: <Valor valor={somaDoRestante(proximos)} />
+          </p>
+          <p className="flex flex-wrap items-center gap-x-1 text-xs text-texto-suave">
+            Total em aberto: <Valor valor={somaDoRestante(emAberto)} className="text-xs" />
+          </p>
+          {cartao?.vencimento && (
             <p className="text-xs text-texto-suave">
               Próximo vencimento: {formatarData(cartao.vencimento)}
             </p>
           )}
-          {cartao.disponivel !== null && (
-            <p className="flex items-center gap-1 text-xs text-texto-suave">
+          {cartao && cartao.disponivel !== null && (
+            <p className="flex flex-wrap items-center gap-x-1 text-xs text-texto-suave">
               Limite disponível do cartão: <Valor valor={cartao.disponivel} className="text-xs" />
             </p>
           )}
@@ -70,27 +91,14 @@ export function CartaoQueUsoPagina() {
       {compras.isError && (
         <Erro mensagem="Não foi possível carregar" aoTentarDeNovo={() => compras.refetch()} />
       )}
-      {compras.data?.length === 0 && (
+      {compras.data && doMes.length === 0 && (
         <Vazio
-          titulo="Nenhuma compra sua neste cartão"
-          descricao="Quando o titular repassar uma compra para você, ela aparece aqui."
+          titulo={`Nenhuma compra sua em ${formatarMes(mes)}`}
+          descricao="Use as setas para ver os outros meses."
         />
       )}
 
-      {faturas.map(([mes, itens]) => (
-        <section key={mes} className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="text-sm font-medium text-texto-suave">
-              Fatura de {comMaiuscula(formatarMes(mes))}
-            </h2>
-            <Valor
-              valor={deCentavos(somarCentavos(itens.map((item) => paraCentavos(item.valor))))}
-            />
-          </div>
-
-          <ListaDeLancamentos itens={itens} classificavel />
-        </section>
-      ))}
+      {doMes.length > 0 && <ListaDeLancamentos itens={doMes} classificavel />}
     </>
   );
 }
