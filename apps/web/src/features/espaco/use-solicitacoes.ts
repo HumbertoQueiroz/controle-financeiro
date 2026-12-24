@@ -13,13 +13,18 @@ export function useContagemDeSolicitacoes(): number {
   return data?.pendentes ?? 0;
 }
 
-/** Os lançamentos com pedido de alteração em aberto, para o selo na lista. */
-export function useLancamentosComPedidoPendente(): Set<string> {
+/**
+ * Os lançamentos com pedido em aberto, para o selo na lista: o valor diz se o pedido é a
+ * contestação de uma compra do cartão ("Não fui eu") ou uma proposta de alteração.
+ */
+export function useLancamentosComPedidoPendente(): Map<string, { contestacao: boolean }> {
   const { data } = useQuery({
     queryKey: ['solicitacoes', 'pendentes'],
     queryFn: () => api.get<Solicitacao[]>('/solicitacoes?pendentes=true'),
     staleTime: 60_000,
   });
 
-  return new Set(data?.map((item) => item.lancamentoId));
+  return new Map(
+    data?.map((item) => [item.lancamentoId, { contestacao: item.contestacao }] as const),
+  );
 }

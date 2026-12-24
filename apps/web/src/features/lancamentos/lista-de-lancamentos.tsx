@@ -7,6 +7,7 @@ import {
   PencilSimple,
   Receipt,
   Tag,
+  UserMinus,
   Trash,
 } from '@phosphor-icons/react';
 import { useState, type FormEvent } from 'react';
@@ -22,7 +23,10 @@ import { Cartao } from '@/components/ui/cartao';
 import { Painel } from '@/components/ui/painel';
 import { PainelDeConfirmacao } from '@/components/ui/painel-de-confirmacao';
 import { Valor } from '@/components/ui/valor';
-import { PainelDeLancamento } from '@/features/lancamentos/painel-de-lancamento';
+import {
+  CLASSE_DA_AREA_DE_TEXTO,
+  PainelDeLancamento,
+} from '@/features/lancamentos/painel-de-lancamento';
 import {
   acoesDoLancamento,
   podeRemoverPagamento,
@@ -79,6 +83,8 @@ export function ListaDeLancamentos({
   );
   const [adiando, setAdiando] = useState<Lancamento | null>(null);
   const [classificando, setClassificando] = useState<Lancamento | null>(null);
+  const [contestando, setContestando] = useState<Lancamento | null>(null);
+  const [motivo, setMotivo] = useState('');
   const [estornando, setEstornando] = useState<Lancamento | null>(null);
   const [excluindo, setExcluindo] = useState<Lancamento | null>(null);
   const [removendoPagamento, setRemovendoPagamento] = useState<{
@@ -111,6 +117,21 @@ export function ListaDeLancamentos({
     onSuccess: async () => {
       setClassificando(null);
       await invalidar();
+    },
+  });
+
+  const contestar = useMutation({
+    mutationFn: ({ id, mensagem }: { id: string; mensagem: string }) =>
+      api.post('/solicitacoes/contestar', {
+        lancamentoId: id,
+        ...(mensagem.trim() && { mensagem: mensagem.trim() }),
+      }),
+    onSuccess: async () => {
+      setContestando(null);
+      await Promise.all([
+        invalidar(),
+        clienteDeQuery.invalidateQueries({ queryKey: ['solicitacoes'] }),
+      ]);
     },
   });
 
@@ -154,8 +175,16 @@ export function ListaDeLancamentos({
           // Remover pagamento mora no painel de pagamentos, que já conta pelo histórico.
           const { removerPagamento: _, ...daLinha } = acoes;
           const podeClassificar = classificavel && papel.podeEditar && !item.somenteLeitura;
+          // Com a contestação já aberta, o botão sumiria de qualquer jeito com o 409.
+          const podeContestar =
+            item.podeContestar &&
+            (papel.podeEditar || papel.podePedirAlteracao) &&
+            !comPedido.has(item.id);
           const temBotao =
-            Object.values(daLinha).some(Boolean) || item.pagamentos.length > 0 || podeClassificar;
+            Object.values(daLinha).some(Boolean) ||
+            item.pagamentos.length > 0 ||
+            podeClassificar ||
+            podeContestar;
 
           return (
             <li key={item.id}>
@@ -271,7 +300,7 @@ export function ListaDeLancamentos({
                         de que alguém disse ter pagado e ninguém confirmou ainda. */}
                     {comPedido.has(item.id) && (
                       <span className="rounded-full bg-atencao-suave px-2 py-0.5 text-xs text-atencao">
-                        Alteração pendente
+                        {comPedido.get(item.id)?.contestacao ? 'Contestada' : 'Alteração pendente'}
                       </span>
                     )}
 
@@ -321,6 +350,21 @@ export function ListaDeLancamentos({
                       >
                         <Tag size={16} aria-hidden />
                         {item.categoria ? 'Categoria' : 'Classificar'}
+                      </Button>
+                    )}
+
+                    {podeContestar && (
+                      <Button
+                        variante="secundaria"
+                        tamanho="pequeno"
+                        onClick={() => {
+                          contestar.reset();
+                          setMotivo('');
+                          setContestando(item);
+                        }}
+                      >
+                        <UserMinus size={16} aria-hidden />
+                        Não fui eu
                       </Button>
                     )}
 
@@ -412,6 +456,58 @@ export function ListaDeLancamentos({
           setRemovendoPagamento({ lancamento, pagamento });
         }}
       />
+
+      <Painel
+        aberto={contestando !== null}
+        aoFechar={() => setContestando(null)}
+        titulo="Não fui eu"
+        descricao={
+          contestando ? `${contestando.descricao} · ${formatarValor(contestando.valor)}` : undefined
+        }
+        rodape={
+          <div className="flex gap-2">
+            <Button variante="secundaria" largura="cheia" onClick={() => setContestando(null)}>
+              Cancelar
+            </Button>
+            <Button
+              largura="cheia"
+              disabled={contestar.isPending}
+              onClick={() =>
+                contestando && contestar.mutate({ id: contestando.id, mensagem: motivo })
+              }
+            >
+              {contestar.isPending ? 'Enviando…' : 'Enviar'}
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-sm text-texto-suave">
+            {contestando?.contraparte ?? 'O titular do cartão'} recebe o pedido e decide. Se
+            aceitar, a compra sai da sua conta e volta para a fatura dele.
+          </p>
+          <Campo rotulo="Comentário (opcional)">
+            {(id) => (
+              <textarea
+                id={id}
+                rows={3}
+                maxLength={500}
+                value={motivo}
+                onChange={(evento) => setMotivo(evento.target.value)}
+                placeholder="Não reconheço esta compra"
+                className={CLASSE_DA_AREA_DE_TEXTO}
+              />
+            )}
+          </Campo>
+          {contestar.isError && (
+            <p role="alert" className="text-sm text-negativo">
+              {contestar.error instanceof Error
+                ? contestar.error.message
+                : 'Não foi possível enviar.'}
+            </p>
+          )}
+        </div>
+      </Painel>
 
       <Painel
         aberto={classificando !== null}

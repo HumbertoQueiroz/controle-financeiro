@@ -170,7 +170,7 @@ export function Solicitacoes() {
                       }
                     >
                       <Check size={16} aria-hidden />
-                      Aprovar e aplicar
+                      {item.contestacao ? 'Aceitar, a compra é minha' : 'Aprovar e aplicar'}
                     </Button>
                     <Button
                       variante="secundaria"
@@ -236,6 +236,14 @@ function CartaoDaSolicitacao({
       {/* `wrap-anywhere` em todo texto que veio de alguém: uma palavra longa sem espaço,
           numa descrição ou na mensagem, empurraria a página de lado no celular. */}
       <p className="text-sm text-texto wrap-anywhere">“{item.mensagem}”</p>
+
+      {/* A contestação não propõe campo nenhum: o que se decide é de quem é a compra. */}
+      {item.contestacao && (
+        <p className="text-xs text-texto-suave">
+          {item.minha ? 'Você disse' : `${item.pedidaPor} disse`} que não fez esta compra do cartão.
+          Aceitar tira a compra da conta de quem pediu, e ela volta a ser só do titular na fatura.
+        </p>
+      )}
 
       {campos.length > 0 && (
         <ul className="flex flex-col gap-1 text-xs text-texto-suave">

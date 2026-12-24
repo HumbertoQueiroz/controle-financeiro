@@ -1,5 +1,9 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { atualizarLancamentoSchema, type CriarSolicitacao } from '@controle/shared';
+import {
+  atualizarLancamentoSchema,
+  type ContestarCompra,
+  type CriarSolicitacao,
+} from '@controle/shared';
 import {
   fichasQueDecidemPedidos,
   fichasVisiveis,
@@ -8,6 +12,7 @@ import {
 } from '../../lib/contexto.js';
 import { ErroDeAcesso, ErroDeConflito, ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
 import { atualizar as atualizarLancamento } from '../entries/entries.service.js';
+import { cancelarCota, sincronizarRateio } from '../cards/faturas.service.js';
 
 /**
  * Solicitações de alteração: o caminho de quem vê um lançamento errado e não pode editá-lo.
@@ -63,6 +68,15 @@ function podeDecidir(
   return minhaFicha !== null && (debtorId === minhaFicha || creditorId === minhaFicha);
 }
 
+/** A contestação de compra grava só esta marca em `changes`: não há campo a editar. */
+function ehContestacao(changes: unknown): boolean {
+  return (
+    typeof changes === 'object' &&
+    changes !== null &&
+    (changes as Record<string, unknown>).contestacao === true
+  );
+}
+
 function paraSaida(
   solicitacao: SolicitacaoDoBanco,
   ctx: Contexto,
@@ -74,7 +88,10 @@ function paraSaida(
     lancamentoId: solicitacao.obligationId,
     lancamento: solicitacao.obligation.description,
     mensagem: solicitacao.message,
-    alteracoes: solicitacao.changes as Record<string, unknown>,
+    alteracoes: ehContestacao(solicitacao.changes)
+      ? {}
+      : (solicitacao.changes as Record<string, unknown>),
+    contestacao: ehContestacao(solicitacao.changes),
     situacao: solicitacao.status,
     pedidaPor: solicitacao.requestedBy.name,
     possoDecidir:
@@ -131,13 +148,33 @@ export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarSol
     );
   }
 
-  const criada = await prisma.$transaction(async (tx) => {
-    // Trava o lançamento: dois envios simultâneos passariam juntos pela checagem abaixo e
-    // criariam dois pedidos abertos iguais.
-    await tx.$queryRaw`SELECT id FROM "Obligation" WHERE id = ${obrigacao.id} FOR UPDATE`;
+  const criada = await gravarPedido(
+    prisma,
+    ctx,
+    obrigacao.id,
+    dados.mensagem,
+    dados.alteracoes as Prisma.InputJsonValue,
+  );
+
+  return paraSaida(criada, ctx, new Set(visiveis), null);
+}
+
+/**
+ * Grava o pedido com o lançamento travado: dois envios simultâneos passariam juntos pela
+ * checagem de pedido aberto e criariam dois iguais.
+ */
+async function gravarPedido(
+  prisma: PrismaClient,
+  ctx: Contexto,
+  obrigacaoId: string,
+  mensagem: string,
+  changes: Prisma.InputJsonValue,
+) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Obligation" WHERE id = ${obrigacaoId} FOR UPDATE`;
 
     const pendente = await tx.changeRequest.findFirst({
-      where: { obligationId: obrigacao.id, requestedById: ctx.userId, status: 'PENDING' },
+      where: { obligationId: obrigacaoId, requestedById: ctx.userId, status: 'PENDING' },
       select: { id: true },
     });
 
@@ -148,16 +185,103 @@ export async function criar(prisma: PrismaClient, ctx: Contexto, dados: CriarSol
     return tx.changeRequest.create({
       data: {
         spaceId: ctx.espacoId,
-        obligationId: obrigacao.id,
+        obligationId: obrigacaoId,
         requestedById: ctx.userId,
-        message: dados.mensagem,
-        changes: dados.alteracoes as Prisma.InputJsonValue,
+        message: mensagem,
+        changes,
       },
       select: CAMPOS,
     });
   });
+}
 
-  return paraSaida(criada, ctx, new Set(visiveis), null);
+/**
+ * "Não fui eu": contestar uma compra repassada a você no cartão de outro membro da casa.
+ *
+ * Só a sua própria cota, ainda sem pagamento — contestar o que já foi pago misturaria
+ * estorno com contestação. Quem decide é o titular do cartão, credor da cota; aceitar tira a
+ * compra da sua conta e ela volta a ser só dele na fatura (`aprovar`).
+ */
+export async function contestar(prisma: PrismaClient, ctx: Contexto, dados: ContestarCompra) {
+  const ficha = await prisma.person.findUnique({
+    where: { spaceId_userId: { spaceId: ctx.espacoId, userId: ctx.userId } },
+    select: { id: true },
+  });
+
+  const obrigacao = ficha
+    ? await prisma.obligation.findFirst({
+        where: { id: dados.lancamentoId, debtorId: ficha.id, originType: 'CARD_ENTRY' },
+        select: {
+          id: true,
+          status: true,
+          creditorId: true,
+          _count: { select: { payments: true } },
+        },
+      })
+    : null;
+
+  if (!obrigacao || obrigacao.status === 'CANCELLED') {
+    throw new ErroNaoEncontrado('Compra não encontrada');
+  }
+
+  if (obrigacao.status !== 'OPEN' || obrigacao._count.payments > 0) {
+    throw new ErroDeRegra(
+      'Esta compra já tem pagamento. Remova o pagamento antes de dizer que não foi você.',
+    );
+  }
+
+  const decisoras = await fichasQueDecidemPedidos(prisma, ctx);
+
+  if (!obrigacao.creditorId || !decisoras.has(obrigacao.creditorId)) {
+    throw new ErroDeRegra(
+      'O titular do cartão não está nesta casa para decidir. Combine diretamente com ele.',
+    );
+  }
+
+  const criada = await gravarPedido(
+    prisma,
+    ctx,
+    obrigacao.id,
+    dados.mensagem?.trim() || 'Não fui eu',
+    { contestacao: true },
+  );
+  const { visiveis } = await contextoDeVisao(prisma, ctx);
+
+  return paraSaida(criada, ctx, visiveis, null);
+}
+
+/**
+ * Aceitar a contestação: a cota sai do rateio, como se o titular a tivesse tirado na
+ * fatura — cancela a cobrança antes de apagar a cota, para não sobrar dívida órfã.
+ */
+async function devolverCompraAoTitular(prisma: PrismaClient, obrigacaoId: string) {
+  await prisma.$transaction(async (tx) => {
+    const obrigacao = await tx.obligation.findUniqueOrThrow({
+      where: { id: obrigacaoId },
+      select: { originId: true, _count: { select: { payments: true } } },
+    });
+
+    // Pagamento declarado depois do pedido: a contestação perdeu o objeto.
+    if (obrigacao._count.payments > 0) {
+      throw new ErroDeRegra(
+        'Esta compra recebeu um pagamento depois do pedido. Recuse a contestação ou estorne o pagamento.',
+      );
+    }
+
+    const cota = obrigacao.originId
+      ? await tx.entryShare.findUnique({
+          where: { id: obrigacao.originId },
+          select: { id: true, entryId: true },
+        })
+      : null;
+
+    await cancelarCota(tx, obrigacao.originId ?? '');
+
+    if (cota) {
+      await tx.entryShare.delete({ where: { id: cota.id } });
+      await sincronizarRateio(tx, cota.entryId);
+    }
+  });
 }
 
 /**
@@ -245,15 +369,21 @@ export async function aprovar(
 ) {
   const { solicitacao, visiveis, minhaFicha } = await carregarParaDecidir(prisma, ctx, id);
 
+  const contestacao = ehContestacao(solicitacao.changes);
+
   // A proposta passa pela validação de novo: o schema pode ter mudado desde o pedido, e
   // JSON vindo do banco não é prova de nada.
-  const alteracoes = atualizarLancamentoSchema.parse(solicitacao.changes);
+  const alteracoes = contestacao ? null : atualizarLancamentoSchema.parse(solicitacao.changes);
 
   await marcarDecidida(prisma, ctx, id, 'APPROVED', observacao);
 
   try {
-    // A edição roda como quem aprova — é a visão e o papel dele que a autorizam.
-    await atualizarLancamento(prisma, solicitacao.obligationId, ctx, alteracoes);
+    if (alteracoes) {
+      // A edição roda como quem aprova — é a visão e o papel dele que a autorizam.
+      await atualizarLancamento(prisma, solicitacao.obligationId, ctx, alteracoes);
+    } else {
+      await devolverCompraAoTitular(prisma, solicitacao.obligationId);
+    }
   } catch (erro) {
     // A edição recusou a proposta: o pedido volta a esperar, como se ninguém o tivesse
     // decidido, em vez de ficar aprovado sem ter sido aplicado.

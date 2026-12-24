@@ -72,9 +72,23 @@ resumo**, e não a fatura dele:
   nome da loja e o valor, e declarar o pagamento de cada uma. O pagamento fica pendente até
   o titular do cartão confirmar;
 - em **Cartões**, a seção **Cartões que você usa**, com o nome do cartão e quanto da sua
-  parte está em aberto. Toque no cartão para ver **só as suas compras** nele, separadas por
-  fatura, com o mesmo detalhe das suas outras contas: **Classificar** (a categoria fica na
-  sua conta, e não na fatura do titular), **Dar baixa** e o histórico de pagamentos.
+  parte está em aberto. Toque no cartão para ver **só as suas compras** nele, mês a mês,
+  como na tela do seu próprio cartão: abre no mês atual, o número grande é o que você deve
+  naquele mês e, embaixo, menores, o que vem nos **próximos meses** e o **total em aberto**.
+  As setas trocam o mês. Cada compra tem o mesmo detalhe das suas outras contas:
+  **Classificar** (a categoria fica na sua conta, e não na fatura do titular), **Dar baixa**,
+  o histórico de pagamentos e **Não fui eu**.
+
+#### Não fui eu
+
+Se aparecer uma compra que você não fez, toque em **Não fui eu** nela e, se quiser, escreva um
+comentário. O titular do cartão recebe o pedido em **Solicitações** e decide:
+
+- **aceitar** tira a compra da sua conta, e ela volta a ser só dele na fatura;
+- **recusar** deixa a compra com você, e você vê a resposta dele em Solicitações.
+
+Enquanto ele não decide, a compra fica com o selo **Contestada**. Compra que já tem pagamento
+não pode ser contestada: remova o pagamento antes.
 
 O **vencimento** e o **limite disponível** são do titular do cartão, e só aparecem se ele
 liberar para você. Sem a liberação, a conta aparece no mês em que vence, sem o dia.

@@ -212,6 +212,11 @@ export const lancamentoSchema = z.object({
    * lançada na casa de outra pessoa, ou um lançamento só seu), o pedido seria recusado.
    */
   podePedirAlteracao: z.boolean().default(false),
+  /**
+   * A compra repassada a você no cartão de outro membro aceita o "Não fui eu": o titular está
+   * na casa para decidir e ainda não houve pagamento dela.
+   */
+  podeContestar: z.boolean().default(false),
   /** Vencido e ainda sem baixa. */
   atrasado: z.boolean(),
   /** O histórico de pagamentos do título, do mais antigo ao mais recente. */

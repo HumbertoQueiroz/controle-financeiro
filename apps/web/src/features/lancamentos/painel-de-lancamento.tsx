@@ -53,7 +53,7 @@ function paraCampoDeData(vencimento: Lancamento['vencimento']): string {
 }
 
 /** Classe dos `textarea`: 16px no celular, pelo mesmo motivo de `baseDoControle`. */
-const CLASSE_DA_AREA_DE_TEXTO =
+export const CLASSE_DA_AREA_DE_TEXTO =
   'w-full rounded-padrao border border-borda bg-superficie px-3 py-2 text-base text-texto transition-colors placeholder:text-texto-suave hover:border-texto-suave md:text-sm';
 
 /** Os campos que o formulário mostra, pelo nome do `input`. */

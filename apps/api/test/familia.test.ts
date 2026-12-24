@@ -2122,6 +2122,109 @@ describe('resumo do cartão para o familiar', () => {
     expect(doTitular.statusCode).toBe(404);
   });
 
+  it('"não fui eu": o titular aceita e a compra volta para a fatura dele', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+    const compra = await aPagar(ana.headers);
+    expect(compra.podeContestar).toBe(true);
+
+    const pedido = await app.inject({
+      method: 'POST',
+      url: '/solicitacoes/contestar',
+      headers: ana.headers,
+      payload: { lancamentoId: compra.id },
+    });
+    expect(pedido.statusCode).toBe(201);
+    expect(pedido.json()).toMatchObject({ contestacao: true, mensagem: 'Não fui eu' });
+
+    // Pedido em dobro não passa.
+    const outro = await app.inject({
+      method: 'POST',
+      url: '/solicitacoes/contestar',
+      headers: ana.headers,
+      payload: { lancamentoId: compra.id },
+    });
+    expect(outro.statusCode).toBe(409);
+
+    // Quem pediu não decide o próprio pedido.
+    const aprovaSozinha = await app.inject({
+      method: 'POST',
+      url: `/solicitacoes/${pedido.json().id}/aprovar`,
+      headers: ana.headers,
+      payload: {},
+    });
+    expect(aprovaSozinha.statusCode).toBe(403);
+
+    const aceitar = await app.inject({
+      method: 'POST',
+      url: `/solicitacoes/${pedido.json().id}/aprovar`,
+      headers: { cookie: humberto.cookie },
+      payload: {},
+    });
+    expect(aceitar.statusCode).toBe(200);
+    expect(aceitar.json()).toMatchObject({ situacao: 'APPROVED', contestacao: true });
+
+    // A compra saiu da conta da Ana e a cota sumiu da fatura.
+    expect(await aPagar(ana.headers)).toBeUndefined();
+    expect(await app.prisma.entryShare.count()).toBe(0);
+  });
+
+  it('"não fui eu" recusado deixa a compra com quem usa', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+    const compra = await aPagar(ana.headers);
+
+    const pedido = await app.inject({
+      method: 'POST',
+      url: '/solicitacoes/contestar',
+      headers: ana.headers,
+      payload: { lancamentoId: compra.id, mensagem: 'Nunca fui nessa farmácia' },
+    });
+    const recusar = await app.inject({
+      method: 'POST',
+      url: `/solicitacoes/${pedido.json().id}/recusar`,
+      headers: { cookie: humberto.cookie },
+      payload: { observacao: 'Foi no dia do seu aniversário' },
+    });
+
+    expect(recusar.json()).toMatchObject({ situacao: 'REJECTED' });
+    expect(await aPagar(ana.headers)).toMatchObject({ descricao: 'Farmácia', status: 'OPEN' });
+  });
+
+  it('não contesta compra já paga nem a dívida de outra pessoa', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    const bia = await membro(humberto.espaco.id, 'Bia', 'bia@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+    const compra = await aPagar(ana.headers);
+
+    const daBia = await app.inject({
+      method: 'POST',
+      url: '/solicitacoes/contestar',
+      headers: bia.headers,
+      payload: { lancamentoId: compra.id },
+    });
+    expect(daBia.statusCode).toBe(404);
+
+    await app.inject({
+      method: 'POST',
+      url: `/lancamentos/${compra.id}/baixa`,
+      headers: ana.headers,
+      payload: { dataDaBaixa: new Date().toISOString().slice(0, 10), valorPago: '10.00' },
+    });
+    expect((await aPagar(ana.headers)).podeContestar).toBe(false);
+
+    const jaPaga = await app.inject({
+      method: 'POST',
+      url: '/solicitacoes/contestar',
+      headers: ana.headers,
+      payload: { lancamentoId: compra.id },
+    });
+    expect(jaPaga.statusCode).toBe(422);
+  });
+
   it('só o titular libera ou consulta o que cada membro vê do cartão', async () => {
     const humberto = await dono();
     const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');

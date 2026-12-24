@@ -486,6 +486,15 @@ export function paraSaida(
       ((obrigacao.debtorId && decisoras.has(obrigacao.debtorId)) ||
         (obrigacao.creditorId && decisoras.has(obrigacao.creditorId))),
     ),
+    // "Não fui eu" só na compra repassada a você, com o titular aqui para decidir e sem
+    // pagamento: contestar o que já foi pago misturaria estorno com contestação.
+    podeContestar:
+      obrigacao.originType === 'CARD_ENTRY' &&
+      !ehReceber &&
+      !somenteLeitura &&
+      obrigacao.status === 'OPEN' &&
+      obrigacao.payments.length === 0 &&
+      Boolean(obrigacao.creditorId && decisoras?.has(obrigacao.creditorId)),
     // Por data de calendário: a conta que vence hoje ainda não está atrasada (INI-005).
     atrasado: obrigacao.status !== 'SETTLED' && obrigacao.dueDate < hojeUTC(),
     // Quem deve e declara remove só a própria declaração ainda pendente; depois de

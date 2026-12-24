@@ -129,6 +129,15 @@ export const criarSolicitacaoSchema = z.object({
   alteracoes: atualizarLancamentoSchema,
 });
 
+/**
+ * "Não fui eu": quem deve uma compra repassada no cartão de outro membro pede para tirá-la da
+ * conta dele. O titular decide; aceitar devolve a compra para a fatura dele.
+ */
+export const contestarCompraSchema = z.object({
+  lancamentoId: z.string().uuid(),
+  mensagem: textoLimpo(z.string().max(500)).optional(),
+});
+
 export const decidirSolicitacaoSchema = z.object({
   observacao: textoLimpo(z.string().max(500)).optional(),
 });
@@ -139,6 +148,8 @@ export const solicitacaoSchema = z.object({
   lancamento: z.string(),
   mensagem: z.string(),
   alteracoes: z.record(z.string(), z.unknown()),
+  /** Contestação de compra do cartão ("Não fui eu"), e não proposta de edição. */
+  contestacao: z.boolean().default(false),
   situacao: situacaoDaSolicitacaoSchema,
   pedidaPor: z.string(),
   /** Se quem está pedindo a lista pode aprovar ou recusar esta solicitação. */
@@ -164,4 +175,5 @@ export type ConviteDeEspacoCriado = z.infer<typeof conviteDeEspacoCriadoSchema>;
 export type ConviteDeEspacoPublico = z.infer<typeof conviteDeEspacoPublicoSchema>;
 export type LiberacoesDeVisao = z.infer<typeof liberacoesDeVisaoSchema>;
 export type CriarSolicitacao = z.infer<typeof criarSolicitacaoSchema>;
+export type ContestarCompra = z.infer<typeof contestarCompraSchema>;
 export type Solicitacao = z.infer<typeof solicitacaoSchema>;
