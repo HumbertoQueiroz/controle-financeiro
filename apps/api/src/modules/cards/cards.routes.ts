@@ -12,6 +12,7 @@ import {
   detalheDaFaturaSchema,
   faturaSchema,
   lancamentoDaFaturaSchema,
+  lancamentoSchema,
   mesDeReferenciaSchema,
   parcelamentoSchema,
   previaDaImportacaoSchema,
@@ -24,6 +25,7 @@ import {
 import { z } from 'zod';
 import { ErroDeRegra } from '../../lib/erros.js';
 import * as service from './cards.service.js';
+import * as lancamentos from '../entries/entries.service.js';
 import * as importacao from '../imports/imports.service.js';
 import * as parcelamentos from '../imports/parcelamentos.service.js';
 
@@ -48,6 +50,14 @@ export async function cardsRoutes(app: FastifyInstance) {
     '/cartoes/que-uso',
     { schema: { response: { 200: z.array(cartaoQueUsoSchema) } } },
     async (request) => service.listarCartoesQueUso(app.prisma, request.contexto!),
+  );
+
+  // As suas compras no cartão de outro membro, e só elas.
+  rotas.get(
+    '/cartoes/que-uso/:id/compras',
+    { schema: { params: paramsId, response: { 200: z.array(lancamentoSchema) } } },
+    async (request) =>
+      lancamentos.listarComprasNoCartao(app.prisma, request.contexto!, request.params.id),
   );
 
   // O que cada membro vê do cartão. Só o titular: `carregarCartaoDoDono` em modo de escrita.

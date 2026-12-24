@@ -50,6 +50,9 @@ const Cartoes = lazy(() => import('@/pages/cartoes').then((m) => ({ default: m.C
 const DetalheDoCartao = lazy(() =>
   import('@/pages/cartao').then((m) => ({ default: m.DetalheDoCartao })),
 );
+const CartaoQueUsoPagina = lazy(() =>
+  import('@/pages/cartao-que-uso').then((m) => ({ default: m.CartaoQueUsoPagina })),
+);
 const DetalheDaFatura = lazy(() =>
   import('@/pages/fatura').then((m) => ({ default: m.DetalheDaFatura })),
 );
@@ -171,6 +174,7 @@ export function App() {
                     <Route path="a-receber" element={<ContasAReceber />} />
                     <Route path="a-pagar" element={<ContasAPagar />} />
                     <Route path="cartoes" element={<Cartoes />} />
+                    <Route path="cartoes/que-uso/:id" element={<CartaoQueUsoPagina />} />
                     <Route path="cartoes/:id" element={<DetalheDoCartao />} />
                     <Route path="faturas/:id" element={<DetalheDaFatura />} />
                     <Route path="parcelamentos" element={<Parcelamentos />} />

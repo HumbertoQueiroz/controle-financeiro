@@ -2069,6 +2069,59 @@ describe('resumo do cartão para o familiar', () => {
     });
   });
 
+  it('o familiar abre o cartão e vê só as compras dele, e as classifica', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    const bia = await membro(humberto.espaco.id, 'Bia', 'bia@exemplo.com', 'EDITOR');
+    const cartao = await compraRepassada(humberto, ana.ficha);
+
+    // Uma compra da Bia no mesmo cartão: não pode aparecer para a Ana.
+    const fatura = await app.prisma.invoice.findFirstOrThrow({ where: { cardId: cartao.id } });
+    const daBia = await app.prisma.invoiceEntry.create({
+      data: {
+        invoiceId: fatura.id,
+        date: new Date(`${mes}-03T00:00:00Z`),
+        description: 'Livraria',
+        amount: '50.00',
+        dedupeHash: 'livraria',
+      },
+    });
+    await app.prisma.entryShare.create({
+      data: { entryId: daBia.id, personId: bia.ficha.id, amount: '50.00' },
+    });
+
+    const compras = await app.inject({
+      method: 'GET',
+      url: `/cartoes/que-uso/${cartao.id}/compras`,
+      headers: ana.headers,
+    });
+    expect(compras.statusCode).toBe(200);
+    expect(compras.json().map((l: { descricao: string }) => l.descricao)).toEqual(['Farmácia']);
+    expect(compras.json()[0]).toMatchObject({ vencimentoOculto: true, somenteLeitura: false });
+
+    const categoria = await app.inject({
+      method: 'POST',
+      url: '/categorias',
+      headers: ana.headers,
+      payload: { nome: 'Saúde' },
+    });
+    const classificar = await app.inject({
+      method: 'POST',
+      url: '/classificar',
+      headers: ana.headers,
+      payload: { lancamentosIds: [compras.json()[0].id], categoriaId: categoria.json().id },
+    });
+    expect(classificar.json()).toEqual({ classificados: 1 });
+
+    // O titular não abre o próprio cartão por aqui: para ele há a fatura inteira.
+    const doTitular = await app.inject({
+      method: 'GET',
+      url: `/cartoes/que-uso/${cartao.id}/compras`,
+      headers: { cookie: humberto.cookie },
+    });
+    expect(doTitular.statusCode).toBe(404);
+  });
+
   it('só o titular libera ou consulta o que cada membro vê do cartão', async () => {
     const humberto = await dono();
     const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
