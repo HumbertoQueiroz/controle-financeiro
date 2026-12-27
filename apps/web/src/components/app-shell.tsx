@@ -112,24 +112,24 @@ export function AppShell() {
     <div className="flex min-h-dvh flex-col bg-fundo lg:flex-row">
       {/* Barra lateral: só a partir de lg, onde há largura sobrando */}
       <aside className="sem-impressao hidden w-60 shrink-0 flex-col gap-1 border-r border-borda bg-superficie p-4 lg:flex">
-        <div className="flex items-center justify-between gap-1 pb-2">
-          <Marca tamanho={24} className="px-3 text-sm" />
-
-          {/* O tema também no desktop: ele só existia no cabeçalho do celular, e quem usa
-              no computador ficava sem caminho nenhum para trocar. */}
-          <div className="flex items-center">
-            <BotaoDeBusca aoAbrir={() => setBuscando(true)} />
-            <SinoDeAvisos aoAbrir={() => setVendoAvisos(true)} />
-            <BotaoDeTema tema={tema} alternar={alternar} />
-          </div>
+        {/* Marca e nome de quem está logado em cima; busca, avisos e tema numa linha só
+            deles. Os três botões de 44px ao lado da marca passavam dos 208px úteis da barra
+            e o do tema saía pela borda. O nome identifica a conta aberta quando a família
+            divide o computador. */}
+        <div className="flex min-w-0 flex-col gap-0.5 px-3 pt-1">
+          <Marca tamanho={24} className="text-sm" />
+          {usuario?.nome && (
+            <p className="truncate pl-8 text-xs text-texto-suave">{usuario.nome}</p>
+          )}
         </div>
 
-        {/* O nome de quem está logado logo abaixo da marca, numa linha só dele: ao lado dos
-            ícones não sobrava largura e o nome virava "A…". Com a família usando o mesmo
-            computador, é o jeito de saber de quem é a conta aberta. */}
-        {usuario?.nome && (
-          <p className="-mt-2 truncate px-3 pb-2 pl-11 text-xs text-texto-suave">{usuario.nome}</p>
-        )}
+        {/* O tema também no desktop: ele só existia no cabeçalho do celular, e quem usa no
+            computador ficava sem caminho nenhum para trocar. */}
+        <div className="flex items-center gap-1 pb-2">
+          <BotaoDeBusca aoAbrir={() => setBuscando(true)} />
+          <SinoDeAvisos aoAbrir={() => setVendoAvisos(true)} />
+          <BotaoDeTema tema={tema} alternar={alternar} />
+        </div>
 
         <SeletorDeEspaco className="px-1 pb-2" />
 
