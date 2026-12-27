@@ -9,7 +9,7 @@ import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro } from '@/components/ui/estados';
 import { Valor } from '@/components/ui/valor';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
-import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
+import { ListaComResumoDoCartao } from '@/features/lancamentos/lista-com-resumo-do-cartao';
 
 /**
  * Orçamento do mês, item a item.
@@ -143,7 +143,7 @@ function Bloco({
         <Linha rotulo="Em aberto" valor={bloco.emAberto} tom="neutro" />
       </Cartao>
 
-      {bloco.itens.length > 0 && <ListaDeLancamentos itens={bloco.itens} />}
+      {bloco.itens.length > 0 && <ListaComResumoDoCartao itens={bloco.itens} />}
     </section>
   );
 }

@@ -79,6 +79,12 @@ resumo**, e não a fatura dele:
   **Classificar** (a categoria fica na sua conta, e não na fatura do titular), **Dar baixa**,
   o histórico de pagamentos e **Não fui eu**.
 
+Do seu lado, como titular, é o mesmo: em **Contas a receber** (e no Orçamento) as compras
+que você repassou aparecem numa linha só por pessoa, cartão e fatura — "Diene · Nubank ·
+compras repassadas na fatura de janeiro" — com o total. Toque nela para ver cada compra,
+dar baixa ou confirmar o pagamento que a pessoa declarou. Compra de fatura é da fatura: fora
+dela, aparece só o total.
+
 #### Não fui eu
 
 Se aparecer uma compra que você não fez, toque em **Não fui eu** nela e, se quiser, escreva um

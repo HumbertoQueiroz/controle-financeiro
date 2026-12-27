@@ -9,24 +9,33 @@ import { ListaDeLancamentos } from './lista-de-lancamentos';
 import { textoDoVencimento } from './vencimento';
 
 /**
- * A lista de contas com as compras no cartão de outro membro reunidas: uma linha por cartão
- * e fatura.
+ * A lista de contas com as compras de cartão reunidas: uma linha por pessoa, cartão e fatura.
  *
- * Para quem usa o cartão de alguém da casa, cada compra solta em A pagar era ruído — e
- * expunha a fatura alheia linha a linha. O resumo diz o que importa ("sua parte no cartão
- * de Fulano em janeiro") e abre as compras ao tocar, com as mesmas ações de sempre.
+ * Compra de fatura é da fatura: fora dela, aparece só o total. Dos dois lados —
+ *
+ * - em **A pagar**, quem usa o cartão de outra pessoa vê "Nubank de Humberto · sua parte na
+ *   fatura de janeiro";
+ * - em **A receber**, o titular vê "Diene · Nubank · parte dela na fatura de janeiro", e não
+ *   cada compra repassada solta na lista.
+ *
+ * Tocar abre as compras, com as mesmas ações de sempre (dar baixa, confirmar pagamento).
  */
 export function ListaComResumoDoCartao({ itens }: { itens: Lancamento[] }) {
   const grupos = new Map<string, Lancamento[]>();
   const soltos: Lancamento[] = [];
 
   for (const item of itens) {
-    if (!item.resumoDoCartao) {
+    if (item.origem !== 'CARD_ENTRY') {
       soltos.push(item);
       continue;
     }
 
-    const chave = `${item.cartaoId}|${item.mesDaFatura ?? ''}`;
+    const chave = [
+      item.direcao,
+      item.contraparteId ?? item.contraparte,
+      item.cartaoId,
+      item.mesDaFatura ?? '',
+    ].join('|');
     grupos.set(chave, [...(grupos.get(chave) ?? []), item]);
   }
 
@@ -46,6 +55,16 @@ function ResumoDoCartao({ itens }: { itens: Lancamento[] }) {
   const primeiro = itens[0]!;
   const total = deCentavos(somarCentavos(itens.map((item) => paraCentavos(item.restante))));
   const atrasado = itens.some((item) => item.atrasado);
+  const aReceber = primeiro.direcao === 'RECEIVABLE';
+  const aConfirmar = itens.reduce(
+    (soma, item) =>
+      soma +
+      (item.podeConfirmarPagamentos
+        ? item.pagamentos.filter((pagamento) => !pagamento.confirmado).length
+        : 0),
+    0,
+  );
+  const fatura = primeiro.mesDaFatura ? ` na fatura de ${formatarMes(primeiro.mesDaFatura)}` : '';
 
   return (
     <div className="flex flex-col gap-2">
@@ -66,18 +85,22 @@ function ResumoDoCartao({ itens }: { itens: Lancamento[] }) {
 
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="truncate font-medium text-texto">
-              {primeiro.cartao ?? 'Cartão'}
-              {primeiro.contraparte ? ` de ${primeiro.contraparte}` : ''}
+              {aReceber
+                ? `${primeiro.contraparte ?? 'Pessoa'} · ${primeiro.cartao ?? 'Cartão'}`
+                : `${primeiro.cartao ?? 'Cartão'}${primeiro.contraparte ? ` de ${primeiro.contraparte}` : ''}`}
             </span>
             <span className="text-xs text-texto-suave">
-              Sua parte
-              {primeiro.mesDaFatura
-                ? ` na fatura de ${formatarMes(primeiro.mesDaFatura)}`
-                : ''} · {itens.length} {itens.length === 1 ? 'compra' : 'compras'}
+              {aReceber ? `Compras repassadas${fatura}` : `Sua parte${fatura}`} · {itens.length}{' '}
+              {itens.length === 1 ? 'compra' : 'compras'}
               {/* Sem a liberação do titular, o mês da fatura já diz quando vence. */}
               {!primeiro.vencimentoOculto && ` · vence ${textoDoVencimento(primeiro)}`}
               {atrasado && ' · atrasado'}
             </span>
+            {aConfirmar > 0 && (
+              <span className="w-fit rounded-full bg-atencao-suave px-2 py-0.5 text-xs text-atencao">
+                {aConfirmar} a confirmar
+              </span>
+            )}
           </span>
 
           <span className="flex shrink-0 items-center gap-2">
