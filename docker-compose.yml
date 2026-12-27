@@ -15,7 +15,7 @@ services:
       # O Postgres recusa iniciar quando o diretório de dados é a própria raiz de um
       # bind mount (permissões do host não batem com as que ele exige). Apontar o PGDATA
       # para uma subpasta do mount resolve, e é o que permite manter o volume em
-      # docker-container/, versionado junto com o projeto como o README pede.
+      # docker-container/, que fica só no computador (fora do Git).
       PGDATA: /var/lib/postgresql/data/pgdata
     ports:
       - '${POSTGRES_PORT:-5432}:5432'

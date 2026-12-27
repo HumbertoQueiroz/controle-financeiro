@@ -8,7 +8,7 @@ apps/
   web/              React + Vite + Tailwind + shadcn/ui
 packages/
   shared/           schemas Zod e tipos compartilhados
-docker-container/   volume do Postgres (versionado com o projeto)
+docker-container/   volume do Postgres (só local, fora do Git)
 Docs/               esta documentação
 ```
 

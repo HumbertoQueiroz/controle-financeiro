@@ -62,7 +62,7 @@ Monorepo pnpm workspaces + Turborepo:
 - `apps/api` — Node.js + Fastify + Prisma + PostgreSQL.
 - `apps/web` — React + TypeScript + Vite + Tailwind v4 + shadcn/ui + Radix + ícones Phosphor.
 - `packages/shared` — schemas Zod compartilhados entre api e web, para que a regra de validação exista uma vez só.
-- **Infra**: Docker. O volume do Postgres fica em `docker-container/` na raiz e **é commitado junto com o projeto** — não adicione essa pasta ao `.gitignore`.
+- **Infra**: Docker. O volume do Postgres fica em `docker-container/` na raiz e **não é commitado** (está no `.gitignore`): guarda dados reais. Nunca volte a versionar essa pasta.
 - **Docs**: pasta `Docs/` na raiz para toda documentação relevante.
 
 ## Camadas da API

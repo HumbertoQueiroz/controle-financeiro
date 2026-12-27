@@ -45,7 +45,7 @@ Clean code.
 
 Node.js
 
-Docker, orientações: dentro da raiz do projeto terá uma pasta chamada docker-container, onde será armazenado o volume do projeto, ele será comitado junto com os arquivos do projeto
+Docker, orientações: dentro da raiz do projeto terá uma pasta chamada docker-container, onde será armazenado o volume do projeto. Ela fica só no computador e não é comitada, porque guarda dados reais
 
 Fastify cria um servidor que controla rotas e requisições http.
 

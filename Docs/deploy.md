@@ -8,7 +8,7 @@ A API sobe no **Railway** (imagem Docker + Postgres gerenciado) e o front na **V
 | `railway.json`                    | Usa o Dockerfile, roda as migrations antes do deploy e checa `/health`.                                           |
 | `apps/api/scripts/build.mjs`      | Empacota a API em `dist/server.js` com esbuild (veja abaixo).                                                     |
 | `vercel.json`                     | Comandos de build, fallback de SPA, cache e cabeçalhos de segurança.                                              |
-| `.dockerignore` / `.vercelignore` | Deixam de fora `docker-container/` (o banco de dev é commitado e tem centenas de MB), testes e a pasta `.claude`. |
+| `.dockerignore` / `.vercelignore` | Deixam de fora `docker-container/` (o banco de dev, só local, com centenas de MB), testes e a pasta `.claude`. |
 
 ## Por que a API é empacotada
 

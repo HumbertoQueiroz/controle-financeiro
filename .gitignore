@@ -33,8 +33,8 @@ Thumbs.db
 npm-debug.log*
 pnpm-debug.log*
 
-# ATENÇÃO: docker-container/ NÃO entra aqui.
-# O README exige que o volume do Postgres seja commitado junto com o projeto.
+# Volume do Postgres de desenvolvimento: tem dados reais (contas, compras) e fica só no computador.
+docker-container/
 
 # Ligação local do CLI da Vercel ao projeto e o .env.local que o `vercel link` grava
 .vercel

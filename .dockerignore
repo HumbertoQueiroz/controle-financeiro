@@ -1,4 +1,4 @@
-# O volume do Postgres é commitado no projeto e tem centenas de MB: levá-lo para o contexto
+# O volume do Postgres fica só no computador e tem centenas de MB: levá-lo para o contexto
 # de build seria enviar o banco de desenvolvimento junto com a imagem.
 docker-container
 node_modules
