@@ -75,3 +75,24 @@ describe('separar faturas', () => {
     expect(separarFaturas([])).toEqual({ proxima: null, futuras: [], antigas: [] });
   });
 });
+
+describe('separar faturas pela preferência de datas', () => {
+  it('no automático vira depois do vencimento do próprio cartão', () => {
+    // Vence dia 10: no dia 10 ainda é a de agosto, no dia 11 já é a de setembro.
+    expect(separarFaturas(doCartao, 'AUTOMATICO', '2026-08-10').proxima?.mesDeReferencia).toBe(
+      '2026-08',
+    );
+    expect(separarFaturas(doCartao, 'AUTOMATICO', '2026-08-11').proxima?.mesDeReferencia).toBe(
+      '2026-09',
+    );
+  });
+
+  it('em mês atual e próximo mês ignora o vencimento', () => {
+    expect(separarFaturas(doCartao, 'ATUAL', '2026-08-25').proxima?.mesDeReferencia).toBe(
+      '2026-08',
+    );
+    expect(separarFaturas(doCartao, 'PROXIMO', '2026-08-02').proxima?.mesDeReferencia).toBe(
+      '2026-09',
+    );
+  });
+});

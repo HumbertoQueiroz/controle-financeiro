@@ -19,12 +19,13 @@ import { formatarValor } from '@controle/shared';
 import { api } from '@/lib/api';
 import { DetalheDoSaldoPainel } from '@/features/lancamentos/detalhe-do-saldo';
 import { usePreferenciasDoDashboard } from '@/features/configuracoes/preferencias-do-dashboard';
-import { cn, deslocarMes, mesDeTrabalho } from '@/lib/utils';
+import { cn, deslocarMes } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 /**
  * O mês inteiro numa tela.
@@ -37,7 +38,9 @@ import { Valor } from '@/components/ui/valor';
  */
 export function Dashboard() {
   const [detalhando, setDetalhando] = useState<LeituraDoSaldo | null>(null);
-  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
+  // O mês em que a tela abre segue Configurações → Datas.
+  const mesInicial = useMesInicial();
+  const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
 
   const dashboard = useQuery({
     queryKey: ['dashboard', mes],

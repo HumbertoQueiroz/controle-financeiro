@@ -4,12 +4,13 @@ import { Link } from 'react-router-dom';
 import type { Orcamento as TipoDeOrcamento } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
-import { deslocarMes, mesAtual } from '@/lib/utils';
+import { deslocarMes } from '@/lib/utils';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro } from '@/components/ui/estados';
 import { Valor } from '@/components/ui/valor';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { ListaComResumoDoCartao } from '@/features/lancamentos/lista-com-resumo-do-cartao';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 /**
  * Orçamento do mês, item a item.
@@ -23,7 +24,9 @@ import { ListaComResumoDoCartao } from '@/features/lancamentos/lista-com-resumo-
  * coisa: quanto de fato se moveu. As duas leituras aparecem lado a lado.
  */
 export function Orcamento() {
-  const [mes, setMes] = useParametroDaUrl('mes', mesAtual());
+  // O mês em que a tela abre segue Configurações → Datas.
+  const mesInicial = useMesInicial();
+  const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
 
   const orcamento = useQuery({
     queryKey: ['orcamento', mes],

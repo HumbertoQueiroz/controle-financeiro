@@ -144,9 +144,9 @@ O previsto some quando não há nenhum.
 A **próxima fatura** vem sozinha no topo, em destaque. É a pergunta que traz alguém a esta
 tela: quanto vou pagar agora.
 
-Qual é ela segue a **regra da virada do dia 5**, a mesma do dashboard e do mês da importação:
-até o dia 5 o destaque é a fatura do mês corrente; do dia 6 em diante, a do mês seguinte —
-a deste mês já venceu, e o que se paga agora é a próxima.
+Qual é ela depende de **Configurações → Datas**. No automático (o padrão), é a primeira
+fatura que **ainda não venceu**: cada cartão vira para a seguinte no dia depois do
+vencimento dele. Em "mês atual" ou "próximo mês", é a fatura daquele mês.
 
 Abaixo dela, duas seções, cada uma dizendo quantas faturas guarda:
 

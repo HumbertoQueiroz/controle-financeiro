@@ -116,7 +116,7 @@ const SECOES: { para: string; titulo: string; descricao: string; Icone: Icon }[]
   {
     para: '/app/configuracoes',
     titulo: 'Configurações',
-    descricao: 'O que aparece no Dashboard',
+    descricao: 'O que aparece no Dashboard e em que mês as telas abrem',
     Icone: GearSix,
   },
   {

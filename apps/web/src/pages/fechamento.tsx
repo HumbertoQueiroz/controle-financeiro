@@ -8,14 +8,7 @@ import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
 import { erroDaFalha } from '@/lib/erros';
 import { usePapel } from '@/features/espaco/use-espaco';
-import {
-  cn,
-  comMaiuscula,
-  deslocarMes,
-  formatarData,
-  formatarMes,
-  mesDeTrabalho,
-} from '@/lib/utils';
+import { cn, comMaiuscula, deslocarMes, formatarData, formatarMes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao } from '@/components/ui/cartao';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
@@ -30,6 +23,7 @@ import {
   selecaoDoFechamento,
   type TituloDoFechamento,
 } from '@/features/participantes/selecao-do-fechamento';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 /**
  * O tamanho da página de cada formato de saída.
@@ -89,7 +83,9 @@ function imprimir(formato: keyof typeof FORMATOS) {
 export function Fechamento() {
   const { id = '' } = useParams();
   const clienteDeQuery = useQueryClient();
-  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
+  // O mês em que a tela abre segue Configurações → Datas.
+  const mesInicial = useMesInicial();
+  const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
   const [desmarcados, setDesmarcados] = useState<Set<string>>(new Set());
   const [quitando, setQuitando] = useState(false);
   // Quitar e mudar a agenda pedem papel de editor: a API recusa os outros com 403. Oferecer

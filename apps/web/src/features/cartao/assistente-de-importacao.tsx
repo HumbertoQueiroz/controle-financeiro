@@ -14,7 +14,8 @@ import { deCentavos, formatarValor, paraCentavos, somarCentavos } from '@control
 import { api } from '@/lib/api';
 import { useAutenticacao } from '@/auth/auth-context';
 import { pessoasEscolhiveis } from '@/features/pessoas/pessoas-escolhiveis';
-import { cn, formatarData, formatarMes, mesDeTrabalho, rotuloDaFatura } from '@/lib/utils';
+import { DIA_DA_VIRADA, cn, formatarData, formatarMes, rotuloDaFatura } from '@/lib/utils';
+import { mesDoCartao, useModoDoMes } from '@/features/configuracoes/mes-inicial';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao as CartaoUi } from '@/components/ui/cartao';
@@ -76,7 +77,16 @@ export function AssistenteDeImportacao({
    */
   const cartaoId = escolhido || cartaoInicial || (cartoes[0]?.id ?? '');
   const setCartaoId = setEscolhido;
-  const [mes, setMes] = useState(mesDeTrabalho());
+  // Vazio até a pessoa escolher: o mês sugerido depende do cartão (o automático vira depois
+  // do vencimento dele), e o cartão só é conhecido depois que a lista chega.
+  const [modoDoMes] = useModoDoMes();
+  const [mesEscolhido, setMes] = useState('');
+  const mes =
+    mesEscolhido ||
+    mesDoCartao(
+      modoDoMes,
+      cartoes.find((cartao) => cartao.id === cartaoId)?.diaDeVencimento ?? DIA_DA_VIRADA,
+    );
   const [previa, setPrevia] = useState<PreviaDaImportacao | null>(null);
   const [resultado, setResultado] = useState<ResultadoDaImportacao | null>(null);
   const [responsaveis, setResponsaveis] = useState<Record<string, string | null>>({});

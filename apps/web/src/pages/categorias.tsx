@@ -13,7 +13,7 @@ import type { Categoria, Direcao, RelatorioPorCategoria } from '@controle/shared
 import { ROTULO_DA_DIRECAO, direcaoSchema, formatarValor } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
-import { deslocarMes, formatarMes, mesAtual } from '@/lib/utils';
+import { deslocarMes, formatarMes } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Campo, Input, Select } from '@/components/ui/campo';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -23,12 +23,15 @@ import { SeletorDeCor } from '@/components/ui/seletor-de-cor';
 import { Switch } from '@/components/ui/switch';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 type EmEdicao = Categoria | 'nova' | null;
 
 export function Categorias() {
   const clienteDeQuery = useQueryClient();
-  const [mes, setMes] = useParametroDaUrl('mes', mesAtual());
+  // O mês em que a tela abre segue Configurações → Datas.
+  const mesInicial = useMesInicial();
+  const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
   const [direcaoNaUrl, setDirecao] = useParametroDaUrl('direcao', 'PAYABLE');
   // A URL é texto e pode vir com qualquer coisa; um valor inválido cai no padrão em vez de
   // quebrar a tela de quem colou um link editado à mão.

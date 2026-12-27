@@ -1,5 +1,6 @@
 import type { Fatura } from '@controle/shared';
-import { mesDeTrabalho } from '@/lib/utils';
+import { deslocarMes, hoje } from '@/lib/utils';
+import type { ModoDoMes } from '@/features/configuracoes/mes-inicial';
 
 /**
  * A fatura em destaque, as que vêm depois dela e as que já passaram.
@@ -20,10 +21,18 @@ import { mesDeTrabalho } from '@/lib/utils';
  * já paga (R$ 676,45 de novembro) ao lado de um limite zerado. Sem fatura atual, a tela diz
  * zero, e as passadas continuam em "anteriores".
  *
+ * O modo vem de Configurações → Datas. No **automático**, a próxima é a primeira que ainda
+ * não venceu: o cartão vira depois do vencimento **dele**, e não num dia fixo para todos.
+ * Em "mês atual" e "próximo mês", é a do mês escolhido.
+ *
  * A partição é pelo **mês de referência** e não pelo vencimento: é o mês que a tela mostra em
  * cada linha, e dividir por um critério que não aparece deixaria a ordem inexplicável.
  */
-export function separarFaturas(faturas: Fatura[]): {
+export function separarFaturas(
+  faturas: Fatura[],
+  modo: ModoDoMes = 'AUTOMATICO',
+  dataDeHoje = hoje(),
+): {
   proxima: Fatura | null;
   futuras: Fatura[];
   antigas: Fatura[];
@@ -31,7 +40,15 @@ export function separarFaturas(faturas: Fatura[]): {
   if (faturas.length === 0) return { proxima: null, futuras: [], antigas: [] };
 
   const porMes = [...faturas].sort((a, b) => a.mesDeReferencia.localeCompare(b.mesDeReferencia));
-  const mes = mesDeTrabalho();
+  const atual = dataDeHoje.slice(0, 7);
+  const aindaNaoVenceu = (fatura: Fatura) =>
+    new Date(fatura.vencimento).toISOString().slice(0, 10) >= dataDeHoje;
+  const mes =
+    modo === 'ATUAL'
+      ? atual
+      : modo === 'PROXIMO'
+        ? deslocarMes(atual, 1)
+        : (porMes.find(aindaNaoVenceu)?.mesDeReferencia ?? deslocarMes(atual, 1));
 
   const proxima =
     porMes.find((fatura) => fatura.mesDeReferencia === mes) ??

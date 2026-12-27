@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ROTULO_DA_DIRECAO, type Direcao, type Lancamento } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { comMaiuscula, deslocarMes, formatarMes, mesDeTrabalho } from '@/lib/utils';
+import { comMaiuscula, deslocarMes, formatarMes } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Button } from '@/components/ui/button';
 import { TituloDaSecao } from '@/components/ui/cartao';
@@ -15,6 +15,7 @@ import { Valor } from '@/components/ui/valor';
 import { ListaComResumoDoCartao } from '@/features/lancamentos/lista-com-resumo-do-cartao';
 import { PainelDeLancamento } from '@/features/lancamentos/painel-de-lancamento';
 import { usePapel } from '@/features/espaco/use-espaco';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 type Situacao = 'ABERTAS' | 'BAIXADAS' | 'TODAS';
 
@@ -67,7 +68,9 @@ export function Contas({ direcao }: { direcao: Direcao }) {
   // Abre no mês de trabalho, e não no do calendário: passado o dia 5 a fatura de agosto já
   // venceu e o salário entrou, e quem abre contas a pagar está olhando setembro. Sem isso,
   // todo dia 6 em diante começava com um toque na seta de avançar.
-  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
+  // O mês em que a tela abre segue Configurações → Datas.
+  const mesInicial = useMesInicial();
+  const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
   const [situacao, setSituacao] = useParametroDaUrl('situacao', 'ABERTAS');
   const [filtro, setFiltro] = useParametroDaUrl('filtro', 'todos');
   const [lancando, setLancando] = useState(false);

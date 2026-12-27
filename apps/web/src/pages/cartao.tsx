@@ -20,6 +20,7 @@ import { Valor } from '@/components/ui/valor';
 import { AssistenteDeImportacao } from '@/features/cartao/assistente-de-importacao';
 import { LimiteEmDestaque, temLimite } from '@/features/cartao/limite-do-cartao';
 import { separarFaturas } from '@/features/cartao/faturas';
+import { useModoDoMes } from '@/features/configuracoes/mes-inicial';
 
 const ROTULO_DO_STATUS: Record<Fatura['status'], string> = {
   OPEN: 'Em aberto',
@@ -42,7 +43,8 @@ export function DetalheDoCartao() {
   });
 
   const cartao = cartoes.data?.find((item) => item.id === id);
-  const { proxima, futuras, antigas } = separarFaturas(faturas.data ?? []);
+  const [modoDoMes] = useModoDoMes();
+  const { proxima, futuras, antigas } = separarFaturas(faturas.data ?? [], modoDoMes);
 
   return (
     <>

@@ -4,13 +4,14 @@ import { Link } from 'react-router-dom';
 import type { SaldosDosParticipantes } from '@controle/shared';
 import { formatarValor, paraCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
-import { deslocarMes, formatarMes, mesAtual } from '@/lib/utils';
+import { deslocarMes, formatarMes } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 import { Valor } from '@/components/ui/valor';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 /**
  * Com quem as contas estão desacertadas.
@@ -24,7 +25,9 @@ import { Valor } from '@/components/ui/valor';
  * esconderia a dívida mais antiga, que é justamente a que precisa aparecer.
  */
 export function Participantes() {
-  const [mes, setMes] = useParametroDaUrl('mes', mesAtual());
+  // O mês em que a tela abre segue Configurações → Datas.
+  const mesInicial = useMesInicial();
+  const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
 
   const saldos = useQuery({
     queryKey: ['saldos-participantes', mes],

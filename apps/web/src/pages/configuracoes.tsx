@@ -3,12 +3,16 @@ import { TituloDaSecao } from '@/components/ui/cartao';
 import { Cartao } from '@/components/ui/cartao';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
+import { MODOS_DO_MES, useModoDoMes } from '@/features/configuracoes/mes-inicial';
 import {
   ITENS_DO_DASHBOARD,
   usePreferenciasDoDashboard,
 } from '@/features/configuracoes/preferencias-do-dashboard';
 
-const ABAS = [{ chave: 'dashboard', rotulo: 'Dashboard' }] as const;
+const ABAS = [
+  { chave: 'dashboard', rotulo: 'Dashboard' },
+  { chave: 'datas', rotulo: 'Datas' },
+] as const;
 
 /**
  * Preferências do app, em abas.
@@ -48,6 +52,7 @@ export function Configuracoes() {
       </div>
 
       {aba === 'dashboard' && <AbaDoDashboard />}
+      {aba === 'datas' && <AbaDeDatas />}
     </>
   );
 }
@@ -88,6 +93,54 @@ function AbaDoDashboard() {
           </Cartao>
         </section>
       ))}
+    </div>
+  );
+}
+
+function AbaDeDatas() {
+  const [modo, definir] = useModoDoMes();
+
+  return (
+    <div className="flex flex-col gap-4">
+      <p className="text-sm text-texto-suave">
+        Em que mês as telas abrem. As setas continuam levando a qualquer mês; isto só muda o ponto
+        de partida. A escolha vale para este aparelho.
+      </p>
+
+      <div role="radiogroup" aria-label="Mês em que as telas abrem" className="flex flex-col gap-2">
+        {MODOS_DO_MES.map((opcao) => {
+          const escolhida = modo === opcao.valor;
+          return (
+            <button
+              key={opcao.valor}
+              type="button"
+              role="radio"
+              aria-checked={escolhida}
+              onClick={() => definir(opcao.valor)}
+              className={cn(
+                'flex min-h-11 items-start gap-3 rounded-padrao border p-4 text-left transition-colors',
+                escolhida
+                  ? 'border-destaque bg-destaque-suave'
+                  : 'border-borda bg-superficie hover:bg-superficie-2',
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border-2',
+                  escolhida ? 'border-destaque' : 'border-borda',
+                )}
+              >
+                {escolhida && <span className="size-2.5 rounded-full bg-destaque" />}
+              </span>
+              <span className="flex flex-col gap-1">
+                <span className="text-sm font-medium text-texto">{opcao.rotulo}</span>
+                <span className="text-xs text-texto-suave">{opcao.explicacao}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

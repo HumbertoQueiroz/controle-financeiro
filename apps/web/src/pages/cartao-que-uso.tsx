@@ -4,12 +4,13 @@ import type { CartaoQueUso, Lancamento } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
-import { deslocarMes, formatarData, formatarMes, mesDeTrabalho } from '@/lib/utils';
+import { deslocarMes, formatarData, formatarMes } from '@/lib/utils';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
 import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 /** O mês em que a compra vence: o mesmo corte de contas a pagar. */
 function mesDoVencimento(item: Lancamento): string {
@@ -32,7 +33,9 @@ function somaDoRestante(itens: Lancamento[]): string {
  */
 export function CartaoQueUsoPagina() {
   const { id = '' } = useParams();
-  const [mes, setMes] = useParametroDaUrl('mes', mesDeTrabalho());
+  // O mês em que a tela abre segue Configurações → Datas.
+  const mesInicial = useMesInicial();
+  const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
 
   const cartoes = useQuery({
     queryKey: ['cartoes', 'que-uso'],

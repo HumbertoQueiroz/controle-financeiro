@@ -64,16 +64,18 @@ fatura, no rateio e na lista de pessoas. É o que permite reconhecer quem é que
 
 ### O mês que abre
 
-Até o dia **5**, o dashboard abre no mês corrente. **A partir do dia 6, ele abre no mês
-seguinte** — e o mesmo vale para o mês da fatura na tela de importação.
+Você escolhe em **Mais → Configurações**, aba **Datas**. Vale para o dashboard, a pagar, a
+receber, orçamento, categorias, participantes, fechamento e cartões:
 
-É o ponto do mês em que a fatura já venceu e o salário já entrou: dali em diante você está
-planejando o mês que vem, não conferindo o que acabou. As setas continuam levando a qualquer
-mês.
+| Opção                            | Em que mês as telas abrem                                                                                                                                                                                                                              |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Automático (mês de trabalho)** | O padrão. As telas do mês abrem no mês seguinte **depois do 5º dia útil** (segunda a sexta; feriados não contam). Cada cartão vira para a fatura seguinte **depois do vencimento dele**, e o mês da importação segue o vencimento do cartão escolhido. |
+| **Mês atual**                    | Sempre no mês do calendário.                                                                                                                                                                                                                           |
+| **Próximo mês**                  | Sempre no mês seguinte ao do calendário.                                                                                                                                                                                                               |
 
-> As outras telas — a pagar, a receber, categorias, participantes — continuam abrindo no mês
-> do calendário. Elas respondem sobre um mês específico, não sobre "o mês em que estou
-> mexendo".
+O automático existe porque, passado o 5º dia útil, o salário já entrou e as contas do mês
+já venceram: dali em diante você está planejando o mês que vem. As setas continuam levando a
+qualquer mês; a opção só muda o ponto de partida. A escolha fica guardada neste aparelho.
 
 ### Escolher o que aparece
 

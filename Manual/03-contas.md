@@ -7,9 +7,9 @@ São duas telas com o mesmo funcionamento, trocando apenas o lado do dinheiro.
 
 ## Filtrar o que aparece
 
-No topo, as setas escolhem o mês. **Até o dia 5 a tela abre no mês corrente; a partir do dia
-6, no mês seguinte** — a fatura do mês que acabou já venceu e o salário entrou, e quem abre
-contas a pagar depois disso está tratando do próximo. Abaixo, três filtros:
+No topo, as setas escolhem o mês. Em que mês a tela abre depende de **Configurações →
+Datas**: no automático (o padrão), ela passa para o mês seguinte depois do 5º dia útil; dá
+para fixar no mês atual ou no próximo. Abaixo, três filtros:
 
 | Filtro        | Mostra                            |
 | ------------- | --------------------------------- |
