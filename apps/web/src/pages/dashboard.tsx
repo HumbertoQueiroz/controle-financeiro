@@ -290,9 +290,10 @@ function CartaoDeSaldo({
 
         <Valor valor={dados.saldo} tom="automatico" tamanho="grande" />
 
-        {/* Quebra em vez de vazar: com quatro cards lado a lado, "R$ 7.842,71" não cabe ao
-            lado das entradas e encostava na borda do card. */}
-        <div className="flex flex-wrap gap-x-6 gap-y-2">
+        {/* Sempre uma embaixo da outra, em todos os cards: lado a lado, "R$ 7.842,71" não
+            cabia e encostava na borda, e quebrar só onde não cabe deixava cada card de um
+            jeito. */}
+        <div className="flex flex-col gap-2">
           {[
             { rotulo: 'Entradas', valor: dados.entradas, cor: 'text-entrada', Icone: ArrowDown },
             { rotulo: 'Saídas', valor: dados.saidas, cor: 'text-saida', Icone: ArrowUp },
