@@ -1,5 +1,6 @@
 import {
   ArrowsClockwise,
+  GearSix,
   Bank,
   ChartPieSlice,
   CaretRight,
@@ -111,6 +112,12 @@ const SECOES: { para: string; titulo: string; descricao: string; Icone: Icon }[]
     titulo: 'Minha conta',
     descricao: 'Senha, meus dados, instalar o app e exclusão',
     Icone: UserCircle,
+  },
+  {
+    para: '/app/configuracoes',
+    titulo: 'Configurações',
+    descricao: 'O que aparece no Dashboard',
+    Icone: GearSix,
   },
   {
     para: '/apoie',

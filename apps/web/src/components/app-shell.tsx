@@ -20,6 +20,7 @@ import {
   Sun,
   UserCircle,
   UsersThree,
+  GearSix,
 } from '@phosphor-icons/react';
 import type { Icon } from '@phosphor-icons/react';
 import { useState } from 'react';
@@ -112,7 +113,14 @@ export function AppShell() {
       {/* Barra lateral: só a partir de lg, onde há largura sobrando */}
       <aside className="sem-impressao hidden w-60 shrink-0 flex-col gap-1 border-r border-borda bg-superficie p-4 lg:flex">
         <div className="flex items-center justify-between gap-1 pb-2">
-          <Marca tamanho={24} className="px-3 text-sm" />
+          {/* O nome de quem está logado logo abaixo da marca: com a família usando o mesmo
+              computador, é o jeito de saber de quem é a conta aberta. */}
+          <div className="flex min-w-0 flex-col gap-0.5 px-3">
+            <Marca tamanho={24} className="text-sm" />
+            {usuario?.nome && (
+              <span className="truncate pl-8 text-xs text-texto-suave">{usuario.nome}</span>
+            )}
+          </div>
 
           {/* O tema também no desktop: ele só existia no cabeçalho do celular, e quem usa
               no computador ficava sem caminho nenhum para trocar. */}
@@ -147,6 +155,9 @@ export function AppShell() {
             />
           )}
           <ItemLateral item={{ para: '/app/conta', rotulo: 'Minha conta', Icone: UserCircle }} />
+          <ItemLateral
+            item={{ para: '/app/configuracoes', rotulo: 'Configurações', Icone: GearSix }}
+          />
           <ItemLateral item={{ para: '/apoie', rotulo: 'Apoie', Icone: Heart }} />
 
           <button

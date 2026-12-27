@@ -75,6 +75,16 @@ mês.
 > do calendário. Elas respondem sobre um mês específico, não sobre "o mês em que estou
 > mexendo".
 
+### Escolher o que aparece
+
+Em **Mais → Configurações**, aba **Dashboard**, cada card de saldo e cada seção (aviso de
+atrasados, A pagar, A receber, Por categoria, Participantes) tem uma chave de liga/desliga.
+Embaixo de cada chave, um texto curto diz o que entra no cálculo daquele item.
+
+Tudo começa ligado. Pelo menos um item fica sempre ligado: com um só restando, a chave dele
+não desliga, para o Dashboard nunca abrir vazio. A escolha fica guardada **neste aparelho**
+— no celular e no computador você escolhe separadamente.
+
 ## Orçamento do mês
 
 Em **Mais → Orçamento do mês**. É onde se confere, lançamento por lançamento, de onde os

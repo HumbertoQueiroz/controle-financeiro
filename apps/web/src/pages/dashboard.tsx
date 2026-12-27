@@ -18,6 +18,7 @@ import type {
 import { formatarValor } from '@controle/shared';
 import { api } from '@/lib/api';
 import { DetalheDoSaldoPainel } from '@/features/lancamentos/detalhe-do-saldo';
+import { usePreferenciasDoDashboard } from '@/features/configuracoes/preferencias-do-dashboard';
 import { cn, deslocarMes, mesDeTrabalho } from '@/lib/utils';
 import { useParametroDaUrl } from '@/lib/url';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
@@ -44,6 +45,11 @@ export function Dashboard() {
   });
 
   const dados = dashboard.data;
+  // O que a pessoa desligou em Configurações → Dashboard.
+  const { visivel } = usePreferenciasDoDashboard();
+  const algumCard = (
+    ['saldo-realizado', 'so-meu', 'saldo-previsto', 'com-estimativas'] as const
+  ).some(visivel);
 
   return (
     <>
@@ -80,35 +86,45 @@ export function Dashboard() {
 
               Duas colunas a partir de `sm:` e quatro só em `xl:`: com quatro lado a lado num
               notebook, o valor grande quebra em duas linhas na casa dos milhares. */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <CartaoDeSaldo
-              titulo="Saldo realizado"
-              auxilio="O que de fato entrou e saiu até agora"
-              dados={dados.saldoRealizado}
-              destacado
-              aoAbrir={() => setDetalhando('REALIZADO')}
-            />
-            <CartaoDeSaldo
-              titulo="Só meu"
-              auxilio="Sem o que é de terceiros, dos dois lados"
-              dados={dados.saldoSoMeu}
-              aoAbrir={() => setDetalhando('SO_MEU')}
-            />
-            <CartaoDeSaldo
-              titulo="Saldo previsto"
-              auxilio="Contando só o que o cartão já confirmou"
-              dados={dados.saldoPrevisto}
-              aoAbrir={() => setDetalhando('PREVISTO')}
-            />
-            <CartaoDeSaldo
-              titulo="Com estimativas"
-              auxilio="Somando as assinaturas ainda não cobradas"
-              dados={dados.saldoPrevistoComEstimativas}
-              aoAbrir={() => setDetalhando('COM_ESTIMATIVAS')}
-            />
-          </div>
+          {algumCard && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {visivel('saldo-realizado') && (
+                <CartaoDeSaldo
+                  titulo="Saldo realizado"
+                  auxilio="O que de fato entrou e saiu até agora"
+                  dados={dados.saldoRealizado}
+                  destacado
+                  aoAbrir={() => setDetalhando('REALIZADO')}
+                />
+              )}
+              {visivel('so-meu') && (
+                <CartaoDeSaldo
+                  titulo="Só meu"
+                  auxilio="Sem o que é de terceiros, dos dois lados"
+                  dados={dados.saldoSoMeu}
+                  aoAbrir={() => setDetalhando('SO_MEU')}
+                />
+              )}
+              {visivel('saldo-previsto') && (
+                <CartaoDeSaldo
+                  titulo="Saldo previsto"
+                  auxilio="Contando só o que o cartão já confirmou"
+                  dados={dados.saldoPrevisto}
+                  aoAbrir={() => setDetalhando('PREVISTO')}
+                />
+              )}
+              {visivel('com-estimativas') && (
+                <CartaoDeSaldo
+                  titulo="Com estimativas"
+                  auxilio="Somando as assinaturas ainda não cobradas"
+                  dados={dados.saldoPrevistoComEstimativas}
+                  aoAbrir={() => setDetalhando('COM_ESTIMATIVAS')}
+                />
+              )}
+            </div>
+          )}
 
-          {dados.atrasados > 0 && (
+          {visivel('atrasados') && dados.atrasados > 0 && (
             <Link to={`/app/a-pagar?mes=${mes}`}>
               <Cartao className="flex items-center gap-3 border-atencao/40 p-4 transition-colors hover:bg-superficie-2">
                 <Warning size={20} aria-hidden className="shrink-0 text-atencao" />
@@ -122,84 +138,92 @@ export function Dashboard() {
             </Link>
           )}
 
-          <Secao
-            titulo="A pagar"
-            Icone={ArrowUp}
-            total={dados.aPagar.total}
-            tom="saida"
-            blocos={dados.aPagar.blocos.map((bloco) => ({
-              ...bloco,
-              destino: `/app/a-pagar?mes=${mes}&filtro=${bloco.filtro}`,
-            }))}
-          />
+          {visivel('a-pagar') && (
+            <Secao
+              titulo="A pagar"
+              Icone={ArrowUp}
+              total={dados.aPagar.total}
+              tom="saida"
+              blocos={dados.aPagar.blocos.map((bloco) => ({
+                ...bloco,
+                destino: `/app/a-pagar?mes=${mes}&filtro=${bloco.filtro}`,
+              }))}
+            />
+          )}
 
           {/* O outro lado do mês, depois do a pagar: a pergunta que abre o app é "quanto eu
               devo", e o que entra vem em seguida. Dois blocos porque cobrar de alguém
               depende de uma conversa e um salário não depende de nada. */}
-          <Secao
-            titulo="A receber"
-            Icone={ArrowDown}
-            total={dados.aReceber.total}
-            tom="entrada"
-            blocos={dados.aReceber.blocos.map((bloco) => ({
-              ...bloco,
-              tom: 'entrada' as const,
-              destino:
-                bloco.chave === 'a-receber-participantes'
-                  ? `/app/participantes?mes=${mes}`
-                  : `/app/a-receber?mes=${mes}`,
-            }))}
-          />
-
-          <Secao
-            titulo="Por categoria"
-            Icone={SquaresFour}
-            blocos={[
-              {
-                chave: 'despesas',
-                titulo: 'Despesas',
-                total: dados.categorias.despesas.total,
-                quantidade: dados.categorias.despesas.linhas.length,
-                linhas: dados.categorias.despesas.linhas,
-                destino: `/app/categorias?mes=${mes}&direcao=PAYABLE`,
-                tom: 'saida' as const,
-              },
-              {
-                chave: 'entradas',
-                titulo: 'Entradas',
-                total: dados.categorias.entradas.total,
-                quantidade: dados.categorias.entradas.linhas.length,
-                linhas: dados.categorias.entradas.linhas,
-                destino: `/app/categorias?mes=${mes}&direcao=RECEIVABLE`,
+          {visivel('a-receber') && (
+            <Secao
+              titulo="A receber"
+              Icone={ArrowDown}
+              total={dados.aReceber.total}
+              tom="entrada"
+              blocos={dados.aReceber.blocos.map((bloco) => ({
+                ...bloco,
                 tom: 'entrada' as const,
-              },
-            ]}
-          />
+                destino:
+                  bloco.chave === 'a-receber-participantes'
+                    ? `/app/participantes?mes=${mes}`
+                    : `/app/a-receber?mes=${mes}`,
+              }))}
+            />
+          )}
 
-          <Secao
-            titulo="Participantes"
-            Icone={UsersThree}
-            blocos={[
-              {
-                chave: 'a-receber',
-                titulo: 'Receber',
-                total: dados.participantes.aReceber.total,
-                quantidade: dados.participantes.aReceber.quantidade,
-                linhas: dados.participantes.aReceber.linhas,
-                destino: `/app/participantes?mes=${mes}`,
-                tom: 'entrada' as const,
-              },
-              {
-                chave: 'a-pagar',
-                titulo: 'Pagar',
-                total: dados.participantes.aPagar.total,
-                quantidade: dados.participantes.aPagar.quantidade,
-                linhas: dados.participantes.aPagar.linhas,
-                destino: `/app/participantes?mes=${mes}`,
-                tom: 'saida' as const,
-              },
-            ]}
-          />
+          {visivel('categorias') && (
+            <Secao
+              titulo="Por categoria"
+              Icone={SquaresFour}
+              blocos={[
+                {
+                  chave: 'despesas',
+                  titulo: 'Despesas',
+                  total: dados.categorias.despesas.total,
+                  quantidade: dados.categorias.despesas.linhas.length,
+                  linhas: dados.categorias.despesas.linhas,
+                  destino: `/app/categorias?mes=${mes}&direcao=PAYABLE`,
+                  tom: 'saida' as const,
+                },
+                {
+                  chave: 'entradas',
+                  titulo: 'Entradas',
+                  total: dados.categorias.entradas.total,
+                  quantidade: dados.categorias.entradas.linhas.length,
+                  linhas: dados.categorias.entradas.linhas,
+                  destino: `/app/categorias?mes=${mes}&direcao=RECEIVABLE`,
+                  tom: 'entrada' as const,
+                },
+              ]}
+            />
+          )}
+
+          {visivel('participantes') && (
+            <Secao
+              titulo="Participantes"
+              Icone={UsersThree}
+              blocos={[
+                {
+                  chave: 'a-receber',
+                  titulo: 'Receber',
+                  total: dados.participantes.aReceber.total,
+                  quantidade: dados.participantes.aReceber.quantidade,
+                  linhas: dados.participantes.aReceber.linhas,
+                  destino: `/app/participantes?mes=${mes}`,
+                  tom: 'entrada' as const,
+                },
+                {
+                  chave: 'a-pagar',
+                  titulo: 'Pagar',
+                  total: dados.participantes.aPagar.total,
+                  quantidade: dados.participantes.aPagar.quantidade,
+                  linhas: dados.participantes.aPagar.linhas,
+                  destino: `/app/participantes?mes=${mes}`,
+                  tom: 'saida' as const,
+                },
+              ]}
+            />
+          )}
         </>
       )}
 
@@ -263,7 +287,9 @@ function CartaoDeSaldo({
 
         <Valor valor={dados.saldo} tom="automatico" tamanho="grande" />
 
-        <div className="flex gap-6">
+        {/* Quebra em vez de vazar: com quatro cards lado a lado, "R$ 7.842,71" não cabe ao
+            lado das entradas e encostava na borda do card. */}
+        <div className="flex flex-wrap gap-x-6 gap-y-2">
           {[
             { rotulo: 'Entradas', valor: dados.entradas, cor: 'text-entrada', Icone: ArrowDown },
             { rotulo: 'Saídas', valor: dados.saidas, cor: 'text-saida', Icone: ArrowUp },

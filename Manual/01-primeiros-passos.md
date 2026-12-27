@@ -131,7 +131,8 @@ quando.
 | **Mais**      | Parcelamentos, grupos, relatórios, pessoas, compartilhar e sua conta |
 
 **No computador**, tudo isso aparece de uma vez na barra lateral esquerda — o "Mais" não é
-necessário.
+necessário. No topo dela, logo abaixo de "Peculium", aparece o nome de quem está com a conta
+aberta. **Configurações** fica logo depois de **Minha conta**.
 
 ## Tema claro e escuro
 

@@ -96,6 +96,9 @@ const Relatorios = lazy(() =>
   import('@/pages/relatorios').then((m) => ({ default: m.Relatorios })),
 );
 const Conta = lazy(() => import('@/pages/conta').then((m) => ({ default: m.Conta })));
+const Configuracoes = lazy(() =>
+  import('@/pages/configuracoes').then((m) => ({ default: m.Configuracoes })),
+);
 const AceitarTermos = lazy(() =>
   import('@/pages/aceitar-termos').then((m) => ({ default: m.AceitarTermos })),
 );
@@ -194,6 +197,7 @@ export function App() {
                     <Route path="solicitacoes" element={<Solicitacoes />} />
                     <Route path="compartilhar" element={<Compartilhar />} />
                     <Route path="relatorios" element={<Relatorios />} />
+                    <Route path="configuracoes" element={<Configuracoes />} />
                     <Route path="conta" element={<Conta />} />
 
                     <Route element={<RotaDeAdmin />}>
