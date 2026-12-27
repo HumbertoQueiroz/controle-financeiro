@@ -10,8 +10,32 @@ import {
 } from '@controle/shared';
 import type { Contexto } from '../../lib/contexto.js';
 import { hojeUTC } from '../../lib/datas.js';
-import { fichasDoUsuario } from '../entries/entries.service.js';
+import { fichasDoUsuario, origensNoCartao } from '../entries/entries.service.js';
+import { aplicarResumoDoFamiliar } from '../entries/resumo-do-familiar.js';
+import { listar as listarSolicitacoes } from '../spaces/solicitacoes.service.js';
 import { mesPendenteDaAgenda } from '../entries/agenda.service.js';
+
+/** Por quantos dias a resposta a um pedido seu continua nos avisos. */
+const DIAS_DE_RESPOSTA_NOS_AVISOS = 14;
+
+const MESES = [
+  'janeiro',
+  'fevereiro',
+  'março',
+  'abril',
+  'maio',
+  'junho',
+  'julho',
+  'agosto',
+  'setembro',
+  'outubro',
+  'novembro',
+  'dezembro',
+];
+
+function formatarMesPorExtenso(data: Date): string {
+  return `${MESES[data.getUTCMonth()]} de ${data.getUTCFullYear()}`;
+}
 
 /**
  * Os avisos do usuário, calculados na hora.
@@ -29,14 +53,22 @@ export async function listarAvisos(prisma: PrismaClient, ctx: Contexto, agora = 
 
   const mesCorrente = `${hoje.getUTCFullYear()}-${String(hoje.getUTCMonth() + 1).padStart(2, '0')}`;
 
-  const [aVencer, aguardando, categorias, agendas] = await Promise.all([
+  const [aVencer, aguardando, categorias, agendas, solicitacoes] = await Promise.all([
     prisma.obligation.findMany({
       where: {
         debtorId: { in: idsDasFichas },
         status: { in: ['OPEN', 'PARTIAL'] },
         dueDate: { lt: limite },
       },
-      select: { id: true, description: true, amount: true, settledAmount: true, dueDate: true },
+      select: {
+        id: true,
+        description: true,
+        amount: true,
+        settledAmount: true,
+        dueDate: true,
+        originType: true,
+        originId: true,
+      },
       orderBy: { dueDate: 'asc' },
     }),
     // Pagamento pendente só interessa a quem recebe: quem declarou já sabe que declarou.
@@ -72,12 +104,65 @@ export async function listarAvisos(prisma: PrismaClient, ctx: Contexto, agora = 
         person: { select: CAMPOS_DO_NOME },
       },
     }),
+    listarSolicitacoes(prisma, ctx, false),
   ]);
 
   // Sem `lido` ainda: a leitura é resolvida depois, de uma vez, contra o que foi confirmado.
   const itens: Omit<Aviso, 'lido'>[] = [];
 
+  // Compra de cartão é da fatura: o aviso é um por cartão e mês, com a soma, e não um por
+  // compra. E o vencimento do cartão de outro membro segue a liberação dele — sem ela, o
+  // aviso diz o mês e não o dia, como a lista de contas.
+  const compras = aVencer.filter((obrigacao) => obrigacao.originType === 'CARD_ENTRY');
+  const origens = await origensNoCartao(prisma, compras);
+  const resumos = await aplicarResumoDoFamiliar(
+    prisma,
+    ctx,
+    compras.map((obrigacao) => ({
+      id: obrigacao.id,
+      direcao: 'PAYABLE' as const,
+      origem: 'CARD_ENTRY',
+      cartaoId: origens.get(obrigacao.originId ?? '')?.cartaoId ?? null,
+      cartao: origens.get(obrigacao.originId ?? '')?.cartao ?? null,
+      vencimento: obrigacao.dueDate,
+      atrasado: obrigacao.dueDate < hoje,
+      resumoDoCartao: false,
+      vencimentoOculto: false,
+      restante:
+        paraCentavos(obrigacao.amount.toString()) -
+        paraCentavos(obrigacao.settledAmount.toString()),
+    })),
+  );
+  const porCartao = new Map<string, (typeof resumos)[number][]>();
+
+  for (const compra of resumos) {
+    if (compra.restante <= 0) continue;
+    const chave = `${compra.cartaoId ?? 'cartao'}-${compra.vencimento.toISOString().slice(0, 7)}`;
+    porCartao.set(chave, [...(porCartao.get(chave) ?? []), compra]);
+  }
+
+  for (const [chave, grupo] of porCartao) {
+    const primeira = grupo[0]!;
+    const atrasado = grupo.some((compra) => compra.atrasado);
+    const data = primeira.vencimentoOculto
+      ? formatarMesPorExtenso(primeira.vencimento)
+      : primeira.vencimento.toISOString().slice(0, 10).split('-').reverse().join('/');
+
+    itens.push({
+      id: `venc-cartao-${chave}`,
+      tipo: atrasado ? 'ATRASADO' : 'VENCE_EM_BREVE',
+      titulo: `Sua parte no cartão ${primeira.cartao ?? ''}`.trim(),
+      detalhe: `${atrasado ? 'Venceu' : 'Vence'} em ${data} · ${grupo.length} ${
+        grupo.length === 1 ? 'compra' : 'compras'
+      }`,
+      link: '/app/a-pagar',
+      valor: deCentavos(grupo.reduce((soma, compra) => soma + compra.restante, 0)),
+    });
+  }
+
   for (const obrigacao of aVencer) {
+    if (obrigacao.originType === 'CARD_ENTRY') continue;
+
     const restante =
       paraCentavos(obrigacao.amount.toString()) - paraCentavos(obrigacao.settledAmount.toString());
 
@@ -106,6 +191,43 @@ export async function listarAvisos(prisma: PrismaClient, ctx: Contexto, agora = 
       link: '/app/a-receber',
       valor: pagamento.amount.toString(),
     });
+  }
+
+  // As solicitações: as que esperam a sua decisão e a resposta às suas, dos últimos dias.
+  // Sem isto, o "Não fui eu" da Diene só aparecia para quem abrisse Solicitações por conta.
+  const recente = new Date(hoje);
+  recente.setUTCDate(recente.getUTCDate() - DIAS_DE_RESPOSTA_NOS_AVISOS);
+
+  for (const solicitacao of solicitacoes) {
+    if (solicitacao.possoDecidir) {
+      itens.push({
+        id: `solic-${solicitacao.id}`,
+        tipo: 'SOLICITACAO',
+        titulo: solicitacao.lancamento,
+        detalhe: solicitacao.contestacao
+          ? `${solicitacao.pedidaPor} disse que não fez esta compra`
+          : `${solicitacao.pedidaPor} pediu uma alteração`,
+        link: '/app/solicitacoes',
+        valor: null,
+      });
+    } else if (
+      solicitacao.minha &&
+      solicitacao.situacao !== 'PENDING' &&
+      solicitacao.decididaEm &&
+      solicitacao.decididaEm >= recente
+    ) {
+      const aceita = solicitacao.situacao === 'APPROVED';
+      itens.push({
+        id: `solic-${solicitacao.id}`,
+        tipo: 'SOLICITACAO',
+        titulo: solicitacao.lancamento,
+        detalhe: `${solicitacao.decididaPor ?? 'Quem decide'} ${aceita ? 'aceitou' : 'recusou'} ${
+          solicitacao.contestacao ? 'o seu "Não fui eu"' : 'o seu pedido'
+        }${solicitacao.observacao ? `: “${solicitacao.observacao}”` : ''}`,
+        link: '/app/solicitacoes',
+        valor: null,
+      });
+    }
   }
 
   // O estouro é do mês corrente: avisar sobre meses passados seria cobrar uma decisão que

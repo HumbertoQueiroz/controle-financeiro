@@ -91,7 +91,10 @@ Se aparecer uma compra que você não fez, toque em **Não fui eu** nela e, se q
 comentário. O titular do cartão recebe o pedido em **Solicitações** e decide:
 
 - **aceitar** tira a compra da sua conta, e ela volta a ser só dele na fatura;
-- **recusar** deixa a compra com você, e você vê a resposta dele em Solicitações.
+- **recusar** deixa a compra com você; a resposta, com a justificativa dele se houver, aparece
+  nos **avisos** (o sino) e em Solicitações.
+
+O pedido também chega para ele nos avisos.
 
 Enquanto ele não decide, a compra fica com o selo **Contestada**. Compra que já tem pagamento
 não pode ser contestada: remova o pagamento antes.
@@ -171,7 +174,8 @@ esperam a sua decisão.
 - Em **Esperando você** ficam os pedidos que você pode decidir: os dos lançamentos em que você
   está. Ver um lançamento pela liberação de visão não basta, nem para o dono: aprovar é
   editar, e a liberação é só de leitura. **Aprovar e aplicar** faz a correção na hora;
-  **Recusar** só registra a resposta. Cada campo do pedido aparece com o valor proposto já
+  **Recusar** abre um campo opcional de **justificativa**: escreva o motivo, se quiser, e
+  quem pediu o lê na resposta e no aviso. Cada campo do pedido aparece com o valor proposto já
   legível: a data, o valor, a forma de pagamento e o **nome** da pessoa ou da categoria
   propostas (se ela não estiver na lista da casa, aparece "outra pessoa" ou "outra
   categoria").

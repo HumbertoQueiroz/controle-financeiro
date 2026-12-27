@@ -130,15 +130,20 @@ mostrar nada.
 
 O **sino** no topo. O número em vermelho é o que exige ação hoje.
 
-| Aviso              | Quando aparece                                    |
-| ------------------ | ------------------------------------------------- |
-| **Atrasado**       | Venceu e ninguém pagou                            |
-| **Limite**         | O gasto do mês passou do limite de uma categoria  |
-| **Vence em breve** | Vence nos próximos 7 dias                         |
-| **Confirmar**      | Alguém disse que pagou e espera a sua confirmação |
-| **Fechamento**     | Um acerto combinado para repetir está esperando   |
+| Aviso              | Quando aparece                                                                                                                                    |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Atrasado**       | Venceu e ninguém pagou                                                                                                                            |
+| **Limite**         | O gasto do mês passou do limite de uma categoria                                                                                                  |
+| **Vence em breve** | Vence nos próximos 7 dias                                                                                                                         |
+| **Confirmar**      | Alguém disse que pagou e espera a sua confirmação                                                                                                 |
+| **Fechamento**     | Um acerto combinado para repetir está esperando                                                                                                   |
+| **Solicitação**    | Um pedido de alteração ou um "Não fui eu" espera a sua decisão; ou alguém respondeu a um pedido seu (por 14 dias, com a justificativa, se houver) |
 
 Tocar num aviso leva direto para a tela que resolve.
+
+As compras de cartão aparecem num aviso só por cartão e mês — "Sua parte no cartão Nubank ·
+3 compras" —, com a soma, e não uma por compra. No cartão de outra pessoa da casa, o aviso
+mostra só o mês do vencimento, a menos que o titular tenha liberado o dia para você.
 
 Os avisos são **calculados na hora** e somem sozinhos quando o motivo deixa de existir — a
 conta paga não precisa ser removida da lista.

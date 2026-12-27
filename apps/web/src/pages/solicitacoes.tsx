@@ -15,6 +15,9 @@ import { formatarData, formatarMomento } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
+import { Campo } from '@/components/ui/campo';
+import { Painel } from '@/components/ui/painel';
+import { CLASSE_DA_AREA_DE_TEXTO } from '@/features/lancamentos/painel-de-lancamento';
 
 const ROTULO_DA_SITUACAO: Record<Solicitacao['situacao'], string> = {
   PENDING: 'Aguardando',
@@ -98,11 +101,26 @@ export function Solicitacoes() {
     queryFn: () => api.get<Solicitacao[]>('/solicitacoes'),
   });
 
+  // A recusa pode levar uma justificativa; quem pediu a lê na resposta e no aviso.
+  const [recusando, setRecusando] = useState<Solicitacao | null>(null);
+  const [justificativa, setJustificativa] = useState('');
+
   const decidir = useMutation({
-    mutationFn: ({ id, aprovar }: { id: string; aprovar: boolean }) =>
-      api.post(`/solicitacoes/${id}/${aprovar ? 'aprovar' : 'recusar'}`, {}),
+    mutationFn: ({
+      id,
+      aprovar,
+      observacao,
+    }: {
+      id: string;
+      aprovar: boolean;
+      observacao?: string;
+    }) =>
+      api.post(`/solicitacoes/${id}/${aprovar ? 'aprovar' : 'recusar'}`, {
+        ...(observacao?.trim() && { observacao: observacao.trim() }),
+      }),
     onSuccess: async () => {
       setErro(null);
+      setRecusando(null);
       await clienteDeQuery.invalidateQueries({ queryKey: ['solicitacoes'] });
       await clienteDeQuery.invalidateQueries({ queryKey: ['lancamentos'] });
     },
@@ -176,9 +194,10 @@ export function Solicitacoes() {
                       variante="secundaria"
                       tamanho="pequeno"
                       disabled={decidir.isPending}
-                      onClick={() =>
-                        enviarUmaVez(() => decidir.mutateAsync({ id: item.id, aprovar: false }))
-                      }
+                      onClick={() => {
+                        setJustificativa('');
+                        setRecusando(item);
+                      }}
                     >
                       <X size={16} aria-hidden />
                       Recusar
@@ -203,6 +222,58 @@ export function Solicitacoes() {
           </ul>
         </section>
       )}
+
+      <Painel
+        aberto={recusando !== null}
+        aoFechar={() => setRecusando(null)}
+        titulo="Recusar pedido"
+        descricao={recusando?.lancamento}
+        rodape={
+          <div className="flex gap-2">
+            <Button variante="secundaria" largura="cheia" onClick={() => setRecusando(null)}>
+              Cancelar
+            </Button>
+            <Button
+              largura="cheia"
+              disabled={decidir.isPending}
+              onClick={() =>
+                recusando &&
+                enviarUmaVez(() =>
+                  decidir.mutateAsync({
+                    id: recusando.id,
+                    aprovar: false,
+                    observacao: justificativa,
+                  }),
+                )
+              }
+            >
+              {decidir.isPending ? 'Recusando…' : 'Recusar'}
+            </Button>
+          </div>
+        }
+      >
+        <Campo
+          rotulo="Justificativa (opcional)"
+          auxilio="Quem pediu vê o motivo na resposta e no aviso."
+        >
+          {(id) => (
+            <textarea
+              id={id}
+              rows={3}
+              maxLength={500}
+              value={justificativa}
+              onChange={(evento) => setJustificativa(evento.target.value)}
+              placeholder="Foi no dia em que você usou o cartão no mercado"
+              className={CLASSE_DA_AREA_DE_TEXTO}
+            />
+          )}
+        </Campo>
+        {erro && (
+          <p role="alert" className="text-sm text-negativo">
+            {erro}
+          </p>
+        )}
+      </Painel>
     </>
   );
 }

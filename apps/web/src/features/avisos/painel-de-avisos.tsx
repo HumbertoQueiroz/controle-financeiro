@@ -15,6 +15,7 @@ const ROTULO: Record<TipoDeAviso, string> = {
   CONFIRMAR_PAGAMENTO: 'Confirmar',
   LIMITE_ESTOURADO: 'Limite',
   FECHAMENTO_PENDENTE: 'Fechamento',
+  SOLICITACAO: 'Solicitação',
 };
 
 /** Consulta compartilhada entre o sino e o painel, para um pedido só por janela. */

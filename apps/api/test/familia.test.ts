@@ -2225,6 +2225,62 @@ describe('resumo do cartão para o familiar', () => {
     expect(jaPaga.statusCode).toBe(422);
   });
 
+  it('avisos: compra de cartão vira um aviso por cartão, sem o dia que não foi liberado', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+
+    const avisos = await app.inject({ method: 'GET', url: '/avisos', headers: ana.headers });
+    const doCartao = avisos
+      .json()
+      .itens.filter((aviso: { id: string }) => aviso.id.startsWith('venc-'));
+
+    expect(doCartao).toHaveLength(1);
+    expect(doCartao[0]).toMatchObject({ titulo: 'Sua parte no cartão Nubank', valor: '83.88' });
+    // Só o mês: o dia 20 é do titular, e ele não liberou.
+    expect(doCartao[0].detalhe).toMatch(/^Vence em \p{L}+ de \d{4} · 1 compra$/u);
+  });
+
+  it('avisos: o "não fui eu" chega ao titular e a recusa, com o motivo, volta para quem pediu', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    await compraRepassada(humberto, ana.ficha);
+    const compra = await aPagar(ana.headers);
+    const pedido = await app.inject({
+      method: 'POST',
+      url: '/solicitacoes/contestar',
+      headers: ana.headers,
+      payload: { lancamentoId: compra.id },
+    });
+    const avisosDe = async (headers: Record<string, string>) =>
+      (await app.inject({ method: 'GET', url: '/avisos', headers }))
+        .json()
+        .itens.filter((aviso: { tipo: string }) => aviso.tipo === 'SOLICITACAO');
+
+    expect(await avisosDe({ cookie: humberto.cookie })).toEqual([
+      expect.objectContaining({
+        titulo: 'Farmácia',
+        detalhe: 'Ana disse que não fez esta compra',
+        link: '/app/solicitacoes',
+      }),
+    ]);
+    expect(await avisosDe(ana.headers)).toEqual([]);
+
+    await app.inject({
+      method: 'POST',
+      url: `/solicitacoes/${pedido.json().id}/recusar`,
+      headers: { cookie: humberto.cookie },
+      payload: { observacao: 'Foi no seu aniversário' },
+    });
+
+    expect(await avisosDe({ cookie: humberto.cookie })).toEqual([]);
+    expect(await avisosDe(ana.headers)).toEqual([
+      expect.objectContaining({
+        detalhe: 'Humberto recusou o seu "Não fui eu": “Foi no seu aniversário”',
+      }),
+    ]);
+  });
+
   it('só o titular libera ou consulta o que cada membro vê do cartão', async () => {
     const humberto = await dono();
     const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');

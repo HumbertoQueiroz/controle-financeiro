@@ -25,6 +25,8 @@ export const tipoDeAvisoSchema = z.enum([
   'LIMITE_ESTOURADO',
   /** Um fechamento combinado para repetir todo mês está pronto. */
   'FECHAMENTO_PENDENTE',
+  /** Pedido de alteração ou "Não fui eu" esperando sua decisão, ou a resposta ao seu. */
+  'SOLICITACAO',
 ]);
 
 export const GRAVIDADE_DO_AVISO: Record<z.infer<typeof tipoDeAvisoSchema>, 'alta' | 'media'> = {
@@ -33,6 +35,7 @@ export const GRAVIDADE_DO_AVISO: Record<z.infer<typeof tipoDeAvisoSchema>, 'alta
   VENCE_EM_BREVE: 'media',
   CONFIRMAR_PAGAMENTO: 'media',
   FECHAMENTO_PENDENTE: 'media',
+  SOLICITACAO: 'media',
 };
 
 export const avisoSchema = z.object({
