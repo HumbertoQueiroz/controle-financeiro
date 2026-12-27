@@ -13,13 +13,21 @@ const CAMPOS = {
   paymentMethod: true,
   originType: true,
   counterpartyLabel: true,
+  note: true,
+  settledAt: true,
+  category: { select: { name: true } },
   debtor: { select: CAMPOS_DO_NOME },
   creditor: { select: CAMPOS_DO_NOME },
 } as const;
 
 type ObrigacaoDoBanco = Prisma.ObligationGetPayload<{ select: typeof CAMPOS }>;
 
-function paraItem(obrigacao: ObrigacaoDoBanco, lado: 'PAGAR' | 'RECEBER', donoId: string) {
+function paraItem(
+  obrigacao: ObrigacaoDoBanco,
+  lado: 'PAGAR' | 'RECEBER',
+  donoId: string,
+  proprio: boolean,
+) {
   const valor = paraCentavos(obrigacao.amount.toString());
   const liquidado = paraCentavos(obrigacao.settledAmount.toString());
 
@@ -40,11 +48,19 @@ function paraItem(obrigacao: ObrigacaoDoBanco, lado: 'PAGAR' | 'RECEBER', donoId
       obrigacao.counterpartyLabel ??
       // A ficha "Eu" de outra conta aparece com o nome dela (EXP-019).
       nomeDaFicha(lado === 'PAGAR' ? obrigacao.creditor : obrigacao.debtor, donoId),
+    dataDaBaixa: obrigacao.settledAt,
+    categoria: obrigacao.category?.name ?? null,
+    observacao: proprio ? obrigacao.note : null,
   };
 }
 
-function montarBloco(obrigacoes: ObrigacaoDoBanco[], lado: 'PAGAR' | 'RECEBER', donoId: string) {
-  const itens = obrigacoes.map((obrigacao) => paraItem(obrigacao, lado, donoId));
+function montarBloco(
+  obrigacoes: ObrigacaoDoBanco[],
+  lado: 'PAGAR' | 'RECEBER',
+  donoId: string,
+  proprio: boolean,
+) {
+  const itens = obrigacoes.map((obrigacao) => paraItem(obrigacao, lado, donoId, proprio));
 
   return {
     // O total é do que ainda falta, não do valor original: uma dívida de R$ 100 com R$ 60
@@ -69,6 +85,8 @@ export async function gerarRelatorio(
   donoId: string,
   escopo: GrantScope,
   filtro: FiltroDoRelatorio,
+  /** Se quem pede é a própria dona do relatório. Decide se a observação vai junto. */
+  proprio = false,
 ) {
   const dono = await prisma.user.findUniqueOrThrow({
     where: { id: donoId },
@@ -124,8 +142,8 @@ export async function gerarRelatorio(
     querReceber ? buscar('RECEBER') : Promise.resolve(null),
   ]);
 
-  const aPagar = pagar ? montarBloco(pagar, 'PAGAR', donoId) : null;
-  const aReceber = receber ? montarBloco(receber, 'RECEBER', donoId) : null;
+  const aPagar = pagar ? montarBloco(pagar, 'PAGAR', donoId, proprio) : null;
+  const aReceber = receber ? montarBloco(receber, 'RECEBER', donoId, proprio) : null;
 
   return {
     donoId,

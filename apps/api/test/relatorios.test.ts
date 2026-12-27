@@ -213,6 +213,46 @@ describe('os três modos do relatório', () => {
 });
 
 describe('relatório de outra pessoa', () => {
+  it('a observação vai só no relatório da própria pessoa; a baixa vai para os dois', async () => {
+    const { ana, bruno, pessoaDaAna } = await montarCenario(app);
+    await app.prisma.obligation.updateMany({
+      where: { debtorId: pessoaDaAna.id },
+      data: {
+        note: 'Combinei de pagar em duas vezes',
+        settledAmount: 300,
+        status: 'SETTLED',
+        settledAt: new Date('2026-08-04'),
+      },
+    });
+    await app.prisma.reportGrant.create({
+      data: { ownerId: ana.id, granteeUserId: bruno.id, scope: 'BOTH' },
+    });
+
+    const daAna = (
+      await app.inject({
+        method: 'GET',
+        url: `/relatorios/${ana.id}?situacao=TODAS`,
+        headers: { cookie: await logar(app, 'ana@exemplo.com') },
+      })
+    ).json();
+    const doBruno = (
+      await app.inject({
+        method: 'GET',
+        url: `/relatorios/${ana.id}?situacao=TODAS`,
+        headers: { cookie: await logar(app, 'bruno@exemplo.com') },
+      })
+    ).json();
+
+    expect(daAna.aPagar.itens[0]).toMatchObject({
+      observacao: 'Combinei de pagar em duas vezes',
+      valorLiquidado: '300',
+      status: 'SETTLED',
+    });
+    expect(daAna.aPagar.itens[0].dataDaBaixa).toContain('2026-08-04');
+    expect(doBruno.aPagar.itens[0].observacao).toBeNull();
+    expect(doBruno.aPagar.itens[0].dataDaBaixa).toContain('2026-08-04');
+  });
+
   it('respeita o escopo do consentimento na consulta', async () => {
     const { ana, bruno } = await montarCenario(app);
 

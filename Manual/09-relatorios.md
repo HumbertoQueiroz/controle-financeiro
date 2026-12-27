@@ -21,6 +21,21 @@ também o que já foi pago.
 As quitadas aparecem na lista mas **somam zero** no total — o que falta delas é zero. Elas
 servem para consulta e conferência, não para inflar o total.
 
+## Simplificado ou analítico
+
+- **Simplificado**: uma linha por conta — descrição, com quem, origem, vencimento e o que
+  falta.
+- **Analítico**: tudo da conta — categoria, forma de pagamento, situação (em aberto, parcial,
+  quitada), data da baixa, valor, quanto já foi pago, o que falta e a **observação** do
+  lançamento, embaixo da descrição. Para ver as quitadas, ligue **Incluir quitadas**.
+
+Nos dois, os **totais** ficam no fim: a pagar e a receber com a quantidade de contas, e o
+saldo final quando os dois lados estão no relatório. O PDF segue o formato escolhido — o
+analítico sai em paisagem, para caber as colunas.
+
+> A observação aparece só no **seu** relatório. Quem vê o seu relatório por uma liberação em
+> Compartilhar vê o resto, mas não as suas observações.
+
 ## Filtrar por período e por participante
 
 - **Vence a partir de** e **Até** recortam pelo vencimento. Deixe um dos dois vazio para não

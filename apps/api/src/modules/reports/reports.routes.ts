@@ -51,6 +51,7 @@ export async function reportsRoutes(app: FastifyInstance) {
           request.params.ownerId,
           request.escopoDeRelatorio!,
           request.query,
+          request.usuario?.id === request.params.ownerId,
         ),
       ),
   );

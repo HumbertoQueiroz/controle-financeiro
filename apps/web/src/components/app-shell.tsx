@@ -113,14 +113,7 @@ export function AppShell() {
       {/* Barra lateral: só a partir de lg, onde há largura sobrando */}
       <aside className="sem-impressao hidden w-60 shrink-0 flex-col gap-1 border-r border-borda bg-superficie p-4 lg:flex">
         <div className="flex items-center justify-between gap-1 pb-2">
-          {/* O nome de quem está logado logo abaixo da marca: com a família usando o mesmo
-              computador, é o jeito de saber de quem é a conta aberta. */}
-          <div className="flex min-w-0 flex-col gap-0.5 px-3">
-            <Marca tamanho={24} className="text-sm" />
-            {usuario?.nome && (
-              <span className="truncate pl-8 text-xs text-texto-suave">{usuario.nome}</span>
-            )}
-          </div>
+          <Marca tamanho={24} className="px-3 text-sm" />
 
           {/* O tema também no desktop: ele só existia no cabeçalho do celular, e quem usa
               no computador ficava sem caminho nenhum para trocar. */}
@@ -130,6 +123,13 @@ export function AppShell() {
             <BotaoDeTema tema={tema} alternar={alternar} />
           </div>
         </div>
+
+        {/* O nome de quem está logado logo abaixo da marca, numa linha só dele: ao lado dos
+            ícones não sobrava largura e o nome virava "A…". Com a família usando o mesmo
+            computador, é o jeito de saber de quem é a conta aberta. */}
+        {usuario?.nome && (
+          <p className="-mt-2 truncate px-3 pb-2 pl-11 text-xs text-texto-suave">{usuario.nome}</p>
+        )}
 
         <SeletorDeEspaco className="px-1 pb-2" />
 

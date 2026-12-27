@@ -30,6 +30,14 @@ export const itemDoRelatorioSchema = z.object({
   origem: z.enum(['INVOICE', 'CARD_ENTRY', 'GROUP_EXPENSE', 'RECURRENCE', 'MANUAL']),
   /** A outra ponta. Nulo quando é a instituição do cartão, e não uma pessoa. */
   contraparte: z.string().nullable(),
+  /** Quando a conta foi quitada. Nulo enquanto falta algo. */
+  dataDaBaixa: z.date().nullable(),
+  categoria: z.string().nullable(),
+  /**
+   * A observação do lançamento. Só no relatório da própria pessoa: quem vê o relatório de
+   * outra pela liberação recebe nulo — a observação é anotação pessoal, não dado da conta.
+   */
+  observacao: z.string().nullable(),
 });
 
 export const blocoDoRelatorioSchema = z.object({

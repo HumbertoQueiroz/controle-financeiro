@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { FilePdf } from '@phosphor-icons/react';
 import { useSearchParams } from 'react-router-dom';
 import type { Escopo, ItemDoRelatorio, Pessoa, Relatorio } from '@controle/shared';
+import { ROTULO_DA_FORMA_DE_PAGAMENTO } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
 import { formatarData } from '@/lib/utils';
@@ -20,6 +21,18 @@ const MODOS: { valor: Escopo; rotulo: string }[] = [
   { valor: 'PAYABLE', rotulo: 'A pagar' },
   { valor: 'RECEIVABLE', rotulo: 'A receber' },
 ];
+
+const FORMATOS = [
+  { valor: 'SIMPLIFICADO', rotulo: 'Simplificado' },
+  { valor: 'ANALITICO', rotulo: 'Analítico' },
+] as const;
+
+const ROTULO_DA_SITUACAO: Record<ItemDoRelatorio['status'], string> = {
+  OPEN: 'Em aberto',
+  PARTIAL: 'Parcial',
+  SETTLED: 'Quitada',
+  CANCELLED: 'Cancelada',
+};
 
 const ROTULO_DA_ORIGEM: Record<ItemDoRelatorio['origem'], string> = {
   INVOICE: 'Fatura',
@@ -40,6 +53,8 @@ export function Relatorios() {
   const [pessoasNaUrl, setPessoas] = useParametroDaUrl('pessoas', '');
   const escolhidas = pessoasNaUrl ? pessoasNaUrl.split(',') : [];
   const [gerando, setGerando] = useState(false);
+  const [formatoNaUrl, setFormato] = useParametroDaUrl('formato', 'SIMPLIFICADO');
+  const analitico = formatoNaUrl === 'ANALITICO';
   const [, setBusca] = useSearchParams();
 
   const pessoas = useQuery({ queryKey: ['pessoas'], queryFn: () => api.get<Pessoa[]>('/pessoas') });
@@ -73,7 +88,8 @@ export function Relatorios() {
       const nomes = participantes
         .filter((pessoa) => escolhidas.includes(pessoa.id))
         .map((pessoa) => pessoa.nome);
-      gerarPdfDoRelatorio(relatorio.data, [
+      gerarPdfDoRelatorio(relatorio.data, analitico ? 'ANALITICO' : 'SIMPLIFICADO', [
+        `Formato: ${analitico ? 'analítico' : 'simplificado'}`,
         `Modo: ${MODOS.find((item) => item.valor === modo)!.rotulo}${
           situacao === 'TODAS' ? ', incluindo quitadas' : ', só em aberto'
         }`,
@@ -85,7 +101,7 @@ export function Relatorios() {
     }
   };
 
-  const colunas: ColunaDaLista<ItemDoRelatorio>[] = [
+  const colunasSimplificadas: ColunaDaLista<ItemDoRelatorio>[] = [
     { chave: 'descricao', titulo: 'Descrição', principal: true, render: (item) => item.descricao },
     {
       chave: 'contraparte',
@@ -107,6 +123,57 @@ export function Relatorios() {
       render: (item) => <Valor valor={item.restante} />,
     },
   ];
+
+  // Tudo da conta: forma, categoria, situação, quanto foi pago e quando, e a observação.
+  const colunasAnaliticas: ColunaDaLista<ItemDoRelatorio>[] = [
+    {
+      chave: 'descricao',
+      titulo: 'Descrição',
+      principal: true,
+      render: (item) => (
+        <span className="flex flex-col gap-0.5">
+          {item.descricao}
+          {item.observacao && (
+            <span className="text-xs font-normal text-texto-suave">{item.observacao}</span>
+          )}
+        </span>
+      ),
+    },
+    { chave: 'contraparte', titulo: 'Com quem', render: (item) => item.contraparte ?? 'Cartão' },
+    { chave: 'categoria', titulo: 'Categoria', render: (item) => item.categoria ?? '—' },
+    {
+      chave: 'forma',
+      titulo: 'Forma',
+      render: (item) => ROTULO_DA_FORMA_DE_PAGAMENTO[item.formaDePagamento],
+    },
+    { chave: 'origem', titulo: 'Origem', render: (item) => ROTULO_DA_ORIGEM[item.origem] },
+    { chave: 'vencimento', titulo: 'Vence', render: (item) => formatarData(item.vencimento) },
+    { chave: 'situacao', titulo: 'Situação', render: (item) => ROTULO_DA_SITUACAO[item.status] },
+    {
+      chave: 'baixa',
+      titulo: 'Baixa',
+      render: (item) => (item.dataDaBaixa ? formatarData(item.dataDaBaixa) : '—'),
+    },
+    {
+      chave: 'valor',
+      titulo: 'Valor',
+      alinharADireita: true,
+      render: (item) => <Valor valor={item.valor} />,
+    },
+    {
+      chave: 'pago',
+      titulo: 'Pago',
+      alinharADireita: true,
+      render: (item) => <Valor valor={item.valorLiquidado} />,
+    },
+    {
+      chave: 'restante',
+      titulo: 'Falta',
+      alinharADireita: true,
+      render: (item) => <Valor valor={item.restante} />,
+    },
+  ];
+  const colunas = analitico ? colunasAnaliticas : colunasSimplificadas;
 
   return (
     <>
@@ -148,6 +215,25 @@ export function Relatorios() {
         >
           Incluir quitadas
         </button>
+      </div>
+
+      <div role="group" aria-label="Formato" className="flex gap-2">
+        {FORMATOS.map((item) => (
+          <button
+            key={item.valor}
+            type="button"
+            onClick={() => setFormato(item.valor)}
+            aria-pressed={formatoNaUrl === item.valor}
+            className={cn(
+              'min-h-11 flex-1 rounded-padrao border px-4 text-sm transition-colors sm:flex-none',
+              formatoNaUrl === item.valor
+                ? 'border-destaque bg-destaque-suave font-medium text-destaque hover:opacity-90'
+                : 'border-borda text-texto-suave hover:bg-superficie-2 hover:text-texto',
+            )}
+          >
+            {item.rotulo}
+          </button>
+        ))}
       </div>
 
       {/* Período por vencimento: duas colunas desde o celular, porque cada data é curta. */}
@@ -243,14 +329,6 @@ export function Relatorios() {
 
       {relatorio.data && (
         <>
-          {/* O saldo só existe quando os dois lados foram consultados */}
-          {relatorio.data.saldo !== null && (
-            <Cartao className="flex flex-col gap-1 p-5">
-              <p className="text-sm text-texto-suave">Saldo final</p>
-              <Valor valor={relatorio.data.saldo} tom="automatico" tamanho="grande" />
-            </Cartao>
-          )}
-
           {relatorio.data.aPagar && (
             <Bloco
               titulo="A pagar"
@@ -270,6 +348,8 @@ export function Relatorios() {
               colunas={colunas}
             />
           )}
+
+          <Totais relatorio={relatorio.data} />
         </>
       )}
     </>
@@ -302,5 +382,40 @@ function Bloco({
         <ListaDeDados itens={itens} colunas={colunas} chaveDoItem={(item) => item.id} />
       )}
     </section>
+  );
+}
+
+/** Os totalizadores, no fim do relatório, como num extrato. */
+function Totais({ relatorio }: { relatorio: Relatorio }) {
+  const linhas = [
+    relatorio.aPagar && {
+      rotulo: `A pagar · ${relatorio.aPagar.quantidade} ${relatorio.aPagar.quantidade === 1 ? 'conta' : 'contas'}`,
+      valor: relatorio.aPagar.total,
+      tom: 'negativo' as const,
+    },
+    relatorio.aReceber && {
+      rotulo: `A receber · ${relatorio.aReceber.quantidade} ${relatorio.aReceber.quantidade === 1 ? 'conta' : 'contas'}`,
+      valor: relatorio.aReceber.total,
+      tom: 'positivo' as const,
+    },
+  ].filter(Boolean) as { rotulo: string; valor: string; tom: 'positivo' | 'negativo' }[];
+
+  return (
+    <Cartao className="flex flex-col gap-3 p-5">
+      <h2 className="text-base font-semibold text-texto">Totais</h2>
+      {linhas.map((linha) => (
+        <div key={linha.rotulo} className="flex items-center justify-between gap-3 text-sm">
+          <span className="text-texto-suave">{linha.rotulo}</span>
+          <Valor valor={linha.valor} tom={linha.tom} />
+        </div>
+      ))}
+      {/* O saldo só existe quando os dois lados foram consultados */}
+      {relatorio.saldo !== null && (
+        <div className="flex items-center justify-between gap-3 border-t border-borda pt-3">
+          <span className="font-medium text-texto">Saldo final</span>
+          <Valor valor={relatorio.saldo} tom="automatico" tamanho="grande" />
+        </div>
+      )}
+    </Cartao>
   );
 }
