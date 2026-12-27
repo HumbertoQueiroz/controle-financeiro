@@ -9,5 +9,7 @@ allowBuilds:
   '@prisma/client': true
   '@prisma/engines': true
   bcrypt: true
+  # O postinstall do core-js (vem do jspdf) só imprime um pedido de doação.
+  core-js: false
   esbuild: true
   prisma: true

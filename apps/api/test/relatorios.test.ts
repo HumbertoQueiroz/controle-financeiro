@@ -192,6 +192,24 @@ describe('os três modos do relatório', () => {
 
     expect(foraDoPeriodo.json().aPagar.quantidade).toBe(0);
   });
+
+  it('filtra pelas pessoas da outra ponta', async () => {
+    const { ana, pessoaDoBruno } = await montarCenario(app);
+    const cookie = await logar(app, 'ana@exemplo.com');
+
+    const doBruno = (
+      await app.inject({
+        method: 'GET',
+        url: `/relatorios/${ana.id}?pessoas=${pessoaDoBruno.id}`,
+        headers: { cookie },
+      })
+    ).json();
+
+    // A fatura do banco não tem o Bruno na outra ponta: sai. O repasse a ele fica.
+    expect(doBruno.aPagar.quantidade).toBe(0);
+    expect(doBruno.aReceber.quantidade).toBe(1);
+    expect(doBruno.saldo).toBe('120.00');
+  });
 });
 
 describe('relatório de outra pessoa', () => {

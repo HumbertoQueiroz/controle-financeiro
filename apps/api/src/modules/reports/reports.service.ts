@@ -101,8 +101,14 @@ export async function gerarRelatorio(
       where: {
         ...filtroComum,
         ...(lado === 'PAGAR'
-          ? { debtorId: { in: idsDasFichas } }
-          : { creditorId: { in: idsDasFichas } }),
+          ? {
+              debtorId: { in: idsDasFichas },
+              ...(filtro.pessoas?.length && { creditorId: { in: filtro.pessoas } }),
+            }
+          : {
+              creditorId: { in: idsDasFichas },
+              ...(filtro.pessoas?.length && { debtorId: { in: filtro.pessoas } }),
+            }),
         // Cancelada não é dívida de ninguém, em nenhum modo.
         NOT: { status: 'CANCELLED' },
       },

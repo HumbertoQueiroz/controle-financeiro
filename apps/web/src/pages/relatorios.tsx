@@ -1,5 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import type { Escopo, ItemDoRelatorio, Relatorio } from '@controle/shared';
+import { useState } from 'react';
+import { FilePdf } from '@phosphor-icons/react';
+import { useSearchParams } from 'react-router-dom';
+import type { Escopo, ItemDoRelatorio, Pessoa, Relatorio } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
 import { formatarData } from '@/lib/utils';
@@ -8,6 +11,8 @@ import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { ListaDeDados, type ColunaDaLista } from '@/components/ui/lista-de-dados';
 import { Valor } from '@/components/ui/valor';
+import { Button } from '@/components/ui/button';
+import { Campo, Input } from '@/components/ui/campo';
 import { cn } from '@/lib/utils';
 
 const MODOS: { valor: Escopo; rotulo: string }[] = [
@@ -29,13 +34,56 @@ export function Relatorios() {
   const [modoNaUrl, setModo] = useParametroDaUrl('modo', 'BOTH');
   const modo: Escopo = modoNaUrl === 'PAYABLE' || modoNaUrl === 'RECEIVABLE' ? modoNaUrl : 'BOTH';
   const [situacao, setSituacao] = useParametroDaUrl('situacao', 'ABERTAS');
+  // Os filtros ficam na URL, como os demais: o link copiado abre o mesmo recorte.
+  const [de, setDe] = useParametroDaUrl('de', '');
+  const [ate, setAte] = useParametroDaUrl('ate', '');
+  const [pessoasNaUrl, setPessoas] = useParametroDaUrl('pessoas', '');
+  const escolhidas = pessoasNaUrl ? pessoasNaUrl.split(',') : [];
+  const [gerando, setGerando] = useState(false);
+  const [, setBusca] = useSearchParams();
+
+  const pessoas = useQuery({ queryKey: ['pessoas'], queryFn: () => api.get<Pessoa[]>('/pessoas') });
+  // Sem a ficha "Eu": o relatório já é seu, e filtrar por você na outra ponta não traz nada.
+  const participantes = (pessoas.data ?? []).filter((pessoa) => pessoa.usuarioId !== usuario?.id);
+
+  const consulta = new URLSearchParams({ escopo: modo, situacao });
+  if (de) consulta.set('de', de);
+  if (ate) consulta.set('ate', ate);
+  for (const id of escolhidas) consulta.append('pessoas', id);
 
   const relatorio = useQuery({
-    queryKey: ['relatorio', usuario?.id, modo, situacao],
-    queryFn: () =>
-      api.get<Relatorio>(`/relatorios/${usuario!.id}?escopo=${modo}&situacao=${situacao}`),
+    queryKey: ['relatorio', usuario?.id, consulta.toString()],
+    queryFn: () => api.get<Relatorio>(`/relatorios/${usuario!.id}?${consulta}`),
     enabled: Boolean(usuario),
   });
+
+  const alternarPessoa = (id: string) =>
+    setPessoas(
+      (escolhidas.includes(id) ? escolhidas.filter((x) => x !== id) : [...escolhidas, id]).join(
+        ',',
+      ),
+    );
+
+  const gerarPdf = async () => {
+    if (!relatorio.data) return;
+    setGerando(true);
+    try {
+      // Carregado só no toque: a biblioteca de PDF pesa e quase ninguém a usa.
+      const { gerarPdfDoRelatorio } = await import('@/features/relatorios/gerar-pdf');
+      const nomes = participantes
+        .filter((pessoa) => escolhidas.includes(pessoa.id))
+        .map((pessoa) => pessoa.nome);
+      gerarPdfDoRelatorio(relatorio.data, [
+        `Modo: ${MODOS.find((item) => item.valor === modo)!.rotulo}${
+          situacao === 'TODAS' ? ', incluindo quitadas' : ', só em aberto'
+        }`,
+        `Período: ${de ? formatarData(de) : 'início'} a ${ate ? formatarData(ate) : 'hoje em diante'}`,
+        `Participantes: ${nomes.length ? nomes.join(', ') : 'todos'}`,
+      ]);
+    } finally {
+      setGerando(false);
+    }
+  };
 
   const colunas: ColunaDaLista<ItemDoRelatorio>[] = [
     { chave: 'descricao', titulo: 'Descrição', principal: true, render: (item) => item.descricao },
@@ -102,6 +150,89 @@ export function Relatorios() {
         </button>
       </div>
 
+      {/* Período por vencimento: duas colunas desde o celular, porque cada data é curta. */}
+      <div className="grid grid-cols-2 gap-3">
+        <Campo rotulo="Vence a partir de">
+          {(id) => (
+            <Input
+              id={id}
+              type="date"
+              value={de}
+              max={ate || undefined}
+              onChange={(e) => setDe(e.target.value)}
+            />
+          )}
+        </Campo>
+        <Campo rotulo="Até">
+          {(id) => (
+            <Input
+              id={id}
+              type="date"
+              value={ate}
+              min={de || undefined}
+              onChange={(e) => setAte(e.target.value)}
+            />
+          )}
+        </Campo>
+      </div>
+
+      {participantes.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm font-medium text-texto">
+            Participantes{' '}
+            <span className="font-normal text-texto-suave">
+              {escolhidas.length ? `(${escolhidas.length})` : '(todos)'}
+            </span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {participantes.map((pessoa) => {
+              const ativa = escolhidas.includes(pessoa.id);
+              return (
+                <button
+                  key={pessoa.id}
+                  type="button"
+                  onClick={() => alternarPessoa(pessoa.id)}
+                  aria-pressed={ativa}
+                  className={cn(
+                    'min-h-11 rounded-full border px-4 text-sm transition-colors',
+                    ativa
+                      ? 'border-destaque bg-destaque-suave font-medium text-destaque hover:opacity-90'
+                      : 'border-borda text-texto-suave hover:bg-superficie-2 hover:text-texto',
+                  )}
+                >
+                  {pessoa.nome}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={gerarPdf} disabled={!relatorio.data || gerando}>
+          <FilePdf size={18} aria-hidden />
+          {gerando ? 'Gerando…' : 'Gerar PDF'}
+        </Button>
+        {(de || ate || escolhidas.length > 0) && (
+          <Button
+            variante="fantasma"
+            onClick={() =>
+              // Uma troca só na URL: três `set` seguidos se atropelariam e só o último ficava.
+              setBusca(
+                (atual) => {
+                  const parametros = new URLSearchParams(atual);
+                  for (const nome of ['de', 'ate', 'pessoas']) parametros.delete(nome);
+                  return parametros;
+                },
+                { replace: true },
+              )
+            }
+          >
+            Limpar filtros
+          </Button>
+        )}
+      </div>
+
       {relatorio.isLoading && <Carregando linhas={4} />}
       {relatorio.isError && (
         <Erro
@@ -166,7 +297,7 @@ function Bloco({
       </div>
 
       {itens.length === 0 ? (
-        <Vazio titulo="Nada por aqui" descricao="Não há nada em aberto neste modo." />
+        <Vazio titulo="Nada por aqui" descricao="Não há nada neste filtro." />
       ) : (
         <ListaDeDados itens={itens} colunas={colunas} chaveDoItem={(item) => item.id} />
       )}

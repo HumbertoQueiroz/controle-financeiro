@@ -11,6 +11,11 @@ export const filtroDoRelatorioSchema = z.object({
   de: z.coerce.date().optional(),
   ate: z.coerce.date().optional(),
   situacao: situacaoSchema.default('ABERTAS'),
+  /** Só as contas com estas pessoas na outra ponta. Ausente traz todas. */
+  pessoas: z
+    .union([z.string().uuid(), z.array(z.string().uuid())])
+    .transform((valor) => (Array.isArray(valor) ? valor : [valor]))
+    .optional(),
 });
 
 export const itemDoRelatorioSchema = z.object({

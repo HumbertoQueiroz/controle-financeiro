@@ -21,6 +21,24 @@ também o que já foi pago.
 As quitadas aparecem na lista mas **somam zero** no total — o que falta delas é zero. Elas
 servem para consulta e conferência, não para inflar o total.
 
+## Filtrar por período e por participante
+
+- **Vence a partir de** e **Até** recortam pelo vencimento. Deixe um dos dois vazio para não
+  limitar aquele lado.
+- **Participantes**: toque nos nomes para ver só as contas com essas pessoas na outra ponta
+  (dá para escolher mais de uma). Nenhum escolhido traz todos. Com um participante escolhido,
+  a fatura do banco sai do relatório, porque não tem pessoa do outro lado.
+- **Limpar filtros** volta ao relatório inteiro.
+
+Os filtros ficam no endereço da página: copiar o link abre o mesmo recorte.
+
+## Gerar PDF
+
+**Gerar PDF** baixa o relatório que está na tela como arquivo PDF, com o saldo, as duas
+listas e, no cabeçalho, o modo, o período e os participantes escolhidos — para o arquivo
+dizer sozinho de que recorte ele é. O arquivo é montado no seu aparelho, sem passar pelo
+servidor.
+
 ## O que cada linha traz
 
 | Coluna        | Observação                                                                    |
