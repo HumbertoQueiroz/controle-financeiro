@@ -124,56 +124,7 @@ export function Relatorios() {
     },
   ];
 
-  // Tudo da conta: forma, categoria, situação, quanto foi pago e quando, e a observação.
-  const colunasAnaliticas: ColunaDaLista<ItemDoRelatorio>[] = [
-    {
-      chave: 'descricao',
-      titulo: 'Descrição',
-      principal: true,
-      render: (item) => (
-        <span className="flex flex-col gap-0.5">
-          {item.descricao}
-          {item.observacao && (
-            <span className="text-xs font-normal text-texto-suave">{item.observacao}</span>
-          )}
-        </span>
-      ),
-    },
-    { chave: 'contraparte', titulo: 'Com quem', render: (item) => item.contraparte ?? 'Cartão' },
-    { chave: 'categoria', titulo: 'Categoria', render: (item) => item.categoria ?? '—' },
-    {
-      chave: 'forma',
-      titulo: 'Forma',
-      render: (item) => ROTULO_DA_FORMA_DE_PAGAMENTO[item.formaDePagamento],
-    },
-    { chave: 'origem', titulo: 'Origem', render: (item) => ROTULO_DA_ORIGEM[item.origem] },
-    { chave: 'vencimento', titulo: 'Vence', render: (item) => formatarData(item.vencimento) },
-    { chave: 'situacao', titulo: 'Situação', render: (item) => ROTULO_DA_SITUACAO[item.status] },
-    {
-      chave: 'baixa',
-      titulo: 'Baixa',
-      render: (item) => (item.dataDaBaixa ? formatarData(item.dataDaBaixa) : '—'),
-    },
-    {
-      chave: 'valor',
-      titulo: 'Valor',
-      alinharADireita: true,
-      render: (item) => <Valor valor={item.valor} />,
-    },
-    {
-      chave: 'pago',
-      titulo: 'Pago',
-      alinharADireita: true,
-      render: (item) => <Valor valor={item.valorLiquidado} />,
-    },
-    {
-      chave: 'restante',
-      titulo: 'Falta',
-      alinharADireita: true,
-      render: (item) => <Valor valor={item.restante} />,
-    },
-  ];
-  const colunas = analitico ? colunasAnaliticas : colunasSimplificadas;
+  const colunas = colunasSimplificadas;
 
   return (
     <>
@@ -336,6 +287,7 @@ export function Relatorios() {
               tom="negativo"
               itens={relatorio.data.aPagar.itens}
               colunas={colunas}
+              analitico={analitico}
             />
           )}
 
@@ -346,6 +298,7 @@ export function Relatorios() {
               tom="positivo"
               itens={relatorio.data.aReceber.itens}
               colunas={colunas}
+              analitico={analitico}
             />
           )}
 
@@ -362,12 +315,14 @@ function Bloco({
   tom,
   itens,
   colunas,
+  analitico,
 }: {
   titulo: string;
   total: string;
   tom: 'positivo' | 'negativo';
   itens: ItemDoRelatorio[];
   colunas: ColunaDaLista<ItemDoRelatorio>[];
+  analitico: boolean;
 }) {
   return (
     <section className="flex flex-col gap-3">
@@ -378,6 +333,12 @@ function Bloco({
 
       {itens.length === 0 ? (
         <Vazio titulo="Nada por aqui" descricao="Não há nada neste filtro." />
+      ) : analitico ? (
+        <div className="flex flex-col gap-2">
+          {itens.map((item) => (
+            <ItemAnalitico key={item.id} item={item} />
+          ))}
+        </div>
       ) : (
         <ListaDeDados itens={itens} colunas={colunas} chaveDoItem={(item) => item.id} />
       )}
@@ -416,6 +377,49 @@ function Totais({ relatorio }: { relatorio: Relatorio }) {
           <Valor valor={relatorio.saldo} tom="automatico" tamanho="grande" />
         </div>
       )}
+    </Cartao>
+  );
+}
+
+/**
+ * Uma conta do relatório analítico, como cartão.
+ *
+ * Cartão, e não tabela: onze colunas não cabem nem no desktop — a tabela cortava a descrição
+ * e quebrava cada nome e cada "Cartão de crédito" em três linhas. Aqui a descrição e o valor
+ * ficam no topo, e os detalhes numa grade que se rearranja com a largura.
+ */
+function ItemAnalitico({ item }: { item: ItemDoRelatorio }) {
+  const detalhes: [string, React.ReactNode][] = [
+    ['Com quem', item.contraparte ?? 'Cartão'],
+    ['Categoria', item.categoria ?? '—'],
+    ['Forma', ROTULO_DA_FORMA_DE_PAGAMENTO[item.formaDePagamento]],
+    ['Origem', ROTULO_DA_ORIGEM[item.origem]],
+    ['Vence', formatarData(item.vencimento)],
+    ['Situação', ROTULO_DA_SITUACAO[item.status]],
+    ['Baixa', item.dataDaBaixa ? formatarData(item.dataDaBaixa) : '—'],
+    ['Pago', <Valor key="pago" valor={item.valorLiquidado} />],
+    ['Falta', <Valor key="falta" valor={item.restante} />],
+  ];
+
+  return (
+    <Cartao className="flex flex-col gap-3 p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <span className="font-medium text-texto wrap-anywhere">{item.descricao}</span>
+          {item.observacao && (
+            <span className="text-xs text-texto-suave wrap-anywhere">{item.observacao}</span>
+          )}
+        </div>
+        <Valor valor={item.valor} />
+      </div>
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3 lg:grid-cols-5">
+        {detalhes.map(([rotulo, valor]) => (
+          <div key={rotulo} className="flex min-w-0 flex-col gap-0.5">
+            <dt className="text-xs text-texto-suave">{rotulo}</dt>
+            <dd className="text-texto wrap-anywhere">{valor}</dd>
+          </div>
+        ))}
+      </dl>
     </Cartao>
   );
 }

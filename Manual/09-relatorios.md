@@ -27,7 +27,8 @@ servem para consulta e conferência, não para inflar o total.
   falta.
 - **Analítico**: tudo da conta — categoria, forma de pagamento, situação (em aberto, parcial,
   quitada), data da baixa, valor, quanto já foi pago, o que falta e a **observação** do
-  lançamento, embaixo da descrição. Para ver as quitadas, ligue **Incluir quitadas**.
+  lançamento, embaixo da descrição. Cada conta vira um cartão com os detalhes em grade, que
+  se arruma na largura da tela. Para ver as quitadas, ligue **Incluir quitadas**.
 
 Nos dois, os **totais** ficam no fim: a pagar e a receber com a quantidade de contas, e o
 saldo final quando os dois lados estão no relatório. O PDF segue o formato escolhido — o
