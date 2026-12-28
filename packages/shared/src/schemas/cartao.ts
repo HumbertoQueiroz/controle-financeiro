@@ -76,21 +76,22 @@ export const cartaoSchema = z.object({
   /** O limite total, quando cadastrado. Nulo esconde toda a leitura de limite na tela. */
   limite: z.string().nullable(),
   /**
-   * Quanto do limite está tomado: o que o banco já cobrou e ainda não foi pago.
+   * O gasto: o que o banco já cobrou e ainda não foi pago.
    *
    * São as linhas **não projetadas** das faturas em aberto, menos o que já foi pago nelas.
-   * Parcela futura e assinatura projetada ficam de fora — o banco ainda não cobrou nenhuma
-   * das duas, e contá-las faria o disponível parecer menor do que o cartão aceita hoje.
+   * Parcela futura e assinatura projetada ficam de fora: não são gasto deste mês.
    */
   usado: z.string(),
-  /** `limite − usado`. Nulo quando não há limite cadastrado. */
+  /**
+   * `limite − usado − parcelasAVencer`, a conta do banco: a compra parcelada fica reservada
+   * inteira no limite. Nulo quando não há limite cadastrado.
+   */
   disponivel: z.string().nullable(),
   /**
    * O que já está contratado e ainda vai ser cobrado: parcelas das faturas seguintes.
    *
-   * Fora do `usado` porque não é limite tomado hoje, e ao lado dele porque é dinheiro que
-   * vai tomar — um disponível de R$ 7.000 com R$ 5.000 de parcelas a vencer é uma folga bem
-   * menor do que o número sozinho sugere.
+   * Fora do `usado` porque não é gasto deste mês, mas **desconta do disponível**: o banco já
+   * reservou esse limite.
    */
   parcelasAVencer: z.string(),
   /**

@@ -49,7 +49,11 @@ parcelas do mês já entram: elas são parte da conta que você vai pagar.
 As **parcelas a vencer** são as dos meses seguintes. Não são gasto deste mês, mas **tomam
 limite**: o banco reserva a compra parcelada inteira e devolve o limite conforme cada parcela
 é paga. Por isso o **disponível** é o limite menos o gasto **e** menos as parcelas a vencer —
-a mesma conta do app do banco. A barra mostra essa mesma proporção.
+a mesma conta do app do banco.
+
+A barra tem duas cores: uma para o **gasto** e outra para as **parcelas a vencer**; o que sobra
+do trilho é o disponível. No computador, passar o mouse sobre a barra mostra a legenda, com a
+cor de cada parte e o valor. No celular, os mesmos números estão na linha logo abaixo.
 
 A assinatura projetada (ainda não cobrada) não toma limite: o banco nem a cobrou.
 

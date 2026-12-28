@@ -37,22 +37,70 @@ function useLeitura(cartao: Cartao) {
   };
 }
 
+/**
+ * A barra do limite em duas cores: o gasto e as parcelas a vencer, lado a lado. O que sobra
+ * do trilho é o disponível.
+ *
+ * As duas tomam limite, mas por motivos diferentes — uma é a conta deste mês, a outra é
+ * compra parcelada que o banco já reservou —, e uma cor só escondia quanto de cada.
+ * Passar o mouse mostra a legenda com os valores; no celular, a linha de texto embaixo da
+ * barra já diz os mesmos números.
+ */
 function Barra({ cartao }: { cartao: Cartao }) {
-  const { proporcao, estourado, apertado } = useLeitura(cartao);
+  const { estourado } = useLeitura(cartao);
+  const limite = paraCentavos(cartao.limite ?? '0');
+  const gasto = Math.max(paraCentavos(cartao.usado), 0);
+  const parcelas = Math.max(paraCentavos(cartao.parcelasAVencer), 0);
+  // Estourado, as duas partes dividem a barra cheia na proporção delas.
+  const base = Math.max(limite, gasto + parcelas, 1);
+  const larguraDoGasto = (gasto / base) * 100;
+  const larguraDasParcelas = (parcelas / base) * 100;
+
+  const legenda = [
+    { rotulo: 'Gasto', valor: cartao.usado, cor: estourado ? 'bg-negativo' : 'bg-destaque' },
+    ...(parcelas > 0
+      ? [{ rotulo: 'Parcelas a vencer', valor: cartao.parcelasAVencer, cor: 'bg-saida' }]
+      : []),
+    {
+      rotulo: estourado ? 'Acima do limite' : 'Disponível',
+      valor: cartao.disponivel ?? '0.00',
+      cor: 'bg-superficie-2 ring-1 ring-inset ring-borda',
+    },
+  ];
 
   return (
     <div
-      className="h-1.5 w-full overflow-hidden rounded-full bg-superficie-2 transition-colors group-hover:bg-borda"
+      className="group/barra relative py-1.5"
       role="img"
-      aria-label={`${Math.round(proporcao * 100)}% do limite usado`}
+      aria-label={legenda.map((item) => `${item.rotulo}: ${formatarValor(item.valor)}`).join('; ')}
     >
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-superficie-2 transition-colors group-hover:bg-borda">
+        <div
+          className={cn('h-full transition-all', estourado ? 'bg-negativo' : 'bg-destaque')}
+          style={{ width: `${larguraDoGasto}%` }}
+        />
+        <div
+          className="h-full bg-saida transition-all"
+          style={{ width: `${larguraDasParcelas}%` }}
+        />
+      </div>
+
+      {/* A legenda flutua sobre o conteúdo, e por isso é absoluta: é sobreposição, não
+          fluxo. Só aparece com o mouse; quem toca lê os números na linha de baixo. */}
       <div
-        className={cn(
-          'h-full rounded-full transition-all',
-          estourado ? 'bg-negativo' : apertado ? 'bg-atencao' : 'bg-destaque',
-        )}
-        style={{ width: `${proporcao * 100}%` }}
-      />
+        aria-hidden
+        className="pointer-events-none absolute bottom-full left-0 z-10 hidden min-w-48 flex-col gap-1 rounded-padrao border border-borda bg-superficie p-2 text-xs shadow-lg group-hover/barra:flex"
+      >
+        {legenda.map((item) => (
+          <span key={item.rotulo} className="flex items-center justify-between gap-3">
+            <span className="flex items-center gap-1.5 text-texto-suave">
+              <span className={cn('size-2 shrink-0 rounded-full', item.cor)} />
+              {item.rotulo}
+            </span>
+            <span className="tabular-nums text-texto">{formatarValor(item.valor)}</span>
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
