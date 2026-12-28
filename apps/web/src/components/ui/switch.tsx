@@ -37,13 +37,14 @@ export function Switch({
         aria-checked={ligado}
         aria-describedby={auxilio ? id : undefined}
         onClick={() => aoAlternar(!ligado)}
-        // `flex-row-reverse` põe o trilho à direita do texto sem inverter a ordem no DOM: o
-        // leitor de tela ouve o rótulo antes do estado, que é a ordem em que a frase faz
-        // sentido.
+        // O trilho à esquerda, antes do rótulo: assim todos os switches de uma lista ficam
+        // alinhados na mesma coluna. À direita do texto, cada um caía numa altura conforme o
+        // tamanho do rótulo. O trilho é `aria-hidden`; o leitor de tela ouve o rótulo e o
+        // estado vem do `aria-checked`.
         // `max-w-full` e o rótulo com `min-w-0`: o rótulo costuma ser um nome digitado por
         // alguém, e um nome comprido sem espaço levaria o trilho para fora da tela — onde
         // ninguém mais consegue ligar nem desligar.
-        className="flex min-h-11 w-fit max-w-full flex-row-reverse items-center gap-2.5 rounded-padrao text-left text-sm text-texto"
+        className="flex min-h-11 w-fit max-w-full items-center gap-2.5 rounded-padrao text-left text-sm text-texto"
       >
         <span
           aria-hidden
@@ -67,7 +68,8 @@ export function Switch({
       </button>
 
       {auxilio && (
-        <p id={id} className="text-xs text-texto-suave">
+        // Recuado para começar junto do rótulo: 40px do trilho mais os 10px do espaço.
+        <p id={id} className="pl-[3.125rem] text-xs text-texto-suave">
           {auxilio}
         </p>
       )}
