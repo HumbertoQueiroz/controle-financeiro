@@ -212,6 +212,10 @@ export function ListaDeLancamentos({
 
                     {/* As duas datas juntas: o que foi combinado e o que aconteceu. */}
                     <p className="text-xs text-texto-suave">
+                      {/* Compra de cartão leva a data em que foi feita: só o vencimento não
+                          responde "que gasto foi esse", que é o que se confere no extrato. */}
+                      {item.origem === 'CARD_ENTRY' &&
+                        `Compra em ${formatarData(item.dataDoLancamento)} · `}
                       Vence {textoDoVencimento(item)}
                       {item.dataDaBaixa && ` · baixado em ${formatarData(item.dataDaBaixa)}`}
                     </p>

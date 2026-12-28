@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { SortAscending, SortDescending } from '@phosphor-icons/react';
 import { useParams } from 'react-router-dom';
 import type { CartaoQueUso, Lancamento } from '@controle/shared';
 import { deCentavos, paraCentavos, somarCentavos } from '@controle/shared';
@@ -9,12 +10,22 @@ import { Cartao, TituloDaSecao } from '@/components/ui/cartao';
 import { Carregando, Erro, Vazio } from '@/components/ui/estados';
 import { SeletorDeMes } from '@/components/seletor-de-mes';
 import { Valor } from '@/components/ui/valor';
+import { Button } from '@/components/ui/button';
 import { ListaDeLancamentos } from '@/features/lancamentos/lista-de-lancamentos';
 import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 /** O mês em que a compra vence: o mesmo corte de contas a pagar. */
 function mesDoVencimento(item: Lancamento): string {
   return String(item.vencimento).slice(0, 7);
+}
+
+/** Pela data da compra; o id desempata para a ordem não pular entre recargas. */
+function porDataDaCompra(ordem: string) {
+  const sinal = ordem === 'crescente' ? 1 : -1;
+
+  return (a: Lancamento, b: Lancamento) =>
+    sinal * (new Date(a.dataDoLancamento).getTime() - new Date(b.dataDoLancamento).getTime()) ||
+    a.id.localeCompare(b.id);
 }
 
 function somaDoRestante(itens: Lancamento[]): string {
@@ -36,6 +47,8 @@ export function CartaoQueUsoPagina() {
   // O mês em que a tela abre segue Configurações → Datas.
   const mesInicial = useMesInicial();
   const [mes, setMes] = useParametroDaUrl('mes', mesInicial);
+  // Mais recente primeiro, como o extrato do banco. Fica na URL para sobreviver à recarga.
+  const [ordem, setOrdem] = useParametroDaUrl('ordem', 'decrescente');
 
   const cartoes = useQuery({
     queryKey: ['cartoes', 'que-uso'],
@@ -50,7 +63,7 @@ export function CartaoQueUsoPagina() {
   const cartao = cartoes.data?.find((item) => item.id === id);
   const todas = compras.data ?? [];
   const emAberto = todas.filter((item) => item.status !== 'SETTLED');
-  const doMes = todas.filter((item) => mesDoVencimento(item) === mes);
+  const doMes = todas.filter((item) => mesDoVencimento(item) === mes).sort(porDataDaCompra(ordem));
   const proximos = emAberto.filter((item) => mesDoVencimento(item) > mes);
 
   return (
@@ -99,6 +112,23 @@ export function CartaoQueUsoPagina() {
           titulo={`Nenhuma compra sua em ${formatarMes(mes)}`}
           descricao="Use as setas para ver os outros meses."
         />
+      )}
+
+      {doMes.length > 1 && (
+        <div className="flex justify-end">
+          <Button
+            variante="fantasma"
+            tamanho="pequeno"
+            onClick={() => setOrdem(ordem === 'crescente' ? 'decrescente' : 'crescente')}
+          >
+            {ordem === 'crescente' ? (
+              <SortAscending size={18} aria-hidden />
+            ) : (
+              <SortDescending size={18} aria-hidden />
+            )}
+            {ordem === 'crescente' ? 'Mais antigas primeiro' : 'Mais recentes primeiro'}
+          </Button>
+        </div>
       )}
 
       {doMes.length > 0 && <ListaDeLancamentos itens={doMes} classificavel />}

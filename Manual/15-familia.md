@@ -75,7 +75,9 @@ resumo**, e não a fatura dele:
   parte está em aberto. Toque no cartão para ver **só as suas compras** nele, mês a mês,
   como na tela do seu próprio cartão: abre no mês atual, o número grande é o que você deve
   naquele mês e, embaixo, menores, o que vem nos **próximos meses** e o **total em aberto**.
-  As setas trocam o mês. Cada compra tem o mesmo detalhe das suas outras contas:
+  As setas trocam o mês. Cada compra mostra a **data em que foi feita** e o vencimento, e o
+  botão acima da lista ordena pela data da compra: **mais recentes primeiro** (o padrão) ou
+  **mais antigas primeiro**. Cada compra tem o mesmo detalhe das suas outras contas:
   **Classificar** (a categoria fica na sua conta, e não na fatura do titular), **Dar baixa**,
   o histórico de pagamentos e **Não fui eu**.
 
