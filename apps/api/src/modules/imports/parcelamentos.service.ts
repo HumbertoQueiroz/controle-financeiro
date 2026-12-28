@@ -24,27 +24,36 @@ const CAMPOS = {
       installmentNumber: true,
       amount: true,
       projected: true,
-      invoice: { select: { referenceMonth: true } },
+      invoice: { select: { referenceMonth: true, status: true } },
     },
     orderBy: { installmentNumber: 'asc' as const },
   },
 } as const;
 
 /**
- * Quantas parcelas já foram cobradas.
+ * Onde o parcelamento está: a parcela atual e quantas já foram pagas.
  *
- * As anteriores à primeira lançada aqui contam: um parcelamento que entrou no sistema na 3ª
- * de 3 já teve a 1ª e a 2ª cobradas antes, e contar só o que veio no extrato mostrava
- * "1 de 3" e duas parcelas faltando numa compra que já terminou.
+ * São duas perguntas diferentes. A **atual** é a última que o banco já cobrou — a que veio
+ * no extrato. **Paga** é a que saiu do bolso: fatura quitada, ou, na compra repassada, a cota
+ * com baixa. A 3ª de 3 numa fatura que ainda vai vencer é a atual, mas não está paga, e
+ * contá-la como paga zerava o "falta" de uma conta ainda por pagar.
+ *
+ * As anteriores à primeira lançada aqui contam como cobradas e pagas: um parcelamento que
+ * entrou no sistema na 3ª já teve a 1ª e a 2ª pagas antes, fora do sistema.
  */
-function parcelasPagas(
+function situacao(
   parcelamento: { firstNumber: number; installments: number },
-  vindasNoExtrato: number,
+  parcelas: { numero: number | null; projetada: boolean; paga: boolean }[],
 ) {
-  return Math.min(
-    Math.max(parcelamento.firstNumber - 1, 0) + vindasNoExtrato,
-    parcelamento.installments,
-  );
+  const anteriores = Math.max(parcelamento.firstNumber - 1, 0);
+  const cobradas = parcelas.filter((parcela) => !parcela.projetada);
+  const atual = Math.max(anteriores, ...cobradas.map((parcela) => parcela.numero ?? 0));
+  const pagas = anteriores + cobradas.filter((parcela) => parcela.paga).length;
+
+  return {
+    parcelaAtual: Math.min(atual, parcelamento.installments),
+    parcelasPagas: Math.min(pagas, parcelamento.installments),
+  };
 }
 
 /**
@@ -63,32 +72,31 @@ export async function listar(prisma: PrismaClient, ctx: Contexto) {
 
   const proprios = parcelamentos.map((parcelamento) => {
     const valorDaParcela = paraCentavos(parcelamento.amount.toString());
-    // "Paga" aqui é a parcela que já apareceu num extrato de verdade; a projetada ainda
-    // não aconteceu, e contá-la faria o restante parecer menor do que é.
-    const pagas = parcelasPagas(
-      parcelamento,
-      parcelamento.entries.filter((parcela) => !parcela.projected).length,
-    );
+    const parcelas = parcelamento.entries.map((parcela) => ({
+      id: parcela.id,
+      numero: parcela.installmentNumber,
+      fatura: parcela.invoice.referenceMonth.trim(),
+      valor: deCentavos(paraCentavos(parcela.amount.toString())),
+      projetada: parcela.projected,
+      // Para o titular, paga é a parcela de fatura quitada.
+      paga: !parcela.projected && parcela.invoice.status === 'PAID',
+    }));
+    const { parcelaAtual, parcelasPagas } = situacao(parcelamento, parcelas);
 
     return {
       id: parcelamento.id,
       descricao: parcelamento.description,
-      valorDaParcela: parcelamento.amount.toString(),
+      valorDaParcela: deCentavos(valorDaParcela),
       valorTotal: deCentavos(valorDaParcela * parcelamento.installments),
       quantidadeDeParcelas: parcelamento.installments,
       cartaoId: parcelamento.card.id,
       cartao: parcelamento.card.name,
       responsavelPessoaId: parcelamento.responsiblePersonId,
       responsavel: parcelamento.responsible?.name ?? null,
-      parcelasPagas: pagas,
-      restante: deCentavos(valorDaParcela * Math.max(parcelamento.installments - pagas, 0)),
-      parcelas: parcelamento.entries.map((parcela) => ({
-        id: parcela.id,
-        numero: parcela.installmentNumber,
-        fatura: parcela.invoice.referenceMonth.trim(),
-        valor: parcela.amount.toString(),
-        projetada: parcela.projected,
-      })),
+      parcelaAtual,
+      parcelasPagas,
+      restante: deCentavos(valorDaParcela * Math.max(parcelamento.installments - parcelasPagas, 0)),
+      parcelas,
       somenteLeitura: false,
     };
   });
@@ -135,7 +143,7 @@ async function parcelamentosNoCartaoDeOutro(
           installmentNumber: true,
           projected: true,
           invoice: { select: { referenceMonth: true } },
-          cotas: { where: { personId: ficha.id }, select: { amount: true } },
+          cotas: { where: { personId: ficha.id }, select: { id: true, amount: true } },
         },
         orderBy: { installmentNumber: 'asc' as const },
       },
@@ -144,6 +152,23 @@ async function parcelamentosNoCartaoDeOutro(
   });
 
   if (parcelamentos.length === 0) return [];
+
+  // Para quem usa o cartão, paga é a cota com baixa na conta dela — a fatura do titular pode
+  // estar quitada sem que ela tenha acertado com ele, e o contrário também.
+  const quitadas = await prisma.obligation.findMany({
+    where: {
+      debtorId: ficha.id,
+      originType: 'CARD_ENTRY',
+      status: 'SETTLED',
+      originId: {
+        in: parcelamentos.flatMap((item) =>
+          item.entries.flatMap((parcela) => parcela.cotas.map((cota) => cota.id)),
+        ),
+      },
+    },
+    select: { originId: true },
+  });
+  const cotasQuitadas = new Set(quitadas.map((obrigacao) => obrigacao.originId));
 
   const titulares = await prisma.person.findMany({
     where: {
@@ -162,7 +187,15 @@ async function parcelamentosNoCartaoDeOutro(
     const valorDe = (parcela: (typeof suas)[number]) =>
       paraCentavos(parcela.cotas[0]!.amount.toString());
     const valorDaParcela = valorDe(suas[0]!);
-    const pagas = parcelasPagas(parcelamento, suas.filter((parcela) => !parcela.projected).length);
+    const parcelas = suas.map((parcela) => ({
+      id: parcela.id,
+      numero: parcela.installmentNumber,
+      fatura: parcela.invoice.referenceMonth.trim(),
+      valor: deCentavos(valorDe(parcela)),
+      projetada: parcela.projected,
+      paga: cotasQuitadas.has(parcela.cotas[0]!.id),
+    }));
+    const { parcelaAtual, parcelasPagas } = situacao(parcelamento, parcelas);
     const titular = nomeDoTitular.get(parcelamento.card.ownerUserId);
 
     return {
@@ -176,15 +209,10 @@ async function parcelamentosNoCartaoDeOutro(
       // Nulo cai em "Meus" no filtro da tela: a compra é sua.
       responsavelPessoaId: null,
       responsavel: null,
-      parcelasPagas: pagas,
-      restante: deCentavos(valorDaParcela * Math.max(parcelamento.installments - pagas, 0)),
-      parcelas: suas.map((parcela) => ({
-        id: parcela.id,
-        numero: parcela.installmentNumber,
-        fatura: parcela.invoice.referenceMonth.trim(),
-        valor: deCentavos(valorDe(parcela)),
-        projetada: parcela.projected,
-      })),
+      parcelaAtual,
+      parcelasPagas,
+      restante: deCentavos(valorDaParcela * Math.max(parcelamento.installments - parcelasPagas, 0)),
+      parcelas,
       somenteLeitura: true,
     };
   });

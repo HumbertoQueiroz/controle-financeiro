@@ -21,32 +21,39 @@ ignorada, porque já existe.
 | ------------------------- | ------------------------------------------------------------ |
 | **Descrição**             | No topo                                                      |
 | **Cartão**                | Etiqueta com o nome do cartão em que a compra foi passada    |
-| **Progresso**             | "3 de 10 parcelas de R$ 89,90"                               |
+| **Progresso**             | "Parcela 3 de 10 · R$ 89,90 cada · 2 pagas"                  |
 | **Total do parcelamento** | À direita                                                    |
 | **Pago** e **falta**      | Abaixo do total, menores; os dois somam o total              |
 | **Parcelas**              | Uma etiqueta por parcela, com o mês da fatura e o valor dela |
 
+A **parcela atual** é a última que o banco já cobrou, a que veio no extrato. **Paga** é outra
+coisa: a parcela cuja fatura você já quitou. Por isso uma compra na 3ª de 3, com a fatura de
+janeiro ainda por vencer, mostra "Parcela 3 de 3 · 2 pagas" e ainda falta uma parcela.
+
 As parcelas cobradas antes de o cartão entrar no sistema contam como pagas: uma compra que
-apareceu pela primeira vez na 3ª de 3 parcelas já está quitada, e não "1 de 3".
+apareceu pela primeira vez na 3ª parcela já teve a 1ª e a 2ª pagas, fora do sistema.
 
 A etiqueta do cartão existe porque, olhando um lançamento solto na fatura, não dá para
 saber de onde ele veio quando você tem mais de um cartão.
 
 ## As etiquetas das parcelas
 
-| Aparência              | Significado                                         |
-| ---------------------- | --------------------------------------------------- |
-| **Preenchida**         | A parcela já veio num extrato de verdade            |
-| **Contorno tracejado** | A parcela é projeção: ainda não apareceu no extrato |
+| Aparência              | Significado                                          |
+| ---------------------- | ---------------------------------------------------- |
+| **Verde, com ✓**       | A parcela está paga                                  |
+| **Preenchida**         | A parcela já veio no extrato, mas ainda não foi paga |
+| **Contorno tracejado** | A parcela é projeção: ainda não apareceu no extrato  |
 
-Só as preenchidas contam como pagas. Se as projetadas contassem, o "quanto falta" pareceria
-menor do que é — o sistema estaria dando por concluído um pagamento que ainda não aconteceu.
+Só as pagas contam no **pago**. A que veio no extrato e ainda não foi paga, e as projetadas,
+entram no **falta**.
 
 ## Compras parceladas no cartão de outra pessoa da casa
 
 Se você fez uma compra parcelada no cartão de outra pessoa da casa e ela repassou a compra
 para você, o parcelamento aparece aqui também, com o cartão identificado pelo titular —
-"Nubank de Humberto". Os valores são os **da sua parte**: a parcela, o total e o que falta.
+"Nubank de Humberto". Os valores são os **da sua parte**: a parcela, o total e o que falta. Para você, uma parcela
+fica **paga** quando a sua parte dela recebe baixa nas suas contas a pagar, e não quando o
+titular paga a fatura dele.
 
 Esses parcelamentos são só para consulta. Trocar quem paga e remover parcelas futuras ficam
 com o titular do cartão. No filtro, eles entram em **Meus**.

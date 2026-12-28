@@ -2015,6 +2015,7 @@ describe('resumo do cartão para o familiar', () => {
       },
     });
     const fatura = await app.prisma.invoice.findFirstOrThrow({ where: { cardId: cartao.id } });
+    const cotas: string[] = [];
     for (const numero of [1, 2]) {
       const parcela = await app.prisma.invoiceEntry.create({
         data: {
@@ -2028,9 +2029,10 @@ describe('resumo do cartão para o familiar', () => {
           projected: numero === 2,
         },
       });
-      await app.prisma.entryShare.create({
+      const cota = await app.prisma.entryShare.create({
         data: { entryId: parcela.id, personId: ana.ficha.id, amount: '100.00' },
       });
+      cotas.push(cota.id);
     }
 
     const lista = async (headers: Record<string, string>) => {
@@ -2046,18 +2048,36 @@ describe('resumo do cartão para o familiar', () => {
         // A cota dela, e não a parcela cheia do cartão.
         valorDaParcela: '100.00',
         valorTotal: '300.00',
-        parcelasPagas: 1,
-        restante: '200.00',
+        // A 1ª já veio no extrato, e é a atual; mas ela ainda não pagou nada.
+        parcelaAtual: 1,
+        parcelasPagas: 0,
+        restante: '300.00',
         somenteLeitura: true,
       }),
     ]);
 
-    // Entrou no sistema na 3ª de 3: a 1ª e a 2ª já foram cobradas antes e contam como pagas.
-    await app.prisma.installment.update({
-      where: { id: parcelamento.id },
-      data: { firstNumber: 3 },
+    // Com a baixa da cota da 1ª parcela na conta dela, a 1ª passa a ser paga.
+    const fichaDoTitular = await app.prisma.person.findFirstOrThrow({
+      where: { userId: humberto.usuario.id, spaceId: humberto.espaco.id },
     });
-    expect((await lista(ana.headers))[0]).toMatchObject({ parcelasPagas: 3, restante: '0.00' });
+    await app.prisma.obligation.create({
+      data: {
+        description: 'Geladeira',
+        amount: '100.00',
+        settledAmount: '100.00',
+        status: 'SETTLED',
+        settledAt: new Date(),
+        dueDate: fatura.dueDate,
+        debtorId: ana.ficha.id,
+        creditorId: fichaDoTitular.id,
+        originType: 'CARD_ENTRY',
+        originId: cotas[0]!,
+        paymentMethod: 'CREDIT_CARD',
+      },
+    });
+    const depois = (await lista(ana.headers))[0];
+    expect(depois).toMatchObject({ parcelaAtual: 1, parcelasPagas: 1, restante: '200.00' });
+    expect(depois.parcelas.map((p: { paga: boolean }) => p.paga)).toEqual([true, false]);
 
     // Quem não tem cota não vê, e o titular continua com a parcela cheia e editável.
     expect(await lista(bruno.headers)).toEqual([]);

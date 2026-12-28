@@ -322,6 +322,8 @@ export const parcelaSchema = z.object({
   valor: z.string(),
   /** Ainda não apareceu em extrato: foi projetada na importação. */
   projetada: z.boolean(),
+  /** Já saiu do bolso: fatura quitada, ou a cota com baixa na compra repassada. */
+  paga: z.boolean().default(false),
 });
 
 export const parcelamentoSchema = z.object({
@@ -334,6 +336,9 @@ export const parcelamentoSchema = z.object({
   cartao: z.string(),
   responsavelPessoaId: z.string().uuid().nullable(),
   responsavel: z.string().nullable(),
+  /** A última parcela que o banco já cobrou (veio no extrato), paga ou não. */
+  parcelaAtual: z.number().default(0),
+  /** As que já foram pagas, incluídas as anteriores à entrada do cartão no sistema. */
   parcelasPagas: z.number(),
   restante: z.string(),
   parcelas: z.array(parcelaSchema),

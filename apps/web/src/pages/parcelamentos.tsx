@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CreditCard, Trash } from '@phosphor-icons/react';
+import { Check, CreditCard, Trash } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { Parcelamento, Pessoa } from '@controle/shared';
 import { deCentavos, formatarValor, paraCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
-import { formatarMes } from '@/lib/utils';
+import { cn, formatarMes } from '@/lib/utils';
 import { useAutenticacao } from '@/auth/auth-context';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/campo';
@@ -168,8 +168,10 @@ export function Parcelamentos() {
                     </span>
 
                     <p className="text-xs text-texto-suave">
-                      {parcelamento.parcelasPagas} de {parcelamento.quantidadeDeParcelas} parcelas
-                      de {formatarValor(parcelamento.valorDaParcela)}
+                      Parcela {parcelamento.parcelaAtual} de {parcelamento.quantidadeDeParcelas} ·{' '}
+                      {formatarValor(parcelamento.valorDaParcela)} cada ·{' '}
+                      {parcelamento.parcelasPagas}{' '}
+                      {parcelamento.parcelasPagas === 1 ? 'paga' : 'pagas'}
                     </p>
                   </div>
 
@@ -201,13 +203,24 @@ export function Parcelamentos() {
                   {parcelamento.parcelas.map((parcela) => (
                     <span
                       key={parcela.id}
-                      className={
+                      className={cn(
+                        'flex items-center gap-1 rounded-full px-2 py-0.5 text-xs',
                         parcela.projetada
-                          ? 'rounded-full border border-dashed border-borda px-2 py-0.5 text-xs text-texto-suave'
-                          : 'rounded-full bg-destaque-suave px-2 py-0.5 text-xs text-destaque'
+                          ? 'border border-dashed border-borda text-texto-suave'
+                          : parcela.paga
+                            ? 'bg-positivo-suave text-positivo'
+                            : 'bg-destaque-suave text-destaque',
+                      )}
+                      title={
+                        parcela.projetada
+                          ? 'Ainda não veio no extrato'
+                          : parcela.paga
+                            ? 'Paga'
+                            : 'Já veio no extrato, ainda não paga'
                       }
-                      title={parcela.projetada ? 'Ainda não veio no extrato' : 'Já veio no extrato'}
                     >
+                      {/* O ✓ diz "paga" sem depender da cor. */}
+                      {parcela.paga && <Check size={12} weight="bold" aria-label="Paga" />}
                       {parcela.numero ? `${parcela.numero}ª · ` : ''}
                       {formatarMes(parcela.fatura)} ·{' '}
                       <span className="tabular-nums">{formatarValor(parcela.valor)}</span>
