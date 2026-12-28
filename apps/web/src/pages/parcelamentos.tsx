@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CreditCard, Trash } from '@phosphor-icons/react';
 import { useState } from 'react';
 import type { Parcelamento, Pessoa } from '@controle/shared';
+import { deCentavos, formatarValor, paraCentavos } from '@controle/shared';
 import { api } from '@/lib/api';
 import { useParametroDaUrl } from '@/lib/url';
 import { formatarMes } from '@/lib/utils';
@@ -168,14 +169,29 @@ export function Parcelamentos() {
 
                     <p className="text-xs text-texto-suave">
                       {parcelamento.parcelasPagas} de {parcelamento.quantidadeDeParcelas} parcelas
-                      de {parcelamento.valorDaParcela}
+                      de {formatarValor(parcelamento.valorDaParcela)}
                     </p>
                   </div>
 
                   <div className="flex shrink-0 flex-col items-end gap-1">
+                    <span className="text-xs text-texto-suave">Total do parcelamento</span>
                     <Valor valor={parcelamento.valorTotal} />
-                    <span className="text-xs text-texto-suave">
-                      falta <Valor valor={parcelamento.restante} className="text-xs" />
+                    {/* Pago e falta na mesma linha, menores: os dois somam o total de cima. */}
+                    <span className="flex flex-wrap justify-end gap-x-2 text-xs text-texto-suave">
+                      <span>
+                        pago{' '}
+                        <Valor
+                          valor={deCentavos(
+                            paraCentavos(parcelamento.valorTotal) -
+                              paraCentavos(parcelamento.restante),
+                          )}
+                          tom="neutro"
+                          className="text-xs"
+                        />
+                      </span>
+                      <span>
+                        falta <Valor valor={parcelamento.restante} className="text-xs" />
+                      </span>
                     </span>
                   </div>
                 </div>
@@ -193,7 +209,8 @@ export function Parcelamentos() {
                       title={parcela.projetada ? 'Ainda não veio no extrato' : 'Já veio no extrato'}
                     >
                       {parcela.numero ? `${parcela.numero}ª · ` : ''}
-                      {formatarMes(parcela.fatura)}
+                      {formatarMes(parcela.fatura)} ·{' '}
+                      <span className="tabular-nums">{formatarValor(parcela.valor)}</span>
                     </span>
                   ))}
                 </div>

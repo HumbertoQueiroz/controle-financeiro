@@ -2052,6 +2052,13 @@ describe('resumo do cartão para o familiar', () => {
       }),
     ]);
 
+    // Entrou no sistema na 3ª de 3: a 1ª e a 2ª já foram cobradas antes e contam como pagas.
+    await app.prisma.installment.update({
+      where: { id: parcelamento.id },
+      data: { firstNumber: 3 },
+    });
+    expect((await lista(ana.headers))[0]).toMatchObject({ parcelasPagas: 3, restante: '0.00' });
+
     // Quem não tem cota não vê, e o titular continua com a parcela cheia e editável.
     expect(await lista(bruno.headers)).toEqual([]);
     expect(await lista({ cookie: humberto.cookie })).toEqual([

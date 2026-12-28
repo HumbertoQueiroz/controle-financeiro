@@ -17,14 +17,17 @@ ignorada, porque já existe.
 
 ## O que cada cartão mostra
 
-| Informação             | Onde aparece                                              |
-| ---------------------- | --------------------------------------------------------- |
-| **Descrição**          | No topo                                                   |
-| **Cartão**             | Etiqueta com o nome do cartão em que a compra foi passada |
-| **Progresso**          | "3 de 10 parcelas de R$ 89,90"                            |
-| **Valor total**        | À direita                                                 |
-| **Quanto falta**       | Abaixo do total                                           |
-| **Meses das parcelas** | Uma etiqueta por parcela                                  |
+| Informação                | Onde aparece                                                 |
+| ------------------------- | ------------------------------------------------------------ |
+| **Descrição**             | No topo                                                      |
+| **Cartão**                | Etiqueta com o nome do cartão em que a compra foi passada    |
+| **Progresso**             | "3 de 10 parcelas de R$ 89,90"                               |
+| **Total do parcelamento** | À direita                                                    |
+| **Pago** e **falta**      | Abaixo do total, menores; os dois somam o total              |
+| **Parcelas**              | Uma etiqueta por parcela, com o mês da fatura e o valor dela |
+
+As parcelas cobradas antes de o cartão entrar no sistema contam como pagas: uma compra que
+apareceu pela primeira vez na 3ª de 3 parcelas já está quitada, e não "1 de 3".
 
 A etiqueta do cartão existe porque, olhando um lançamento solto na fatura, não dá para
 saber de onde ele veio quando você tem mais de um cartão.

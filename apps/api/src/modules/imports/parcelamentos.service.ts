@@ -14,6 +14,7 @@ const CAMPOS = {
   description: true,
   amount: true,
   installments: true,
+  firstNumber: true,
   responsiblePersonId: true,
   card: { select: { id: true, name: true } },
   responsible: { select: { name: true } },
@@ -28,6 +29,23 @@ const CAMPOS = {
     orderBy: { installmentNumber: 'asc' as const },
   },
 } as const;
+
+/**
+ * Quantas parcelas já foram cobradas.
+ *
+ * As anteriores à primeira lançada aqui contam: um parcelamento que entrou no sistema na 3ª
+ * de 3 já teve a 1ª e a 2ª cobradas antes, e contar só o que veio no extrato mostrava
+ * "1 de 3" e duas parcelas faltando numa compra que já terminou.
+ */
+function parcelasPagas(
+  parcelamento: { firstNumber: number; installments: number },
+  vindasNoExtrato: number,
+) {
+  return Math.min(
+    Math.max(parcelamento.firstNumber - 1, 0) + vindasNoExtrato,
+    parcelamento.installments,
+  );
+}
 
 /**
  * Lista os parcelamentos do usuário.
@@ -47,7 +65,10 @@ export async function listar(prisma: PrismaClient, ctx: Contexto) {
     const valorDaParcela = paraCentavos(parcelamento.amount.toString());
     // "Paga" aqui é a parcela que já apareceu num extrato de verdade; a projetada ainda
     // não aconteceu, e contá-la faria o restante parecer menor do que é.
-    const pagas = parcelamento.entries.filter((parcela) => !parcela.projected).length;
+    const pagas = parcelasPagas(
+      parcelamento,
+      parcelamento.entries.filter((parcela) => !parcela.projected).length,
+    );
 
     return {
       id: parcelamento.id,
@@ -106,6 +127,7 @@ async function parcelamentosNoCartaoDeOutro(
       id: true,
       description: true,
       installments: true,
+      firstNumber: true,
       card: { select: { id: true, name: true, ownerUserId: true } },
       entries: {
         select: {
@@ -140,7 +162,7 @@ async function parcelamentosNoCartaoDeOutro(
     const valorDe = (parcela: (typeof suas)[number]) =>
       paraCentavos(parcela.cotas[0]!.amount.toString());
     const valorDaParcela = valorDe(suas[0]!);
-    const pagas = suas.filter((parcela) => !parcela.projected).length;
+    const pagas = parcelasPagas(parcelamento, suas.filter((parcela) => !parcela.projected).length);
     const titular = nomeDoTitular.get(parcelamento.card.ownerUserId);
 
     return {

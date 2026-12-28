@@ -458,9 +458,11 @@ describe('tela de parcelamentos', () => {
     expect(parcelamento.quantidadeDeParcelas).toBe(10);
     expect(parcelamento.parcelas).toHaveLength(8);
     expect(parcelamento.parcelas[0].fatura).toBe('2026-08');
-    // Só a parcela que veio do extrato conta como paga; as projetadas ainda não aconteceram.
-    expect(parcelamento.parcelasPagas).toBe(1);
-    expect(parcelamento.restante).toBe('809.10');
+    // A compra entrou no sistema na 3ª parcela: a 1ª e a 2ª foram cobradas antes, e a 3ª
+    // veio no extrato. As projetadas ainda não aconteceram e ficam no que falta.
+    expect(parcelamento.parcelas[0].numero).toBe(3);
+    expect(parcelamento.parcelasPagas).toBe(3);
+    expect(parcelamento.restante).toBe((Number(parcelamento.valorDaParcela) * 7).toFixed(2));
   });
 
   it('troca o responsável de todas as parcelas de uma vez', async () => {
