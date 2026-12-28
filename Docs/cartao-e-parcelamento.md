@@ -418,13 +418,17 @@ porque é ela que recebe baixa — a `Invoice` não tem pagamento, e ir buscar e
 um número que pode divergir do que a tela de contas mostra como baixado.
 
 **Parcela futura e assinatura projetada ficam de fora do usado.** O banco não cobrou nenhuma
-das duas. Contá-las faria o disponível parecer menor do que o cartão aceita hoje, que é o
-oposto do que o número serve para dizer.
+das duas, e o usado é o gasto do mês.
 
 **`parcelasAVencer` é o outro lado**, e só conta parcela contratada (`projected` **com**
 `installmentId`). A assinatura projetada não entra: ela pode nem ser cobrada, e somá-la
-transformaria um palpite em compromisso. Fica ao lado do disponível, e não descontado dele —
-não toma limite agora, mas vai tomar.
+transformaria um palpite em compromisso.
+
+**O disponível é `limite − usado − parcelasAVencer`.** Os bancos reservam a compra parcelada
+inteira no limite e o devolvem parcela a parcela. A primeira versão deixava as parcelas a
+vencer só ao lado do disponível, sem descontar, e o app mostrou R$ 4.438,42 livres num cartão
+em que o banco dizia R$ 260,44 — a diferença eram justamente R$ 4.178,94 de parcelas. A barra
+usa a mesma conta (`limite − disponível`), para as duas leituras não divergirem.
 
 **O disponível pode ser negativo**, e é de propósito: cartão estourado é coisa que se precisa
 ver, não arredondar para zero. A barra satura em 100% para não vazar do cartão, e é a cor que

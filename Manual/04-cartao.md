@@ -43,15 +43,15 @@ limite. Dar a baixa nela devolve o limite.
 
 O limite total não é repetido nessas telas; ele está no cadastro do cartão.
 
-O **usado** conta o que o banco já cobrou e você ainda não pagou. Na fatura atual, as
-parcelas do mês já entram: elas são parte da conta que você vai pagar. Parcelas de meses
-seguintes e assinatura projetada ficam de fora: o banco não cobrou nenhuma das duas, e
-contá-las faria o disponível parecer menor do que o cartão de fato aceita hoje.
+O **gasto** conta o que o banco já cobrou e você ainda não pagou. Na fatura atual, as
+parcelas do mês já entram: elas são parte da conta que você vai pagar.
 
-As parcelas a vencer aparecem **ao lado** do disponível, e não descontadas dele. Elas não
-tomam limite agora, mas vão tomar — R$ 7.000 disponíveis com R$ 5.000 de parcelas contratadas
-é uma folga bem menor do que o primeiro número sugere, e essa é a conta que ninguém faz de
-cabeça.
+As **parcelas a vencer** são as dos meses seguintes. Não são gasto deste mês, mas **tomam
+limite**: o banco reserva a compra parcelada inteira e devolve o limite conforme cada parcela
+é paga. Por isso o **disponível** é o limite menos o gasto **e** menos as parcelas a vencer —
+a mesma conta do app do banco. A barra mostra essa mesma proporção.
+
+A assinatura projetada (ainda não cobrada) não toma limite: o banco nem a cobrou.
 
 Pagar a fatura devolve o limite. Estourar mostra **quanto passou**, em vermelho, em vez de
 parar no zero.

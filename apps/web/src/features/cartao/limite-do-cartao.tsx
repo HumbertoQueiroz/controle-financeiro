@@ -19,12 +19,14 @@ const APERTADO = 0.8;
  */
 function useLeitura(cartao: Cartao) {
   const limite = paraCentavos(cartao.limite ?? '0');
-  const usado = paraCentavos(cartao.usado);
   const disponivel = paraCentavos(cartao.disponivel ?? '0');
+  // O tomado é o que falta para o limite, parcelas a vencer incluídas: a barra precisa
+  // contar a mesma história que o disponível ao lado, que é o número do app do banco.
+  const tomado = limite - disponivel;
 
   // Satura em 100% para a barra não vazar do cartão. Quem conta que passou é a cor, e o
   // número negativo ao lado.
-  const proporcao = limite > 0 ? Math.min(Math.max(usado / limite, 0), 1) : 0;
+  const proporcao = limite > 0 ? Math.min(Math.max(tomado / limite, 0), 1) : 0;
   const estourado = disponivel < 0;
 
   return {

@@ -94,9 +94,12 @@ function paraSaida(
     cor: cartao.color,
     limite: limite === null ? null : deCentavos(limite),
     usado: deCentavos(uso.usado),
+    // O banco reserva a compra parcelada inteira no limite: as parcelas que ainda vão vencer
+    // já estão tomadas, e só voltam ao disponível conforme cada uma é paga. Descontar só o
+    // cobrado mostrava R$ 4.438,42 livres num cartão em que o banco dizia R$ 260,44.
     // Pode passar do limite, e o número negativo é a informação: cartão estourado é coisa
     // que se precisa ver, não arredondar para zero.
-    disponivel: limite === null ? null : deCentavos(limite - uso.usado),
+    disponivel: limite === null ? null : deCentavos(limite - uso.usado - uso.parcelasAVencer),
     parcelasAVencer: deCentavos(uso.parcelasAVencer),
     partes,
   };
@@ -112,9 +115,8 @@ function paraSaida(
  * disponível parecer menor do que o cartão de fato aceita hoje.
  *
  * **Parcelas a vencer** é o outro lado: o que já está contratado e vai ser cobrado nos meses
- * seguintes. Fica separado porque não é limite tomado agora, e fica visível porque um
- * disponível de R$ 7.000 com R$ 5.000 de parcelas a vencer é uma folga bem menor do que o
- * número sozinho sugere.
+ * seguintes. Fica separado do usado porque não é gasto deste mês, mas **toma limite**: o
+ * banco reserva a compra parcelada inteira, e o disponível desconta as duas coisas.
  *
  * Uma consulta para todos os cartões, e não uma por cartão: a lista mostra todos de uma vez.
  */
@@ -1085,7 +1087,11 @@ export async function listarCartoesQueUso(prisma: PrismaClient, ctx: Contexto) {
       vencimento: acesso?.showDueDate ? vencimento : null,
       disponivel:
         acesso?.showLimit && limite !== null
-          ? deCentavos(limite - (uso.get(cartao.id)?.usado ?? 0))
+          ? deCentavos(
+              limite -
+                (uso.get(cartao.id)?.usado ?? 0) -
+                (uso.get(cartao.id)?.parcelasAVencer ?? 0),
+            )
           : null,
       verVencimento: acesso?.showDueDate ?? false,
       verLimite: acesso?.showLimit ?? false,

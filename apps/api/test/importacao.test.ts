@@ -3650,10 +3650,10 @@ describe('o limite do cartão', () => {
   });
 
   /**
-   * A parcela futura e a assinatura projetada não tomam limite hoje — o banco não cobrou
-   * nenhuma das duas. Contá-las faria o disponível parecer menor do que o cartão aceita.
+   * A parcela futura não é gasto do mês, mas toma limite: o banco reserva a compra
+   * parcelada inteira. A assinatura projetada não toma — o banco nem a cobrou ainda.
    */
-  it('não conta a parcela futura como limite tomado', async () => {
+  it('a parcela futura fica fora do usado, mas desconta do disponível', async () => {
     await definirLimite('1000.00');
 
     const previa = (await analisar('parcelamento-agosto.csv')).json();
@@ -3665,6 +3665,8 @@ describe('o limite do cartão', () => {
     expect(cartao.usado).toBe('110.00');
     // Mas elas estão contratadas, e isso aparece ao lado.
     expect(cartao.parcelasAVencer).toBe('200.00');
+    // R$ 1.000 − R$ 110 cobrados − R$ 200 a vencer: é o que o app do banco mostra.
+    expect(cartao.disponivel).toBe('690.00');
   });
 
   it('mostra o quanto passou, em vez de parar no zero', async () => {
