@@ -37,14 +37,15 @@ export function Switch({
         aria-checked={ligado}
         aria-describedby={auxilio ? id : undefined}
         onClick={() => aoAlternar(!ligado)}
-        // O trilho à esquerda, antes do rótulo: assim todos os switches de uma lista ficam
-        // alinhados na mesma coluna. À direita do texto, cada um caía numa altura conforme o
-        // tamanho do rótulo. O trilho é `aria-hidden`; o leitor de tela ouve o rótulo e o
-        // estado vem do `aria-checked`.
+        // A linha inteira é o botão, e o trilho fica encostado na borda direita: é onde o
+        // polegar alcança, e todos os switches de uma lista caem na mesma coluna. Logo
+        // depois do texto, cada um ficava numa altura conforme o tamanho do rótulo.
+        // `flex-row-reverse` põe o trilho à direita sem mudar a ordem no DOM; ele é
+        // `aria-hidden`, e o estado chega ao leitor de tela pelo `aria-checked`.
         // `max-w-full` e o rótulo com `min-w-0`: o rótulo costuma ser um nome digitado por
         // alguém, e um nome comprido sem espaço levaria o trilho para fora da tela — onde
         // ninguém mais consegue ligar nem desligar.
-        className="flex min-h-11 w-fit max-w-full items-center gap-2.5 rounded-padrao text-left text-sm text-texto"
+        className="flex min-h-11 w-full flex-row-reverse items-center justify-between gap-3 rounded-padrao text-left text-sm text-texto"
       >
         <span
           aria-hidden
@@ -68,8 +69,8 @@ export function Switch({
       </button>
 
       {auxilio && (
-        // Recuado para começar junto do rótulo: 40px do trilho mais os 10px do espaço.
-        <p id={id} className="pl-[3.125rem] text-xs text-texto-suave">
+        // Para antes da coluna do trilho: 40px dele mais os 12px do espaço.
+        <p id={id} className="pr-[3.25rem] text-xs text-texto-suave">
           {auxilio}
         </p>
       )}
