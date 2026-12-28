@@ -81,6 +81,9 @@ resumo**, e não a fatura dele:
   **Classificar** (a categoria fica na sua conta, e não na fatura do titular), **Dar baixa**,
   o histórico de pagamentos e **Não fui eu**.
 
+As compras **parceladas** que são suas nesse cartão também aparecem em **Parcelamentos**,
+com o valor da sua parte e só para consulta.
+
 Do seu lado, como titular, é o mesmo: em **Contas a receber** (e no Orçamento) as compras
 que você repassou aparecem numa linha só por pessoa, cartão e fatura — "Diene · Nubank ·
 compras repassadas na fatura de janeiro" — com o total. Toque nela para ver cada compra,

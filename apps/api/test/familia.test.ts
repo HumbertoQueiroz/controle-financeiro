@@ -1996,6 +1996,69 @@ describe('resumo do cartão para o familiar', () => {
     ]);
   });
 
+  it('a compra parcelada da familiar no cartão do titular aparece nos parcelamentos dela', async () => {
+    const humberto = await dono();
+    const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');
+    const bruno = await membro(humberto.espaco.id, 'Bruno', 'bruno@exemplo.com', 'EDITOR');
+    const cartao = await compraRepassada(humberto, ana.ficha);
+
+    // Uma compra de 3 × R$ 300 em que a Ana fica com R$ 100 de cada parcela.
+    const parcelamento = await app.prisma.installment.create({
+      data: {
+        cardId: cartao.id,
+        description: 'Geladeira',
+        descriptionKey: 'geladeira',
+        amount: '300.00',
+        installments: 3,
+        firstMonth: mes,
+        firstNumber: 1,
+      },
+    });
+    const fatura = await app.prisma.invoice.findFirstOrThrow({ where: { cardId: cartao.id } });
+    for (const numero of [1, 2]) {
+      const parcela = await app.prisma.invoiceEntry.create({
+        data: {
+          invoiceId: fatura.id,
+          date: new Date(`${mes}-03T00:00:00Z`),
+          description: 'Geladeira',
+          amount: '300.00',
+          dedupeHash: `geladeira-${numero}`,
+          installmentId: parcelamento.id,
+          installmentNumber: numero,
+          projected: numero === 2,
+        },
+      });
+      await app.prisma.entryShare.create({
+        data: { entryId: parcela.id, personId: ana.ficha.id, amount: '100.00' },
+      });
+    }
+
+    const lista = async (headers: Record<string, string>) => {
+      const resposta = await app.inject({ method: 'GET', url: '/parcelamentos', headers });
+      expect(resposta.statusCode).toBe(200);
+      return resposta.json();
+    };
+
+    expect(await lista(ana.headers)).toEqual([
+      expect.objectContaining({
+        descricao: 'Geladeira',
+        cartao: 'Nubank de Humberto',
+        // A cota dela, e não a parcela cheia do cartão.
+        valorDaParcela: '100.00',
+        valorTotal: '300.00',
+        parcelasPagas: 1,
+        restante: '200.00',
+        somenteLeitura: true,
+      }),
+    ]);
+
+    // Quem não tem cota não vê, e o titular continua com a parcela cheia e editável.
+    expect(await lista(bruno.headers)).toEqual([]);
+    expect(await lista({ cookie: humberto.cookie })).toEqual([
+      expect.objectContaining({ valorTotal: '900.00', somenteLeitura: false }),
+    ]);
+  });
+
   it('com cada liberação, o membro recebe o vencimento e o limite', async () => {
     const humberto = await dono();
     const ana = await membro(humberto.espaco.id, 'Ana', 'ana@exemplo.com', 'EDITOR');

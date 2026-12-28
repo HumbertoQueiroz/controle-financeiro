@@ -39,6 +39,15 @@ saber de onde ele veio quando você tem mais de um cartão.
 Só as preenchidas contam como pagas. Se as projetadas contassem, o "quanto falta" pareceria
 menor do que é — o sistema estaria dando por concluído um pagamento que ainda não aconteceu.
 
+## Compras parceladas no cartão de outra pessoa da casa
+
+Se você fez uma compra parcelada no cartão de outra pessoa da casa e ela repassou a compra
+para você, o parcelamento aparece aqui também, com o cartão identificado pelo titular —
+"Nubank de Humberto". Os valores são os **da sua parte**: a parcela, o total e o que falta.
+
+Esses parcelamentos são só para consulta. Trocar quem paga e remover parcelas futuras ficam
+com o titular do cartão. No filtro, eles entram em **Meus**.
+
 ## Filtrar por quem paga
 
 No topo da tela, o seletor **Quem paga** mostra só os parcelamentos de uma pessoa:

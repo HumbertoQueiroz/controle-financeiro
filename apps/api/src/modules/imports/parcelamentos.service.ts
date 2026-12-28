@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { deCentavos, paraCentavos } from '@controle/shared';
 import { ErroDeRegra, ErroNaoEncontrado } from '../../lib/erros.js';
 import type { Contexto } from '../../lib/contexto.js';
+import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
 import {
   cancelarCota,
   filtroDeCartoesVisiveis,
@@ -42,7 +43,7 @@ export async function listar(prisma: PrismaClient, ctx: Contexto) {
     orderBy: { createdAt: 'desc' },
   });
 
-  return parcelamentos.map((parcelamento) => {
+  const proprios = parcelamentos.map((parcelamento) => {
     const valorDaParcela = paraCentavos(parcelamento.amount.toString());
     // "Paga" aqui é a parcela que já apareceu num extrato de verdade; a projetada ainda
     // não aconteceu, e contá-la faria o restante parecer menor do que é.
@@ -67,6 +68,102 @@ export async function listar(prisma: PrismaClient, ctx: Contexto) {
         valor: parcela.amount.toString(),
         projetada: parcela.projected,
       })),
+      somenteLeitura: false,
+    };
+  });
+
+  return [...proprios, ...(await parcelamentosNoCartaoDeOutro(prisma, ctx, proprios))];
+}
+
+/**
+ * As compras parceladas que são suas no cartão de outra pessoa da casa.
+ *
+ * O cartão não é seu, e a lista de cima só enxerga cartão visível: sem isto, a Diene não via
+ * em Parcelamentos as compras parceladas que fez no cartão do Humberto, embora elas estejam
+ * nas contas a pagar dela. Entra só o que tem cota **na sua ficha**, com o **valor da sua
+ * cota** — a parte dos outros e a fatura do titular continuam fora, como no resto do resumo.
+ * Vem só para leitura: quem paga e as parcelas futuras são decisão do titular.
+ */
+async function parcelamentosNoCartaoDeOutro(
+  prisma: PrismaClient,
+  ctx: Contexto,
+  jaListados: { id: string }[],
+) {
+  const ficha = await prisma.person.findFirst({
+    where: { userId: ctx.userId, spaceId: ctx.espacoId },
+    select: { id: true },
+  });
+
+  if (!ficha) return [];
+
+  const parcelamentos = await prisma.installment.findMany({
+    where: {
+      id: { notIn: jaListados.map((item) => item.id) },
+      card: { spaceId: ctx.espacoId },
+      entries: { some: { cotas: { some: { personId: ficha.id } } } },
+    },
+    select: {
+      id: true,
+      description: true,
+      installments: true,
+      card: { select: { id: true, name: true, ownerUserId: true } },
+      entries: {
+        select: {
+          id: true,
+          installmentNumber: true,
+          projected: true,
+          invoice: { select: { referenceMonth: true } },
+          cotas: { where: { personId: ficha.id }, select: { amount: true } },
+        },
+        orderBy: { installmentNumber: 'asc' as const },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (parcelamentos.length === 0) return [];
+
+  const titulares = await prisma.person.findMany({
+    where: {
+      spaceId: ctx.espacoId,
+      userId: { in: [...new Set(parcelamentos.map((item) => item.card.ownerUserId))] },
+    },
+    select: CAMPOS_DO_NOME,
+  });
+  const nomeDoTitular = new Map(
+    titulares.map((titular) => [titular.userId, nomeDaFicha(titular, ctx.userId)]),
+  );
+
+  return parcelamentos.map((parcelamento) => {
+    // Só as parcelas em que você tem cota: o "Não fui eu" aceito tira a cota de uma delas.
+    const suas = parcelamento.entries.filter((parcela) => parcela.cotas.length > 0);
+    const valorDe = (parcela: (typeof suas)[number]) =>
+      paraCentavos(parcela.cotas[0]!.amount.toString());
+    const valorDaParcela = valorDe(suas[0]!);
+    const pagas = suas.filter((parcela) => !parcela.projected).length;
+    const titular = nomeDoTitular.get(parcelamento.card.ownerUserId);
+
+    return {
+      id: parcelamento.id,
+      descricao: parcelamento.description,
+      valorDaParcela: deCentavos(valorDaParcela),
+      valorTotal: deCentavos(valorDaParcela * parcelamento.installments),
+      quantidadeDeParcelas: parcelamento.installments,
+      cartaoId: parcelamento.card.id,
+      cartao: titular ? `${parcelamento.card.name} de ${titular}` : parcelamento.card.name,
+      // Nulo cai em "Meus" no filtro da tela: a compra é sua.
+      responsavelPessoaId: null,
+      responsavel: null,
+      parcelasPagas: pagas,
+      restante: deCentavos(valorDaParcela * Math.max(parcelamento.installments - pagas, 0)),
+      parcelas: suas.map((parcela) => ({
+        id: parcela.id,
+        numero: parcela.installmentNumber,
+        fatura: parcela.invoice.referenceMonth.trim(),
+        valor: deCentavos(valorDe(parcela)),
+        projetada: parcela.projected,
+      })),
+      somenteLeitura: true,
     };
   });
 }

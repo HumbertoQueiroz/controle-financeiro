@@ -337,6 +337,11 @@ export const parcelamentoSchema = z.object({
   parcelasPagas: z.number(),
   restante: z.string(),
   parcelas: z.array(parcelaSchema),
+  /**
+   * Compra sua no cartão de outra pessoa da casa: valores da sua cota, sem trocar quem paga
+   * nem remover parcelas — isso é com o titular.
+   */
+  somenteLeitura: z.boolean().default(false),
 });
 
 export const atualizarParcelamentoSchema = z.object({

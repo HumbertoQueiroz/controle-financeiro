@@ -198,30 +198,38 @@ export function Parcelamentos() {
                   ))}
                 </div>
 
-                <div className="flex flex-col gap-2 border-t border-borda pt-3 sm:flex-row sm:items-end">
-                  <label className="flex flex-1 flex-col gap-1">
-                    <span className="text-xs text-texto-suave">Quem paga</span>
-                    <SeletorDePessoa
-                      valor={parcelamento.responsavelPessoaId}
-                      aoMudar={(pessoaId) =>
-                        trocarResponsavel.mutate({ id: parcelamento.id, pessoaId })
-                      }
-                      rotulo={`Quem paga ${parcelamento.descricao}`}
-                    />
-                  </label>
+                {/* Compra sua no cartão de outra pessoa: quem paga e as parcelas futuras são com o
+                    titular, então aqui só se lê. */}
+                {parcelamento.somenteLeitura ? (
+                  <p className="border-t border-borda pt-3 text-xs text-texto-suave">
+                    Sua parte neste cartão. Quem paga e as parcelas futuras ficam com o titular.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2 border-t border-borda pt-3 sm:flex-row sm:items-end">
+                    <label className="flex flex-1 flex-col gap-1">
+                      <span className="text-xs text-texto-suave">Quem paga</span>
+                      <SeletorDePessoa
+                        valor={parcelamento.responsavelPessoaId}
+                        aoMudar={(pessoaId) =>
+                          trocarResponsavel.mutate({ id: parcelamento.id, pessoaId })
+                        }
+                        rotulo={`Quem paga ${parcelamento.descricao}`}
+                      />
+                    </label>
 
-                  <Button
-                    variante="fantasma"
-                    tamanho="pequeno"
-                    onClick={() => {
-                      excluir.reset();
-                      setConfirmando(parcelamento);
-                    }}
-                  >
-                    <Trash size={16} aria-hidden />
-                    Remover parcelas futuras
-                  </Button>
-                </div>
+                    <Button
+                      variante="fantasma"
+                      tamanho="pequeno"
+                      onClick={() => {
+                        excluir.reset();
+                        setConfirmando(parcelamento);
+                      }}
+                    >
+                      <Trash size={16} aria-hidden />
+                      Remover parcelas futuras
+                    </Button>
+                  </div>
+                )}
               </Cartao>
             </li>
           ))}
