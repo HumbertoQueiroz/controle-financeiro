@@ -94,6 +94,8 @@ export const cartaoSchema = z.object({
    * reservou esse limite.
    */
   parcelasAVencer: z.string(),
+  /** Data e hora da última importação de fatura (CSV ou OFX). Nulo se nunca houve. */
+  ultimaImportacao: z.date().nullable(),
   /**
    * De quem é o que está tomado no cartão, **você inclusive**.
    *
@@ -308,6 +310,8 @@ export const cartaoQueUsoSchema = z.object({
   disponivel: z.string().nullable(),
   verVencimento: z.boolean(),
   verLimite: z.boolean(),
+  /** Data e hora da última importação de fatura do titular, para saber quão novos são os números. */
+  ultimaImportacao: z.date().nullable(),
 });
 
 export type CartaoQueUso = z.infer<typeof cartaoQueUsoSchema>;

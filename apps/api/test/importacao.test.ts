@@ -3600,6 +3600,19 @@ describe('o limite do cartão', () => {
     });
   }
 
+  it('traz a data e a hora da última importação', async () => {
+    expect((await doTeste()).ultimaImportacao).toBeNull();
+
+    const antes = Date.now();
+    const previa = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(previa, { mesSelecionado: '2026-08' });
+
+    // Quem olha o cartão precisa saber quão novos são os números.
+    const quando = new Date((await doTeste()).ultimaImportacao).getTime();
+    expect(quando).toBeGreaterThanOrEqual(antes - 1000);
+    expect(quando).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+
   it('fica calado quando não há limite cadastrado', async () => {
     const cartao = await doTeste();
 

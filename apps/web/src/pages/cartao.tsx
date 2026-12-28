@@ -19,6 +19,7 @@ import { SecaoRecolhivel } from '@/components/ui/secao-recolhivel';
 import { Valor } from '@/components/ui/valor';
 import { AssistenteDeImportacao } from '@/features/cartao/assistente-de-importacao';
 import { LimiteEmDestaque, temLimite } from '@/features/cartao/limite-do-cartao';
+import { TagDaImportacao } from '@/features/cartao/tag-da-importacao';
 import { separarFaturas } from '@/features/cartao/faturas';
 import { useModoDoMes } from '@/features/configuracoes/mes-inicial';
 
@@ -63,6 +64,8 @@ export function DetalheDoCartao() {
           </Button>
         }
       />
+
+      {cartao && <TagDaImportacao em={cartao.ultimaImportacao} />}
 
       {cartao && (
         <LimiteEmDestaque cartao={cartao} fatura={proxima ?? undefined} anteriores={antigas} />

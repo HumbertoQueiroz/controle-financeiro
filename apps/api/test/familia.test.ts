@@ -2020,6 +2020,8 @@ describe('resumo do cartão para o familiar', () => {
     expect((await queUso(ana.headers))[0]).toMatchObject({
       vencimento: null,
       disponivel: '4916.12',
+      // O campo da última importação vai junto; aqui as compras não vieram de arquivo.
+      ultimaImportacao: null,
     });
 
     // O titular vê na edição do cartão o que liberou.

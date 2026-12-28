@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import type { Cartao as TipoDeCartao } from '@controle/shared';
 import { api } from '@/lib/api';
 import { LimiteNaLista } from '@/features/cartao/limite-do-cartao';
+import { TagDaImportacao } from '@/features/cartao/tag-da-importacao';
 import { CartoesQueUso } from '@/features/cartao/cartoes-que-uso';
 import { QuemUsaOCartao } from '@/features/cartao/quem-usa-o-cartao';
 import { Button } from '@/components/ui/button';
@@ -134,6 +135,7 @@ export function Cartoes() {
                     </p>
 
                     <LimiteNaLista cartao={cartao} />
+                    <TagDaImportacao em={cartao.ultimaImportacao} className="mt-1" />
                   </div>
                 </Link>
 

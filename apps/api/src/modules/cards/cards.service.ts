@@ -46,10 +46,34 @@ interface UsoDoCartao {
   >;
 }
 
+/**
+ * Quando cada cartão recebeu a última importação de fatura (CSV ou OFX).
+ *
+ * Sai do `ImportBatch`, que já guarda cada envio: quem olha o cartão — o titular ou quem tem
+ * a visão liberada — precisa saber se os números são de hoje ou de três semanas atrás.
+ */
+async function ultimasImportacoes(
+  prisma: PrismaClient,
+  cartaoIds: string[],
+): Promise<Map<string, Date>> {
+  if (cartaoIds.length === 0) return new Map();
+
+  const linhas = await prisma.importBatch.groupBy({
+    by: ['cardId'],
+    where: { cardId: { in: cartaoIds } },
+    _max: { createdAt: true },
+  });
+
+  return new Map(
+    linhas.flatMap((linha) => (linha._max.createdAt ? [[linha.cardId, linha._max.createdAt]] : [])),
+  );
+}
+
 function paraSaida(
   cartao: CartaoDoBanco,
   uso: UsoDoCartao = { usado: 0, parcelasAVencer: 0, deTerceiros: new Map() },
   dono: { nome: string; cor: string | null } | null = null,
+  ultimaImportacao: Date | null = null,
 ) {
   const limite = cartao.creditLimit ? paraCentavos(cartao.creditLimit.toString()) : null;
 
@@ -102,6 +126,7 @@ function paraSaida(
     disponivel: limite === null ? null : deCentavos(limite - uso.usado - uso.parcelasAVencer),
     parcelasAVencer: deCentavos(uso.parcelasAVencer),
     partes,
+    ultimaImportacao,
   };
 }
 
@@ -243,7 +268,7 @@ export async function listar(prisma: PrismaClient, ctx: Contexto) {
     orderBy: [{ active: 'desc' }, { name: 'asc' }],
   });
 
-  const [uso, fichas] = await Promise.all([
+  const [uso, fichas, importacoes] = await Promise.all([
     usoDosCartoes(
       prisma,
       cartoes.map((cartao) => cartao.id),
@@ -261,6 +286,10 @@ export async function listar(prisma: PrismaClient, ctx: Contexto) {
       },
       select: { color: true, ...CAMPOS_DO_NOME },
     }),
+    ultimasImportacoes(
+      prisma,
+      cartoes.map((cartao) => cartao.id),
+    ),
   ]);
 
   // O cartão de outro membro leva o nome dele, e não o "Eu" da ficha dele (EXP-019).
@@ -272,7 +301,12 @@ export async function listar(prisma: PrismaClient, ctx: Contexto) {
   );
 
   return cartoes.map((cartao) =>
-    paraSaida(cartao, uso.get(cartao.id), fichaPorTitular.get(cartao.ownerUserId) ?? null),
+    paraSaida(
+      cartao,
+      uso.get(cartao.id),
+      fichaPorTitular.get(cartao.ownerUserId) ?? null,
+      importacoes.get(cartao.id) ?? null,
+    ),
   );
 }
 
@@ -337,7 +371,9 @@ export async function atualizar(
     return atualizado;
   });
 
-  return paraSaida(cartao);
+  const importacoes = await ultimasImportacoes(prisma, [cartao.id]);
+
+  return paraSaida(cartao, undefined, null, importacoes.get(cartao.id) ?? null);
 }
 
 /**
@@ -1044,7 +1080,7 @@ export async function listarCartoesQueUso(prisma: PrismaClient, ctx: Contexto) {
 
   if (cartoes.length === 0) return [];
 
-  const [uso, titulares] = await Promise.all([
+  const [uso, titulares, importacoes] = await Promise.all([
     usoDosCartoes(
       prisma,
       cartoes.map((cartao) => cartao.id),
@@ -1056,6 +1092,10 @@ export async function listarCartoesQueUso(prisma: PrismaClient, ctx: Contexto) {
       },
       select: CAMPOS_DO_NOME,
     }),
+    ultimasImportacoes(
+      prisma,
+      cartoes.map((cartao) => cartao.id),
+    ),
   ]);
 
   const nomeDoTitular = new Map(
@@ -1095,6 +1135,7 @@ export async function listarCartoesQueUso(prisma: PrismaClient, ctx: Contexto) {
           : null,
       verVencimento: acesso?.showDueDate ?? false,
       verLimite: acesso?.showLimit ?? false,
+      ultimaImportacao: importacoes.get(cartao.id) ?? null,
     };
   });
 }

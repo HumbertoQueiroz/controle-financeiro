@@ -513,6 +513,16 @@ O sistema reconhece o que já entrou e acrescenta só o que é novo. Duas compra
 mesmo dia — dois cafés de R$ 12 — continuam sendo duas: elas não são confundidas uma com a
 outra.
 
+## Quando foi a última importação
+
+Na lista de cartões e na página do cartão, uma etiqueta mostra **"Importado em"** com a data
+e a hora da última fatura importada (CSV ou OFX), no horário do seu aparelho. Quem usa o
+cartão de outra pessoa da casa vê a mesma etiqueta em **Cartões que você usa**.
+
+Ela responde se os números do cartão são de hoje ou de semanas atrás. Se o cartão nunca teve
+fatura importada, a etiqueta diz **"Nenhuma importação"**. Desfazer a última importação faz a
+etiqueta voltar para a anterior.
+
 ## Dar um apelido ao fornecedor
 
 O extrato traz "PG \*BAREXEMPLO 04" e você quer ler "Bar Exemplo". Na fatura, toque no nome do

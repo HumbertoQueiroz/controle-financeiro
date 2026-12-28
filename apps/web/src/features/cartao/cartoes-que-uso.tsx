@@ -7,6 +7,7 @@ import { formatarData } from '@/lib/utils';
 import { Cartao } from '@/components/ui/cartao';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 import { Valor } from '@/components/ui/valor';
+import { TagDaImportacao } from '@/features/cartao/tag-da-importacao';
 
 /**
  * Os cartões de outros membros da casa em que você tem compra em aberto.
@@ -51,6 +52,7 @@ export function CartoesQueUso() {
                         Limite disponível: <Valor valor={cartao.disponivel} className="text-xs" />
                       </p>
                     )}
+                    <TagDaImportacao em={cartao.ultimaImportacao} className="mt-1" />
                   </div>
                 </div>
 

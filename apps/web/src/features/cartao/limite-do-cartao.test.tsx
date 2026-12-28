@@ -19,6 +19,7 @@ const cartao: Cartao = {
   disponivel: '259.48',
   parcelasAVencer: '4178.94',
   partes: [],
+  ultimaImportacao: null,
 };
 
 describe('barra do limite do cartão', () => {
