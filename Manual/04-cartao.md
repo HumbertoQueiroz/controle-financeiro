@@ -590,6 +590,16 @@ O sistema recusa cotas que somem **mais** que a compra: o excedente não existe.
 painel vira "Repassar a compra" e o botão, "Repassar para Diene". A conta é a mesma do rateio;
 muda só o nome, porque ninguém está dividindo nada.
 
+### Compra parcelada: a divisão vale para as parcelas que vêm
+
+Dividir ou repassar uma parcela na fatura vale também para as **parcelas futuras** da mesma
+compra, as que ainda são projeção. Repassar a 2/3 para a Diene repassa a 3/3 também, e ela
+passa a dever as duas, cada uma no mês dela. Desfazer a divisão desfaz nas futuras.
+
+As parcelas que já vieram em extrato não mudam: cada fatura já cobrada fica como está, e se
+quiser dividi-las de outro jeito, divida cada uma. Parcela futura com pagamento registrado
+também não muda.
+
 **Desfazer** desmarca todos e cancela as cobranças. O cancelamento não apaga o registro — se
 já houve pagamento parcial, apagar sumiria com o dinheiro que trocou de mãos.
 

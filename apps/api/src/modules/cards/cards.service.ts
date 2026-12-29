@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AtualizarCartao, CriarCartao, RatearLancamento } from '@controle/shared';
 import { CAMPOS_DO_NOME, nomeDaFicha } from '../../lib/nome-da-ficha.js';
+import { levarCotasAsParcelasFuturas } from './parcelas-futuras.js';
 import {
   corDaPaleta,
   deCentavos,
@@ -789,6 +790,8 @@ export async function ratearLancamento(
     }
 
     await sincronizarRateio(tx, lancamentoId);
+    // Compra parcelada é uma compra só: a divisão vale também para as parcelas que vêm.
+    await levarCotasAsParcelasFuturas(tx, lancamentoId);
   });
 
   return { ok: true };

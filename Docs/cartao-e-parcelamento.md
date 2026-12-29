@@ -817,3 +817,16 @@ cartão".
 Corrigir depois é o que evita reimportar a fatura só para trocar "Outros" por "Farmácia" — a
 importação nem sempre sabe em que se gastou, e a linha sem categoria não entra em gráfico nem
 em limite.
+
+#### Rateio de parcela vai para as parcelas futuras
+
+`ratearLancamento` chama `levarCotasAsParcelasFuturas` (`apps/api/src/modules/cards/parcelas-futuras.ts`):
+as cotas da parcela vão para as parcelas **projetadas** e de número maior do mesmo
+`Installment`, com o mesmo valor. Parcela já cobrada, de valor diferente ou com cota paga fica
+como está. Antes, dividir a 2/3 deixava a 3/3 inteira com o titular, e a familiar via só uma
+parcela da compra.
+
+As compras antigas foram completadas por `prisma/completar-parcelas.ts`, que roda no
+`db:release` (pré-deploy do Railway). Ele parte da parcela cobrada mais recente com divisão de
+cada parcelamento e só preenche parcela futura **sem cota nenhuma**, então é idempotente e não
+desfaz uma divisão feita de propósito.

@@ -4364,3 +4364,102 @@ describe('cartão no espaço da família', () => {
     expect(resposta.statusCode).toBe(200);
   });
 });
+
+/**
+ * Compra parcelada dividida na fatura: a divisão vai também para as parcelas futuras.
+ *
+ * Antes, dividir a 1/3 com o Bruno deixava a 2/3 e a 3/3 inteiras com o titular, e o
+ * Bruno via só uma parcela da compra.
+ */
+describe('rateio de compra parcelada', () => {
+  async function bruno() {
+    const resposta = await app.inject({
+      method: 'POST',
+      url: '/pessoas',
+      headers: { cookie },
+      payload: { nome: 'Bruno' },
+    });
+    return resposta.json().id as string;
+  }
+
+  async function parcelas() {
+    return app.prisma.invoiceEntry.findMany({
+      where: { installmentId: { not: null } },
+      select: {
+        id: true,
+        installmentNumber: true,
+        projected: true,
+        cotas: { select: { personId: true, amount: true } },
+      },
+      orderBy: { installmentNumber: 'asc' },
+    });
+  }
+
+  it('dividir a parcela do mês leva a divisão às parcelas futuras', async () => {
+    const pessoaId = await bruno();
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    const [primeira] = await parcelas();
+    const resposta = await app.inject({
+      method: 'PUT',
+      url: `/lancamentos/${primeira!.id}/rateio`,
+      headers: { cookie },
+      payload: { modo: 'VALORES', cotas: [{ pessoaId, valor: '40.00' }] },
+    });
+    expect(resposta.statusCode).toBe(200);
+
+    const depois = await parcelas();
+    expect(depois).toHaveLength(3);
+    for (const parcela of depois) {
+      expect(parcela.cotas).toEqual([{ personId: pessoaId, amount: expect.anything() }]);
+      expect(parcela.cotas[0]!.amount.toString()).toBe('40');
+    }
+
+    // Cada parcela futura vira uma cobrança contra o Bruno, no mês dela.
+    const cobrancas = await app.prisma.obligation.count({
+      where: { originType: 'CARD_ENTRY', status: { not: 'CANCELLED' } },
+    });
+    expect(cobrancas).toBe(3);
+
+    // Desfazer a divisão desfaz nas futuras também.
+    await app.inject({
+      method: 'PUT',
+      url: `/lancamentos/${primeira!.id}/rateio`,
+      headers: { cookie },
+      payload: { modo: 'VALORES', cotas: [] },
+    });
+    expect((await parcelas()).every((parcela) => parcela.cotas.length === 0)).toBe(true);
+  });
+
+  it('o preenchimento das compras antigas completa só a parcela futura sem divisão', async () => {
+    const pessoaId = await bruno();
+    const agosto = (await analisar('parcelamento-agosto.csv')).json();
+    await confirmar(agosto, { mesSelecionado: '2026-08' });
+
+    // Como era antes da correção: a cota só na parcela do mês.
+    const [primeira, segunda, terceira] = await parcelas();
+    await app.prisma.entryShare.create({
+      data: { entryId: primeira!.id, personId: pessoaId, amount: '40.00' },
+    });
+    // A 3ª foi dividida de outro jeito de propósito, e precisa continuar assim.
+    await app.prisma.entryShare.create({
+      data: { entryId: terceira!.id, personId: pessoaId, amount: '10.00' },
+    });
+
+    const { completarParcelasFuturas } = await import('../src/modules/cards/parcelas-futuras.js');
+    expect(await completarParcelasFuturas(app.prisma)).toBe(1);
+    // Rodar de novo não acha mais nada.
+    expect(await completarParcelasFuturas(app.prisma)).toBe(0);
+
+    const depois = await parcelas();
+    expect(depois.find((p) => p.id === segunda!.id)!.cotas[0]!.amount.toString()).toBe('40');
+    expect(depois.find((p) => p.id === terceira!.id)!.cotas[0]!.amount.toString()).toBe('10');
+    // A 2ª ganhou a cobrança contra o Bruno.
+    expect(
+      await app.prisma.obligation.count({
+        where: { originType: 'CARD_ENTRY', status: { not: 'CANCELLED' } },
+      }),
+    ).toBe(1);
+  });
+});

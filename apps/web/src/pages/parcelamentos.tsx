@@ -158,7 +158,9 @@ export function Parcelamentos() {
               <Cartao className="flex flex-col gap-3 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex min-w-0 flex-col gap-1">
-                    <p className="truncate font-medium text-texto">{parcelamento.descricao}</p>
+                    {/* Quebra em vez de cortar: no celular o nome da loja e o "Parcela 2/3" do fim
+                        são justamente o que distingue uma compra da outra. */}
+                    <p className="break-words font-medium text-texto">{parcelamento.descricao}</p>
 
                     {/* A etiqueta do cartão: olhando um lançamento solto não se sabe em
                         qual cartão a compra foi passada. */}
