@@ -71,8 +71,9 @@ resumo**, e não a fatura dele:
   fatura de janeiro" — com o total das suas compras. Toque nela para ver cada compra, com o
   nome da loja e o valor, e declarar o pagamento de cada uma. O pagamento fica pendente até
   o titular do cartão confirmar;
-- em **Cartões**, a seção **Cartões que você usa**, com o nome do cartão e quanto da sua
-  parte está em aberto. Toque no cartão para ver **só as suas compras** nele, mês a mês,
+- em **Cartões**, a seção **Cartões que você usa**, com o nome do cartão e, à direita, a
+  sua parte na **fatura do mês atual** — o mesmo mês em que a tela do cartão abre, conforme
+  Configurações → Datas. Embaixo, menor, o **total em aberto** somando todos os meses. Toque no cartão para ver **só as suas compras** nele, mês a mês,
   como na tela do seu próprio cartão: abre no mês atual, o número grande é o que você deve
   naquele mês e, embaixo, menores, o que vem nos **próximos meses** e o **total em aberto**.
   As setas trocam o mês. Cada compra mostra a **data em que foi feita** e o vencimento, e o

@@ -1116,6 +1116,16 @@ export async function listarCartoesQueUso(prisma: PrismaClient, ctx: Contexto) {
           paraCentavos(item.amount.toString()) - paraCentavos(item.settledAmount.toString()),
       ),
     );
+    // A parte de cada fatura, pelo mês do vencimento: a tela mostra a do mês atual, que é a
+    // conta que vem agora, e não a soma de meses que só vencem lá na frente. Só o mês sai
+    // daqui, e o mês a pessoa já vê sem a liberação do vencimento.
+    const porMes = new Map<string, number>();
+    for (const item of doCartao) {
+      const mes = item.dueDate.toISOString().slice(0, 7);
+      const restante =
+        paraCentavos(item.amount.toString()) - paraCentavos(item.settledAmount.toString());
+      porMes.set(mes, (porMes.get(mes) ?? 0) + restante);
+    }
     const vencimento = doCartao
       .map((item) => item.dueDate)
       .reduce<Date | null>((menor, data) => (!menor || data < menor ? data : menor), null);
@@ -1127,6 +1137,9 @@ export async function listarCartoesQueUso(prisma: PrismaClient, ctx: Contexto) {
       cor: cartao.color,
       titular: nomeDoTitular.get(cartao.ownerUserId) ?? 'Titular',
       suaParte: deCentavos(suaParte),
+      porMes: [...porMes.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([mes, centavos]) => ({ mes, valor: deCentavos(centavos) })),
       vencimento: acesso?.showDueDate ? vencimento : null,
       disponivel:
         acesso?.showLimit && limite !== null

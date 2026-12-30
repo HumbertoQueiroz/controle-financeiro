@@ -1990,6 +1990,8 @@ describe('resumo do cartão para o familiar', () => {
         nome: 'Nubank',
         titular: 'Humberto',
         suaParte: '83.88',
+        // A parte de cada fatura, para a lista mostrar a do mês atual.
+        porMes: [{ mes, valor: '83.88' }],
         vencimento: null,
         disponivel: null,
       }),

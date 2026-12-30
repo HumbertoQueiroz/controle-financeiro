@@ -3,11 +3,12 @@ import { CaretRight } from '@phosphor-icons/react';
 import { Link } from 'react-router-dom';
 import type { CartaoQueUso } from '@controle/shared';
 import { api } from '@/lib/api';
-import { formatarData } from '@/lib/utils';
+import { formatarData, formatarMes } from '@/lib/utils';
 import { Cartao } from '@/components/ui/cartao';
 import { PontoDeCor } from '@/components/ui/ponto-de-cor';
 import { Valor } from '@/components/ui/valor';
 import { TagDaImportacao } from '@/features/cartao/tag-da-importacao';
+import { useMesInicial } from '@/features/configuracoes/mes-inicial';
 
 /**
  * Os cartões de outros membros da casa em que você tem compra em aberto.
@@ -17,6 +18,9 @@ import { TagDaImportacao } from '@/features/cartao/tag-da-importacao';
  * liberou, a API nem os manda.
  */
 export function CartoesQueUso() {
+  // O mesmo mês em que a tela do cartão abre (Configurações → Datas): o número da lista e o
+  // número grande da tela precisam ser o mesmo.
+  const mes = useMesInicial();
   const lista = useQuery({
     queryKey: ['cartoes', 'que-uso'],
     queryFn: () => api.get<CartaoQueUso[]>('/cartoes/que-uso'),
@@ -44,8 +48,13 @@ export function CartoesQueUso() {
                       {cartao.nome} de {cartao.titular}
                     </p>
                     <p className="text-xs text-texto-suave">
-                      Sua parte em aberto
+                      Sua parte em {formatarMes(mes)}
                       {cartao.vencimento && ` · vence ${formatarData(cartao.vencimento)}`}
+                    </p>
+                    {/* O total de todos os meses fica embaixo, menor: o número da direita é a
+                        conta que vem agora, não a soma do que vence lá na frente. */}
+                    <p className="flex flex-wrap items-center gap-x-1 text-xs text-texto-suave">
+                      Total em aberto: <Valor valor={cartao.suaParte} className="text-xs" />
                     </p>
                     {cartao.disponivel !== null && (
                       <p className="text-xs text-texto-suave">
@@ -57,7 +66,7 @@ export function CartoesQueUso() {
                 </div>
 
                 <span className="flex shrink-0 items-center gap-2">
-                  <Valor valor={cartao.suaParte} />
+                  <Valor valor={cartao.porMes.find((item) => item.mes === mes)?.valor ?? '0.00'} />
                   <CaretRight size={16} aria-hidden className="text-texto-suave" />
                 </span>
               </Link>

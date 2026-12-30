@@ -304,6 +304,8 @@ export const cartaoQueUsoSchema = z.object({
   titular: z.string(),
   /** A sua parte ainda em aberto, somando as faturas. */
   suaParte: z.string(),
+  /** A sua parte em aberto em cada fatura, pelo mês do vencimento (AAAA-MM), em ordem. */
+  porMes: z.array(z.object({ mes: z.string(), valor: z.string() })).default([]),
   /** O próximo vencimento de uma compra sua em aberto, se liberado. */
   vencimento: z.date().nullable(),
   /** O limite disponível do cartão, se liberado (e se o titular cadastrou o limite). */
